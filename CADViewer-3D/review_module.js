@@ -1788,39 +1788,50 @@
   }
 
   // ---------- 规则 25：技术要求重复段落 ----------
-  // 图面上同一段长文本（如模板带的默认技术要求）被重复出现 ≥ 2 次，属于复制粘贴后忘记清理的典型失误。
-  // 放过非常短的短句（< 6 字），那可能真的是两处独立标注。
-  // 同时放过：日期、版本号、图号、比例等标题栏结构化字段（主标题栏 + 修订记录栏各一份是合规的）。
+  // 只报告同一位置、同一图层、同一块内的重复长文本，避免把不同视图中的
+  // [SEE DETAIL B]、材料名、引用编号等正常重复标注误判为复制粘贴错误。
   const DATE_RE = /\d{4}[\/\.\-年]\d{1,2}[\/\.\-月]\d{1,2}[日]?/;
   const HEADER_KEY_RE = /(DATE|日期|图号|代号|版本|rev|REV|比例|SCALE|材料|材质|重量|审批|设计|审核|工艺)/i;
+  const CALLOUT_RE = /^\s*\[[\s\S]*\]\s*$/;
+  function duplicateNotePos(t){
+    const e = t && t.ent;
+    if (!e) return { x: 'na', y: 'na', layer: 'na', block: 'na' };
+    const x = num(getG(e, 10), null), y = num(getG(e, 20), null);
+    return {
+      x: x == null ? 'na' : Math.round(x * 10) / 10,
+      y: y == null ? 'na' : Math.round(y * 10) / 10,
+      layer: getG(e, 8) || '0',
+      block: _blkOf.get(e) || '',
+    };
+  }
   function ruleDuplicateNote(texts){
-    const map = new Map();       // key → { text, count, ents: [] }
+    const map = new Map();       // 内容 + 位置 + 图层 + 块名 → { text, count, ents: [] }
     for (const t of (texts || [])){
       const seg = String(t.text || '').trim();
       const clean = seg.replace(/\s+/g, '');
       if (clean.length < 6) continue;
-      // 豁免：日期（2012/12/20、2012-12-20、2012年12月20日）
       if (DATE_RE.test(seg)) continue;
-      // 豁免：标题栏结构化字段 —— 文本里自带 key，或紧邻 key 字段
       if (HEADER_KEY_RE.test(seg)) continue;
-      const ex = map.get(clean);
+      if (CALLOUT_RE.test(seg)) continue;
+      const pos = duplicateNotePos(t);
+      const key = clean + '|' + pos.block + '|' + pos.layer + '|' + pos.x + '|' + pos.y;
+      const ex = map.get(key);
       if (ex){ ex.count++; if (t.ent) ex.ents.push(t.ent); }
-      else map.set(clean, { text: seg, count: 1, ents: t.ent ? [t.ent] : [] });
+      else map.set(key, { text: seg, count: 1, ents: t.ent ? [t.ent] : [] });
     }
     const issues = [];
     for (const [, v] of map){
       if (v.count < 2) continue;
       issues.push({
         level: 'info', rule: '规范-重复文本',
-        title: `同一段文字出现 ${v.count} 次`,
-        detail: `「${v.text.trim().slice(0, 36)}${v.text.length > 36 ? '…' : ''}」在图面出现 ${v.count} 次，` +
+        title: `同一位置有 ${v.count} 段相同文字`,
+        detail: `「${v.text.trim().slice(0, 36)}${v.text.length > 36 ? '…' : ''}」在同一位置/图层出现 ${v.count} 次，` +
                 '可能是模板默认段落、或复制后忘记改。建议核对是否真的需要多处声明。',
         ent: v.ents[0] || null,
       });
     }
     return issues;
   }
-
   // ---------- 规则 32：深孔（小孔）加工可行性 ----------
   // 2D DXF 投影无法判断真实深度，所以只做"孔直径 < 0.5mm → CNC 机械加工下限"的保守提示。
   // 加工小孔（Ø < 0.5mm）需电火花/激光/特殊钻头，常规 CNC 刀具无法加工。

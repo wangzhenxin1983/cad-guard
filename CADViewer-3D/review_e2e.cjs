@@ -32,6 +32,7 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
   const unit = await p.evaluate(() => {
     const R = window.CADReview._rules;
     const dim = (o) => Object.assign({ dimType: 0, axis: 'h', a: 0, b: 10, span: 10, meas: 10, skew: false, text: '', value: 10, ent: null, linePos: [0, 0], textPos: [0, 0], layer: '0' }, o);
+    const txtEnt = (text, x, y, layer) => ({ type: 'TEXT', groups: [[1, text], [10, x], [20, y], [8, layer || 'TEXT']] });
     const has = (list, rule) => list.some(i => i.rule === rule);
     const out = {};
 
@@ -344,6 +345,23 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
     out.r25_diff = R.ruleDuplicateNote([{ text: '技术要求：未注倒角 C0.5', ent: null },
                                         { text: '技术要求：未注倒角 C1', ent: null }]).length;
 
+    out.r25_bracket = R.ruleDuplicateNote([
+      { text: '[SEE DETAIL B]', ent: txtEnt('[SEE DETAIL B]', 10, 10) },
+      { text: '[SEE DETAIL B]', ent: txtEnt('[SEE DETAIL B]', 100, 100) },
+    ]).length;
+    out.r25_far = R.ruleDuplicateNote([
+      { text: '技术要求：未注倒角 C0.5', ent: txtEnt('技术要求：未注倒角 C0.5', 10, 10) },
+      { text: '技术要求：未注倒角 C0.5', ent: txtEnt('技术要求：未注倒角 C0.5', 100, 100) },
+    ]).length;
+    out.r25_samePos = R.ruleDuplicateNote([
+      { text: '技术要求：未注倒角 C0.5', ent: txtEnt('技术要求：未注倒角 C0.5', 10, 10) },
+      { text: '技术要求：未注倒角 C0.5', ent: txtEnt('技术要求：未注倒角 C0.5', 10, 10) },
+    ]).length;
+    out.r25_layer = R.ruleDuplicateNote([
+      { text: '技术要求：未注倒角 C0.5', ent: txtEnt('技术要求：未注倒角 C0.5', 10, 10, 'A') },
+      { text: '技术要求：未注倒角 C0.5', ent: txtEnt('技术要求：未注倒角 C0.5', 10, 10, 'B') },
+    ]).length;
+
     // 规则 26：焊缝标注缺焊脚值
     out.r26_none = R.ruleWeldK(tx('零件图')).length;
     out.r26_ok = R.ruleWeldK(tx('角焊 K=3')).length;
@@ -505,6 +523,10 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
   chk('R25 重复段落：短句放过，相同长段提示，不同内容静默',
       unit.r25_none === 0 && unit.r25_two === 1 && unit.r25_diff === 0,
       JSON.stringify({ none: unit.r25_none, two: unit.r25_two, diff: unit.r25_diff }));
+  chk('R25 方括号引用标签重复不误报', unit.r25_bracket === 0, JSON.stringify({ bracket: unit.r25_bracket }));
+  chk('R25 不同位置的相同文本不误报', unit.r25_far === 0, JSON.stringify({ far: unit.r25_far }));
+  chk('R25 同一位置的真实重复文本仍能检出', unit.r25_samePos === 1, JSON.stringify({ same: unit.r25_samePos }));
+  chk('R25 同一位置但不同图层不误报', unit.r25_layer === 0, JSON.stringify({ layer: unit.r25_layer }));
   chk('R26 焊缝缺焊脚：无关键词静默，有数值静默，缺数值提示',
       unit.r26_none === 0 && unit.r26_ok === 0 && unit.r26_bad === 1,
       JSON.stringify({ none: unit.r26_none, ok: unit.r26_ok, bad: unit.r26_bad }));

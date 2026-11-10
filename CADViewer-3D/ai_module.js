@@ -1,4 +1,4 @@
-// CADAI 模块 —— AI 绘图（2D 几何 + 3D 建模）V1.3.2
+// CADAI 模块 —— AI 绘图（2D 几何 + 3D 建模）V1.3.3
 // 文字 → LLM（OpenAI 兼容 /chat/completions）→ 几何 JSON → 插入编辑器
 //   2D：解析为 DXF 组码实体，插入 state.model（独立 AI_GEN 图层），复用全套 2D 编辑能力
 //   3D：THREE.ExtrudeGeometry（轮廓挤出）+ 基本图元（box/cylinder/sphere/cone/torus），
@@ -10,7 +10,7 @@
 'use strict';
 (function(){
   if (window.CADAI) return;   // 防重复注入
-  const MODULE_VERSION = window.CAD_APP_VERSION || '1.3.2';
+  const MODULE_VERSION = window.CAD_APP_VERSION || '1.3.3';
 
   // ---------- 常量 ----------
   const LS = {

@@ -1,6 +1,6 @@
 {
   "name": "cad-viewer-desktop",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "private": true,
   "description": "单文件 CAD 查看、编辑、审图与 3D 模型工具",
   "scripts": {

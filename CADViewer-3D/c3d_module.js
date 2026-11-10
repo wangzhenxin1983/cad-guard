@@ -1,4 +1,4 @@
-// CAD3D 模块 —— 合并版 3D 视图 V1.3.2（自包含，注入全屏覆盖层，不触碰 2D 管线）
+// CAD3D 模块 —— 合并版 3D 视图 V1.3.3（自包含，注入全屏覆盖层，不触碰 2D 管线）
 // V1.1.0 新增：
 //   ① 多格式打开：STEP/STP · IGES/IGS · STL · OBJ · GLTF/GLB · PLY · DAE · 3MF · FBX
 //   ② 基本编辑：点选高亮 / 变换手柄(移动M·旋转R·缩放S) / 复制 / 删除 / 重置变换 /
@@ -14,7 +14,7 @@
 'use strict';
 (function(){
   if (window.CAD3D) return;   // 防重复注入
-  const MODULE_VERSION = window.CAD_APP_VERSION || '1.3.2';
+  const MODULE_VERSION = window.CAD_APP_VERSION || '1.3.3';
   const EXT_RE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx)$/i;
   const EXT_3D_TEXT = '（3D 支持 .step/.stp/.iges/.igs/.stl/.obj/.gltf/.glb/.ply/.dae/.3mf/.fbx）';
   const EDGE_THRESH = 25;         // 边线二面角阈值(度)
