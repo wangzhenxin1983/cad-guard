@@ -4,14 +4,15 @@
 
 ## 当前版本
 
-V1.3.3
+V1.4.0
 
 主要能力：
 
 - 2D：DXF/DWG、图层、捕捉、绘图、标注、移动/复制/偏移/旋转/列阵、撤销/重做、导出 DXF
 - 3D：STEP/IGES/STL/OBJ/GLB/PLY/DAE/3MF/FBX，编辑、标准视图、两点测量、截图、导出 GLB
 - AI：OpenAI 兼容接口，2D/3D 生成先预览后插入
-- 审图：70 条本地硬规则，支持图面标记、报告导出和误报忽略/恢复
+- 审图：70 条本地硬规则，先选择钣金/激光/CNC/3D打印/模具工艺；未选择时只运行通用图纸规范
+- 审图：支持图面标记、报告导出、误报忽略/恢复和工艺范围持久化
 
 ## 目录约定
 
@@ -19,6 +20,7 @@ V1.3.3
 - `CADViewer-3D/cad2d_module.js`：2D 主逻辑
 - `CADViewer-3D/c3d_module.js`：3D 模块
 - `CADViewer-3D/ai_module.js`：AI 绘图模块
+- `CADViewer-3D/review_layout.js`：视图/图框布局识别 V1
 - `CADViewer-3D/review_module.js`：审图模块
 - `CADViewer-全能版.html`：最新发布成品
 - `CAD编辑器.html`：兼容旧快捷方式的同步副本

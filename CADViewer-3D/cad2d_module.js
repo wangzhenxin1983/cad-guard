@@ -111,10 +111,31 @@ function aciColor(code){
 }
 function layerColor(model, name){
   const L = model.layers[name];
-  if (L && L.color != null) return aciColor(L.color) || '#cccccc';
+  if (L){
+    // 优先图层真彩色（group 420，BGR 整数）
+    if (L.trueColor != null){
+      const v = parseInt(L.trueColor, 10);
+      if (v > 0){
+        const r = v & 0xff, g = (v >> 8) & 0xff, b = (v >> 16) & 0xff;
+        return `#${[r,g,b].map(x=>x.toString(16).padStart(2,'0')).join('')}`;
+      }
+    }
+    if (L.color != null) return aciColor(L.color) || '#cccccc';
+  }
   return '#cccccc';
 }
 function entColor(model, ent){
+  // 优先查真彩色 group 420（BGR 整数：低 8 位 R，中 8 位 G，高 8 位 B）
+  const trueColor = getG(ent, 420);
+  if (trueColor != null){
+    const v = parseInt(trueColor, 10);
+    if (v > 0){
+      const r = v & 0xff;
+      const g = (v >> 8) & 0xff;
+      const b = (v >> 16) & 0xff;
+      return `#${[r,g,b].map(x=>x.toString(16).padStart(2,'0')).join('')}`;
+    }
+  }
   const c = getG(ent, 62);
   if (c === 0) return null;   // 0=BYBLOCK：颜色由容器（块参照/标注实体）决定，返回 null 让调用方继承
   if (c != null) return aciColor(Math.abs(c)) || layerColor(model, getG(ent, 8));
@@ -247,14 +268,14 @@ function parseDXF(text){
               if (name && name.toUpperCase()!=='CONTINUOUS' && name.toUpperCase()!=='BYBLOCK' && name.toUpperCase()!=='BYLAYER') model.linetypes[name]={ total, pat:pat.slice() };
               i=j;
             } else {
-              let name=null,color=null,flags=0,lt='CONTINUOUS';
+              let name=null,color=null,flags=0,lt='CONTINUOUS',trueColor=null;
               while (j<pairs.length){
                 const [cc,vv]=pairs[j];
                 if (cc===0 && (vv==='ENDTAB'||vv==='LAYER')) break;
-                if (cc===2) name=vv; else if (cc===62) color=vv; else if (cc===70) flags=vv; else if (cc===6) lt=vv;
+                if (cc===2) name=vv; else if (cc===62) color=vv; else if (cc===70) flags=vv; else if (cc===6) lt=vv; else if (cc===420) trueColor=vv;
                 j++;
               }
-              if (name!=null) model.layers[fixGbkMojibake(name)] = { color, flags, linetype:lt };
+              if (name!=null) model.layers[fixGbkMojibake(name)] = { color, trueColor, flags, linetype:lt };
               i=j;
             }
           } else i++;
@@ -667,6 +688,52 @@ function makeDrawable(ent, layer, model){
       }
       d.pts=pts.length>=2?pts:null; d.leader=true;
       d.arrow=(getG(ent,70)||0)&1;
+      break;
+    }
+    case 'HATCH':{
+      // DXF HATCH：91=边界环数，每个环：92=类型(1=polyline),93=顶点数,72=闭合,10/20=顶点
+      // 简化版只解析 polyline 边界，画外轮廓 + 浅灰填充（真正剖面线图案太复杂）
+      const groups = ent.groups;
+      const rings = [];
+      let i = 1;   // 跳过 [0, 'HATCH']
+      while (i < groups.length){
+        const [cc, vv] = groups[i];
+        if (cc === 91){
+          const ringCount = parseInt(vv, 10);
+          i++;
+          for (let r = 0; r < ringCount && i < groups.length; r++){
+            // 每个环前有 92（类型）+ 可选 72/73 标志
+            if (groups[i][0] === 92) i++;  // boundary type (1=polyline)
+            let closed = false;
+            if (groups[i] && groups[i][0] === 72){
+              closed = (parseInt(groups[i][1],10)||0) & 1; i++;
+            }
+            if (groups[i] && groups[i][0] === 73) i++;  // curve count (polyline ignore)
+            if (!groups[i] || groups[i][0] !== 93) break;
+            const vertCount = parseInt(groups[i][1], 10);
+            i++;
+            const ring = [];
+            for (let v = 0; v < vertCount && i < groups.length; v++){
+              if (groups[i][0] !== 10) break;
+              const x = parseFloat(groups[i][1])||0;
+              const y = (groups[i+1] && groups[i+1][0] === 20) ? parseFloat(groups[i+1][1])||0 : 0;
+              ring.push([x, y]);
+              i += 2;
+            }
+            if (ring.length >= 3){
+              if (closed) ring.push(ring[0].slice());   // 闭合
+              rings.push(ring);
+            }
+          }
+        } else i++;
+      }
+      if (rings.length > 0){
+        d.pts = rings[0];                     // 主外轮廓
+        d.rings = rings;                      // 所有环（含孔）
+        d.hatch = true;
+      } else {
+        d.pts = null;   // 没解析出来，跳过
+      }
       break;
     }
     case 'DIMENSION':{
@@ -1083,6 +1150,21 @@ function drawDrawable(d, color, _sel){
       const pa=W2S(a[0],a[1]);
       drawArrow(pa[0],pa[1], ang, color, 9);
     }
+  } else if (d.hatch && d.rings && d.rings.length){
+    // HATCH 剖面线：画所有环 evenodd 填充（外轮廓 + 孔）
+    ctx.setLineDash([]);   // 剖面线不要虚线
+    ctx.beginPath();
+    for (const ring of d.rings){
+      const p0 = W2S(ring[0][0], ring[0][1]);
+      ctx.moveTo(p0[0], p0[1]);
+      for (let i = 1; i < ring.length; i++){
+        const p = W2S(ring[i][0], ring[i][1]); ctx.lineTo(p[0], p[1]);
+      }
+    }
+    ctx.fillStyle = 'rgba(128,128,128,0.22)';   // 浅灰半透明（不遮挡线框）
+    ctx.fill('evenodd');
+    ctx.strokeStyle = color; ctx.lineWidth = 0.6;   // 剖面线边框（细线）
+    ctx.stroke();
   } else if (d.type==='LWPOLYLINE' && d.pts && d.pts.length){
     ctx.beginPath();
     const p0=W2S(d.pts[0][0],d.pts[0][1]); ctx.moveTo(p0[0],p0[1]);

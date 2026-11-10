@@ -55,6 +55,8 @@ const inlines = [
   'c3d_module.js',
   // AI 绘图模块：面板 + LLM 调用 + 2D/3D 几何生成，依赖 DOM 与 CAD3D
   'ai_module.js',
+  // 审图视图/图框识别：提供跨视图隔离
+  'review_layout.js',
   // 机械图纸硬规则审查：只读 model，纯本地
   'review_module.js',
 ];

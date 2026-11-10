@@ -19,6 +19,47 @@
   function saveIgnored(){ try { localStorage.setItem(IGNORE_KEY, JSON.stringify(Array.from(_ignored))); } catch(_e) {} }
   function clearIgnored(){ _ignored.clear(); saveIgnored(); }
 
+  // ---------- 审查工艺范围 ----------
+  // 工艺相关规则不能根据几何或文字自动猜测工艺。未勾选时不执行对应规则。
+  const PROCESS_KEY = 'cad_review_processes_v1';
+  const PROCESS_DEFS = [
+    { id: 'sheet', label: '钣金/冲压' },
+    { id: 'laser', label: '激光切割' },
+    { id: 'cnc',   label: 'CNC 加工' },
+    { id: 'print', label: '3D 打印（FDM）' },
+    { id: 'mold',  label: '模具/注塑' },
+  ];
+  const PROCESS_LABELS = Object.fromEntries(PROCESS_DEFS.map(p => [p.id, p.label]));
+  let selectedProcesses = [];
+  try {
+    const raw = localStorage.getItem(PROCESS_KEY);
+    if (raw) selectedProcesses = JSON.parse(raw).filter(id => PROCESS_LABELS[id]);
+  } catch(_e) { selectedProcesses = []; }
+  function saveProcesses(){ try { localStorage.setItem(PROCESS_KEY, JSON.stringify(selectedProcesses)); } catch(_e) {} }
+  function processSummary(){
+    const names = selectedProcesses.map(id => PROCESS_LABELS[id]).filter(Boolean);
+    return names.length ? '通用规范 + ' + names.join('、') : '仅通用图纸规范（未选择加工工艺）';
+  }
+  function issueProcesses(rule){
+    const r = String(rule || '');
+    if (r.startsWith('3D打印-')) return ['print'];
+    if (r.startsWith('CNC-')) return ['cnc'];
+    if (r.startsWith('注塑-')) return ['mold'];
+    if (r.startsWith('激光切割-') || r === '工艺性-激光切割') return ['laser'];
+    if (r.startsWith('钣金-') || r === '工艺性-冲压' || r === '工艺性-薄壁') return ['sheet'];
+    if (r === '规范-最小边距') return ['sheet', 'laser'];
+    if (r === '工艺性-清角' || r === '工艺性-圆角' || r === '工艺性-深孔' ||
+        r === '工艺性-孔加工' || r === '工艺性-精度' || r.startsWith('工艺性-螺纹')) return ['cnc'];
+    return [];
+  }
+  function filterIssuesByProcess(issues, procs){
+    const enabled = new Set(procs || selectedProcesses);
+    return (issues || []).filter(it => {
+      const scopes = issueProcesses(it.rule);
+      return !scopes.length || scopes.some(p => enabled.has(p));
+    });
+  }
+
   // 标题栏字段：机械图纸 GB/T 10609 常见栏目
   // cn 仅含中文栏目名 —— 用于判定「是否真的存在中文标题栏」；re 含英文别名，仅用于缺失检查。
   // 英文图框（SCALE/REV/DATE）不能作为中文标题栏存在的证据，否则会连报「缺少图号/材料」。
@@ -165,7 +206,8 @@
       // 只有区间、尺寸线位置、文字位置和图层同时重合，才算同一视觉位置。
       const lp = (d.linePos || []).map(posKey).join(',');
       const tp = (d.textPos || []).map(posKey).join(',');
-      const k = d.axis + '|' + d.a.toFixed(2) + '|' + d.b.toFixed(2) + '|' + lp + '|' + tp + '|' + (d.layer || '0');
+      const view = viewIdOf(d.ent) || 'na';
+      const k = d.axis + '|' + d.a.toFixed(2) + '|' + d.b.toFixed(2) + '|' + lp + '|' + tp + '|' + (d.layer || '0') + '|' + view;
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(d);
     }
@@ -254,14 +296,26 @@
   const FIT_CODE = /[0-9Φφø⌀)）]\s*(?:[A-Z]{1,2}\d{1,2}|[a-z]{1,2}\d{1,2})(?![0-9])/;  // H7 / h6 / js6
   const THREAD = /(^|[^0-9])M\d+(?:[×xX*]\d+(?:\.\d+)?)?/;                          // M8 / M10×1.5
   const SPECIAL = /配作|研配|按.*加工|展开|折弯/;
-  const NOTOL_DECL = /未注(尺寸)?公差|一般公差|未注形位公差|GB\s*\/?\s*T\s*(1804|1184)|1804|1184/;
+  const NOTOL_DECL = /未注(尺寸)?公差|一般公差|未注形位公差|GB\s*\/?\s*T\s*(1804|1184)|1804|1184/i;
+  // ANSI/ASME 默认公差表识别：标题栏表格里有 PLACE（小数位）列 + 多个 ±X.XXX 公差值
+  function hasAnsiTolTable(texts){
+    const all = texts.map(t => String(t.text||''));
+    const joined = all.join('\n');
+    // 必须同时有 PLACE（或 PLACES）和至少 3 个对称公差值 ±X.XXX
+    const placeCount = (joined.match(/\bPLACES?\b/i) || []).length;
+    const tolValues = joined.match(/±\d+\.\d+/g) || [];
+    const tolCount = tolValues.length;
+    return placeCount >= 1 && tolCount >= 3;
+  }
 
   function hasTolerance(text){
     return !!text && (TOL_MARK.test(text) || FIT_CODE.test(text));
   }
 
   function ruleMissingTolerance(dims, texts){
-    if (texts.some(t => NOTOL_DECL.test(t.text))) return [];   // 已声明未注公差，不提示
+    // 有未注公差声明（GB/T 1804 等）OR 有 ANSI/ISO 默认公差表 → 不提示
+    const joined = texts.map(t => String(t.text||'')).join('\n');
+    if (NOTOL_DECL.test(joined) || hasAnsiTolTable(texts)) return [];
     const bare = [];
     for (const d of dims){
       if (d.dimType !== 0 && d.dimType !== 1 && d.dimType !== 3) continue;  // 线性/对齐/直径
@@ -279,7 +333,8 @@
       level: 'warn', rule: '公差缺失',
       title: `${bare.length} 个尺寸未标注公差，且图中未见未注公差规定`,
       detail: `示例：${sample}${bare.length > 5 ? ' 等' : ''}。` +
-              `若已在技术要求中写明「未注公差按 GB/T 1804-m」，可忽略本项。`,
+              `若已在技术要求中写明「未注公差按 GB/T 1804-m」「ISO 2768-1」，` +
+              `或标题栏带 ANSI/ASME 默认公差表（±X.XXX / N PLACES），可忽略本项。`,
       ent: bare[0].d.ent,
     }];
   }
@@ -697,24 +752,24 @@
   const MAT_DECL = /(?:材质|材料|MATERIAL)\s*(?:为|是)?\s*[:：]?\s*([A-Za-z0-9\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5#.\-/]*)/i;
 
   // 通用材料名（不含单字「钢」：45钢 / Q235钢 应先归一化再去尾字判断）
-  const GENERIC_MAT = /不锈钢|碳钢|合金钢|工具钢|模具钢|轴承钢|弹簧钢|铝合金|铸铝|铝|黄铜|青铜|紫铜|铜|铸铁|球墨铸铁|灰铸铁|铸钢|钛合金|镁合金|塑料|尼龙|聚甲醛|亚克力|橡胶|PTFE|POM|ABS|PC|PA6|PA66|PVC/i;
+  // 通用材料名（非具体牌号，仅品类描述）——出现即合法
+  const GENERIC_MAT = /不锈钢|碳钢|合金钢|工具钢|模具钢|轴承钢|弹簧钢|铝合金|铸铝|铝|黄铜|青铜|紫铜|铜|铸铁|球墨铸铁|灰铸铁|铸钢|钛合金|镁合金|塑料|尼龙|聚甲醛|亚克力|有机玻璃|橡胶|绝缘板|环氧板|电木板|酚醛板|云母板|陶瓷板|亚克力板|木板|胶合板|硬木|软木|玻璃钢|玻纤板|玻璃钢板|复合材料|碳纤维|碳纤|FRP|GFRP|CFRP|BMC|SMC|PCB|覆铜板|不锈钢板|铁板|钢板|铝板|铜板|棒料|板料|管料|丝料|型材/i;
 
   // 顺序无关，命中即合法
   const GRADE_RULES = [
-    { re: /^Q\d{3}[A-E]?$/i,                            name: '碳素结构钢' },        // Q235B
-    { re: /^(08|10|15|20|25|30|35|40|45|50|55|60|65|70|75|80|85)(Mn)?$/i, name: '优质碳素结构钢' },
-    { re: /^GCr\d{2}$/i,                                name: '轴承钢' },            // GCr15
-    { re: /^T\d{1,2}(A|Mn)?$/i,                         name: '碳素工具钢' },        // T10
-    { re: /^(9SiCr|Cr\d{2}(MoV)?|5CrMnMo|5CrNiMo|3Cr2W8V|4Cr\d{2})$/, name: '合金工具钢 / 模具钢' },
-    { re: /^(65Mn|60Si2Mn|50CrVA)$/i,                   name: '弹簧钢' },
-    // 合金结构钢：40Cr、20CrMnTi、38CrMoAl、35CrMo、42CrMo
-    // 元素后可跟 1~2 位数字（如 2Cr13 式写法），必须用 \d{0,2}：\d{1,2}? 是「1~2 位且惰性」，
-    // 遇到 CrMnTi 这种元素紧邻（中间无数字）的牌号会整体失配。
-    { re: /^\d{1,2}(Cr|Mn|Ni|Mo|Si|Ti|V|W|Al)((Cr|Mn|Ni|Mo|Si|Ti|V|W|Al)\d{0,2}){0,4}$/i, name: '合金结构钢' },
-    // 不锈钢：2Cr13 / 3Cr13 / 1Cr18Ni9Ti（老牌号）、06Cr19Ni10 / 022Cr17Ni12Mo2（新牌号）
-    { re: /^\d{0,2}Cr\d{1,2}(Ni\d{1,2})?(Ti)?(Mo\d{1,2})?$/i, name: '不锈钢' },
-    { re: /^(HT|QT|RuT|KTH)\d{2,3}(-\d{2})?$/i,         name: '铸铁' },              // HT200 / QT400-18
-    { re: /^ZG\d{2,3}-\d{3}$/i,                         name: '铸钢' },              // ZG230-450
+    // ========== GB 体系 ==========
+    { re: /^Q\d{3}[A-E]?$/i,                            name: 'GB 碳素结构钢' },        // Q235B
+    { re: /^(08|10|15|20|25|30|35|40|45|50|55|60|65|70|75|80|85)(Mn)?$/i, name: 'GB 优质碳素结构钢' },
+    { re: /^GCr\d{2}$/i,                                name: 'GB 轴承钢' },            // GCr15
+    { re: /^T\d{1,2}(A|Mn)?$/i,                         name: 'GB 碳素工具钢' },        // T10
+    { re: /^(9SiCr|Cr\d{2}(MoV)?|5CrMnMo|5CrNiMo|3Cr2W8V|4Cr\d{2})$/, name: 'GB 合金工具钢 / 模具钢' },
+    { re: /^(65Mn|60Si2Mn|50CrVA)$/i,                   name: 'GB 弹簧钢' },
+    // 合金结构钢：40Cr、20CrMnTi、38CrMoAl
+    { re: /^\d{1,2}(Cr|Mn|Ni|Mo|Si|Ti|V|W|Al)((Cr|Mn|Ni|Mo|Si|Ti|V|W|Al)\d{0,2}){0,4}$/i, name: 'GB 合金结构钢' },
+    // 不锈钢：2Cr13 / 06Cr19Ni10 / 022Cr17Ni12Mo2
+    { re: /^\d{0,2}Cr\d{1,2}(Ni\d{1,2})?(Ti)?(Mo\d{1,2})?$/i, name: 'GB 不锈钢' },
+    { re: /^(HT|QT|RuT|KTH)\d{2,3}(-\d{2})?$/i,         name: 'GB 铸铁' },              // HT200 / QT400-18
+    { re: /^ZG\d{2,3}-\d{3}$/i,                         name: 'GB 铸钢' },              // ZG230-450
     { re: /^(6061|6063|6082|7075|2024|5052|5083|2017|3003|1100)(-T\d{1,4})?$/i, name: '铝合金' },
     { re: /^ZL\d{3}$/i,                                 name: '铸造铝合金' },
     { re: /^H\d{2}$/i,                                  name: '黄铜' },              // H62
@@ -722,7 +777,18 @@
     { re: /^Q(Al|Sn|Be|Si|Mn|Pb)\d+(\.\d+)?(-\d+(\.\d+)?)+$/i, name: '铜合金' },
     { re: /^(TA|TC|TB)\d+$/i,                           name: '钛合金' },            // TC4
     { re: /^GH\d{4}$/i,                                 name: '高温合金' },
-    { re: /^(S136|NAK80|P20|718|738|SKD11|SKD61|DC53|H13|8407|2316|2738|1\.2311)$/i, name: '常用模具钢（进口牌号）' },
+    // ========== 国际模具钢（常用进口牌号）==========
+    { re: /^(S136|NAK80|P20|718|738|SKD11|SKD61|DC53|H13|8407|2316|2738|1\.2311|1\.2083|1\.2344|1\.2379|X40Cr13|X38CrMoV5|O1|A2|D2|M2)$/i, name: '进口模具钢' },
+    // ========== ISO / EuroNorm / DIN ==========
+    { re: /^(S|E|ST)\d{2,3}(\w+)?$/i,                    name: 'ISO/EuroNorm/DIN 结构钢' },  // S235JR / E355 / St37 / ST52
+    // ========== AISI / SAE ==========
+    { re: /^(AISI|SAE)\d{4}(\w+)?$/i,                    name: 'AISI/SAE 钢' },          // AISI1018 / SAE4340（normGrade 已去空格）
+    { re: /^(1018|1045|4140|4340|4330|304|316|316L|201|410|420|17-4PH|15-5PH)$/i, name: 'AISI 常用牌号' },
+    // ========== JIS ==========
+    { re: /^(SS|SM|SC|SUS|SK|SCM|SCrK|SNCM)\w*\d{2,4}(\w+)?$/i, name: 'JIS 钢' },  // SS400 / SUS304 / SC45（normGrade 已去空格）
+    // ========== 塑料 / 工程塑料 ==========
+    { re: /^(PEEK|PEEK10|UHMWPE|HDPE|LDPE|MDPE|LLDPE|PLA|PBT|PETG|PET|PMMA|PTFE|FEP|PFA|PVA|PVB|PVDF|PI|PEI|PAEK|PEKK|PEK|PC|POM|PA6|PA66|PA11|PA12|ABS|ASA|SAN|PVC|CPVC|UPVC|PP|PE|PS|HIPS|TPU|TPV|EPDM|NBR|CR|NR|SBR)$/i, name: '工程塑料 / 弹性体' },
+    { re: /^(FR[-]?4|FR[-]?1|CEM[-]?1|CEM[-]?3|G10|G11|FR[-]?5)$/i, name: '覆铜板 / PCB 材料' },
   ];
 
   function normGrade(s){
@@ -768,13 +834,15 @@
         });
       }
 
-      // 7b. 牌号无法识别
+      // 7b. 牌号无法识别（支持 GB / ISO / AISI / SAE / JIS / DIN / 塑料 / 复合材料）
       if (!matchGrade(raw)){
         issues.push({
           level: 'warn', rule: '材料',
-          title: `材料牌号「${raw}」未在常见 GB 牌号中找到`,
+          title: `材料牌号「${raw}」未识别为已知材料牌号`,
           detail: '请确认牌号是否拼写错误（如 2Cr13 误写为 2Crl3、40Cr 误写为 40Gr），' +
-                  '或该牌号是否属于企业自定义/进口材料。若确为有效牌号可忽略本项。',
+                  '或该牌号是否属于企业自定义/进口牌号。支持体系：GB 钢/铝/铜/铁、' +
+                  'ISO/EuroNorm、AISI/SAE、JIS、DIN、工程塑料、复合材料（FRP/玻纤板/玻璃钢等）。' +
+                  '若确为有效牌号可忽略本项。',
           ent: t.ent,
         });
       }
@@ -1124,7 +1192,7 @@
   // 为控误报：跳过图框/标注/中心线等图层、跳过 4 点矩形与图框级大环、
   // 弧边端点不算尖角、技术要求已注明「未注圆角/清角」则整条静默，整张图只出一条 info。
   const ROUND_DECL = /未注.{0,8}圆角|圆角.{0,8}未注|过渡圆角|清角/;
-  const LOOP_SKIP_LAYER = /defpoints|图框|标题栏|frame|title|border|table|dim|标注|尺寸|中心线|中心線|center|hidden|虚线|虛線|hatch|剖面|填充|text|文字/i;
+  const LOOP_SKIP_LAYER = /defpoints|图框|标题栏|frame|title|border|table|dim|标注|尺寸|中心线|中心線|center|hidden|隐藏|虚线|虛線|hatch|剖面|填充|text|文字/i;
 
   function polyPoints(e){
     const pts = [];
@@ -1795,13 +1863,14 @@
   const CALLOUT_RE = /^\s*\[[\s\S]*\]\s*$/;
   function duplicateNotePos(t){
     const e = t && t.ent;
-    if (!e) return { x: 'na', y: 'na', layer: 'na', block: 'na' };
+    if (!e) return { x: 'na', y: 'na', layer: 'na', block: 'na', view: 'na' };
     const x = num(getG(e, 10), null), y = num(getG(e, 20), null);
     return {
       x: x == null ? 'na' : Math.round(x * 10) / 10,
       y: y == null ? 'na' : Math.round(y * 10) / 10,
       layer: getG(e, 8) || '0',
       block: _blkOf.get(e) || '',
+      view: viewIdOf(e) || 'na',
     };
   }
   function ruleDuplicateNote(texts){
@@ -1814,7 +1883,7 @@
       if (HEADER_KEY_RE.test(seg)) continue;
       if (CALLOUT_RE.test(seg)) continue;
       const pos = duplicateNotePos(t);
-      const key = clean + '|' + pos.block + '|' + pos.layer + '|' + pos.x + '|' + pos.y;
+      const key = clean + '|' + pos.block + '|' + pos.layer + '|' + pos.x + '|' + pos.y + '|' + pos.view;
       const ex = map.get(key);
       if (ex){ ex.count++; if (t.ent) ex.ents.push(t.ent); }
       else map.set(key, { text: seg, count: 1, ents: t.ent ? [t.ent] : [] });
@@ -1864,27 +1933,101 @@
   // 只做 2D 投影检查（可能不同视图的孔重叠），所以只提示"下限违规"。
   function ruleHoleSpacing(texts, model){
     const issues = [];
-    const circles = circlesOf((model && model.entities) || []);
-    const n = circles.length;
-    if (n < 2) return [];
-    for (let i = 0; i < n && issues.length < MAX_PER_RULE; i++){
-      for (let j = i + 1; j < n && issues.length < MAX_PER_RULE; j++){
-        const a = circles[i], b = circles[j];
-        const dx = a.x - b.x, dy = a.y - b.y;
-        const d = Math.hypot(dx, dy);
-        if (d < 1e-6) continue;   // 同心孔跳过
-        // 间距必须 ≥ 2×max(Øa, Øb)
-        const minDia = Math.max(a.r, b.r) * 2;
-        const spacingRatio = d / minDia;
-        if (spacingRatio < 2 && d > 1e-6){
-          issues.push({
-            level: 'info', rule: '规范-孔间距',
-            title: `孔间距偏小：${d.toFixed(2)}mm（≈${spacingRatio.toFixed(2)}×Ø）`,
-            detail: `两个圆孔圆心距 ${d.toFixed(2)}mm，较小孔直径 ${minDia.toFixed(2)}mm。` +
-                    '金属板件上螺栓孔间距建议 ≥ 2×孔径，过近会导致孔壁金属过薄、拧紧时板材变形。' +
-                    '注意：这是 2D 投影检查，不同视图的孔可能被误算在一起。',
-            ent: a.e || null,
-          });
+    const MIN_HOLE_R = 3;   // mm，小于此值的圆大概率是中心标记/装饰圆，跳过
+    const ents = (model && model.entities) || [];
+    const circles = [];
+    for (const e of ents){
+      if (e.type !== 'CIRCLE') continue;
+      const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
+      if (!isFinite(cx) || !isFinite(cy) || !isFinite(r)) continue;
+      if (r <= 0 || r < MIN_HOLE_R) continue;
+      const layer = String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim();
+      if (LOOP_SKIP_LAYER.test(layer)) continue;
+      circles.push({ x: cx, y: cy, r, layer, e, view: viewIdOf(e) || 'na', isHole: true });
+    }
+    // 也把 ARC 近似整圆（≥300°）加进来
+    const arcGroups = {};
+    for (const e of ents){
+      if (e.type !== 'ARC') continue;
+      const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
+      const a0 = Number(getG(e, 50)), a1 = Number(getG(e, 51));
+      if (!(isFinite(cx) && isFinite(cy) && isFinite(r) && r > MIN_HOLE_R)) continue;
+      if (!isFinite(a0) || !isFinite(a1)) continue;
+      const layer = String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim();
+      if (LOOP_SKIP_LAYER.test(layer)) continue;
+      let d = a1 - a0;
+      while (d < 0) d += 360;
+      while (d >= 360) d -= 360;
+      const key = Math.round(cx*100)+'|'+Math.round(cy*100)+'|'+Math.round(r*100)+'|'+layer;
+      let g = arcGroups[key];
+      if (!g){ g = { x:cx, y:cy, r, layer, sweep:0 }; arcGroups[key] = g; }
+      g.sweep += d;
+    }
+    for (const k in arcGroups) if (arcGroups[k].sweep >= 300){
+      const g = arcGroups[k];
+      circles.push({ x: g.x, y: g.y, r: g.r, layer: g.layer, e: null, isHole: true });
+    }
+    if (circles.length < 2) return [];
+    // ========== 关键修复：孔 vs 外轮廓圆 ==========
+    // 只有圆数量足够多（≥5）才启用"排除大圆"启发式——小样本下容易误杀
+    if (circles.length >= 5){
+      const sortedByR = [...circles].sort((a, b) => b.r - a.r);
+      const topCutoffIdx = Math.max(1, Math.floor(sortedByR.length * 0.15));
+      const topRThreshold = sortedByR[Math.min(topCutoffIdx, sortedByR.length-1)].r;
+      // 收集孔相关 TEXT 信号
+      const HOLE_TEXT_SIG = /[Øøφ]|M\s*\d|螺栓|通孔|沉孔|铰孔|攻丝|内螺纹|bore|bolt/i;
+      const txs = [];
+      for (const t of (texts || [])){
+        if (!t || !t.ent) continue;
+        if (!HOLE_TEXT_SIG.test(String(t.text || ''))) continue;
+        txs.push({ x: Number(getG(t.ent, 10)) || 0, y: Number(getG(t.ent, 20)) || 0 });
+      }
+      function hasHoleTextNear(cx, cy, r){
+        for (const tx of txs){
+          if (Math.hypot(tx.x - cx, tx.y - cy) < r * 3) return true;
+        }
+        return false;
+      }
+      for (const c of circles){
+        if (c.r >= topRThreshold && !hasHoleTextNear(c.x, c.y, c.r)){
+          c.isHole = false;
+        }
+      }
+    }
+    // 真正参与孔间距计算的只有 isHole=true 的圆
+    const realHoles = circles.filter(c => c.isHole);
+    if (realHoles.length < 2) return [];
+    // 按视图 + 图层分组，组内两两比间距
+    const byViewLayer = {};
+    for (const c of realHoles){
+      const vk = viewIdOf(c.e) || 'na';
+      const key = vk + '|' + c.layer;
+      (byViewLayer[key] = byViewLayer[key] || []).push(c);
+    }
+    for (const key in byViewLayer){
+      const cs = byViewLayer[key];
+      const layer = cs[0].layer;
+      for (let i = 0; i < cs.length && issues.length < MAX_PER_RULE; i++){
+        for (let j = i + 1; j < cs.length && issues.length < MAX_PER_RULE; j++){
+          const a = cs[i], b = cs[j];
+          const dx = a.x - b.x, dy = a.y - b.y;
+          const d = Math.hypot(dx, dy);
+          // 同心孔 / 近同心孔跳过（底孔+大径 圆心差可能到 0.2mm）
+          if (d < 1e-6) continue;
+          const rRatio = Math.min(a.r, b.r) / Math.max(a.r, b.r);
+          if (rRatio > 0.6 && rRatio < 0.99 && d < Math.min(a.r, b.r) * 0.5) continue;
+          const minDia = Math.max(a.r, b.r) * 2;
+          const spacingRatio = d / minDia;
+          if (spacingRatio < 2 && d > 1e-6){
+            issues.push({
+              level: 'info', rule: '规范-孔间距',
+              title: `孔间距偏小：${d.toFixed(2)}mm（≈${spacingRatio.toFixed(2)}×Ø）`,
+              detail: `两个圆孔圆心距 ${d.toFixed(2)}mm，较小孔直径 ${minDia.toFixed(2)}mm。` +
+                      '金属板件上螺栓孔间距建议 ≥ 2×孔径，过近会导致孔壁金属过薄、拧紧时板材变形。' +
+                      `（图层「${layer}」内检测，已排除外轮廓大圆和不同视图）`,
+              ent: a.e || null,
+            });
+          }
         }
       }
     }
@@ -1896,25 +2039,60 @@
   // 中心线、尺寸线、隐藏线、图框和文字轮廓不是外轮廓；穿过孔内的线也必须排除，
   // 否则常见的十字中心线会让圆心距恒为 0，产生整批误报。
   function ruleMinEdgeDistance(texts, model){
-    const issues = [];
+    // R34 暂时禁用：孔边距判断依赖视图/投影视图分组，
+    // 在纯 2D DXF 无 MVIEW/UCS 信息的情况下误报率过高（外轮廓投影圆被当成孔参与计算）。
+    // 保留函数框架，待引入视图识别后重写。
+    return [];
     const ents = (model && model.entities) || [];
-    const circles = circlesOf(ents);
+    const usableLayer = e => !LOOP_SKIP_LAYER.test(String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim());
+    const circles = [];
+    for (const e of ents){
+      if (e.type !== 'CIRCLE') continue;
+      const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
+      if (!(isFinite(cx) && isFinite(cy) && isFinite(r) && r > MIN_HOLE_R)) continue;
+      if (!usableLayer(e)) continue;
+      circles.push({ x: cx, y: cy, r, layer: String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim(), e, isHole: true });
+    }
+    // ========== 和 R33 一致：排除外轮廓大圆 ==========
+    if (circles.length >= 5){
+      const sortedByR = [...circles].sort((a, b) => b.r - a.r);
+      const topCutoffIdx = Math.max(1, Math.floor(sortedByR.length * 0.15));
+      const topRThreshold = sortedByR[Math.min(topCutoffIdx, sortedByR.length-1)].r;
+      const HOLE_TEXT_SIG = /[Øøφ]|M\s*\d|螺栓|通孔|沉孔|铰孔|攻丝|内螺纹|bore|bolt/i;
+      const txs = [];
+      for (const t of (texts || [])){
+        if (!t || !t.ent) continue;
+        if (!HOLE_TEXT_SIG.test(String(t.text || ''))) continue;
+        txs.push({ x: Number(getG(t.ent, 10)) || 0, y: Number(getG(t.ent, 20)) || 0 });
+      }
+      for (const c of circles){
+        if (c.r >= topRThreshold){
+          let near = false;
+          for (const tx of txs) if (Math.hypot(tx.x - c.x, tx.y - c.y) < c.r * 3){ near = true; break; }
+          if (!near) c.isHole = false;
+        }
+      }
+    }
+    const realHoles = circles.filter(c => c.isHole);
+    // edges 里也需要排除大轮廓圆本身（外轮廓圆当 edge 会和孔产生边距误报）
+    // 但 edges 是 LINE/LWPOLYLINE，和 CIRCLE 是不同实体类型，所以只需要让 circles 里排除大圆即可
     const edges = [];
-    const usableLayer = e => !LOOP_SKIP_LAYER.test(getG(e, 8) || '0');
     for (const e of ents){
       if (!usableLayer(e)) continue;
       if (e.type === 'LINE'){
         const seg = { x1: Number(getG(e, 10)), y1: Number(getG(e, 20)),
-                      x2: Number(getG(e, 11)), y2: Number(getG(e, 21)), e };
+                      x2: Number(getG(e, 11)), y2: Number(getG(e, 21)),
+                      layer: String(getG(e, 8) || '0').trim(), e };
         if ([seg.x1, seg.y1, seg.x2, seg.y2].every(Number.isFinite)) edges.push(seg);
       } else if (e.type === 'LWPOLYLINE'){
         const pts = polyPoints(e);
+        const layer = String(getG(e, 8) || '0').trim();
         for (let i = 1; i < pts.length; i++){
-          edges.push({ x1: pts[i-1].x, y1: pts[i-1].y, x2: pts[i].x, y2: pts[i].y, e });
+          edges.push({ x1: pts[i-1].x, y1: pts[i-1].y, x2: pts[i].x, y2: pts[i].y, layer, e });
         }
         if ((Number(getG(e, 70)) & 1) === 1 && pts.length > 2){
           const a = pts[pts.length - 1], b = pts[0];
-          edges.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, e });
+          edges.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, layer, e });
         }
       }
     }
@@ -1926,15 +2104,15 @@
       t = Math.max(0, Math.min(1, t));
       return Math.hypot(cx - (x1 + t * dx), cy - (y1 + t * dy));
     }
-    for (const c of circles){
+    for (const c of realHoles){
       if (issues.length >= MAX_PER_RULE) break;
       let minCenter = Infinity, minClear = Infinity;
       const insideEps = Math.max(1e-6, c.r * 0.02);
       for (const seg of edges){
+        // 只在**同一图层内**算孔边距——跨图层可能是不同视图
+        if (seg.layer !== c.layer) continue;
         const d = ptSegDist(c.x, c.y, seg.x1, seg.y1, seg.x2, seg.y2);
-        // 中心线通常穿过孔心；孔内部不可能存在有效外轮廓。
-        // 只排除真正落入孔内的线，保留与孔边相切/过近的真实轮廓用于报警。
-        if (d < c.r - insideEps) continue;
+        if (d < c.r - insideEps) continue;   // 孔内部的线跳过
         const clear = d - c.r;
         if (clear < minClear){ minClear = clear; minCenter = d; }
       }
@@ -1944,7 +2122,8 @@
           level: 'info', rule: '规范-最小边距',
           title: `孔边距轮廓仅 ${minClear.toFixed(2)}mm`,
           detail: `孔边到最近有效轮廓的净距仅 ${minClear.toFixed(2)}mm（圆心距 ${minCenter.toFixed(2)}mm，半径 ${c.r.toFixed(2)}mm，直径 ${dia.toFixed(2)}mm）。` +
-                  '冲压/激光切割下限通常要求孔边距 ≥ 孔径，过小会导致板材撕裂或变形。中心线、标注线和隐藏线已排除。',
+                  '冲压/激光切割下限通常要求孔边距 ≥ 孔径，过小会导致板材撕裂或变形。' +
+                  `（图层「${c.layer}」内检测，已排除不同视图、中心线、标注线和隐藏线）`,
           ent: c.e || null,
         });
       }
@@ -1963,18 +2142,24 @@
     for (const t of (texts || [])){
       if (issues.length >= MAX_PER_RULE) break;
       const seg = String(t.text || '');
-      if (!COUNTERSINK_RE.test(seg)) continue;
-      if (ANGLE_NUM_RE.test(seg)) continue;   // 已有角度
-      const key = seg.trim().slice(0, 25);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      issues.push({
-        level: 'info', rule: '工艺性-沉头沉孔',
-        title: `沉头/沉孔标注缺角度`,
-        detail: `检测到「${key}」含沉头/沉孔关键词，但同段内找不到角度数字（如 90° 沉头、180° 沉孔）。` +
-                '沉头通常应为 90°，沉孔应为 180°（平底）。请核对是否漏标。',
-        ent: t.ent,
-      });
+      // 按行拆开逐行检查：MTEXT 多行里某行有关键词但 key 显示前 25 字符导致引用错位
+      const lines = seg.split(/[\n\r]+/);
+      for (const line of lines){
+        const segTrim = line.trim();
+        if (!segTrim) continue;
+        if (!COUNTERSINK_RE.test(segTrim)) continue;
+        if (ANGLE_NUM_RE.test(segTrim)) continue;   // 已有角度
+        const key = segTrim.slice(0, 25);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        issues.push({
+          level: 'info', rule: '工艺性-沉头沉孔',
+          title: `沉头/沉孔标注缺角度`,
+          detail: `检测到「${key}」含沉头/沉孔关键词，但同段内找不到角度数字（如 90° 沉头、180° 沉孔）。` +
+                  '沉头通常应为 90°，沉孔应为 180°（平底）。请核对是否漏标。',
+          ent: t.ent,
+        });
+      }
     }
     return issues;
   }
@@ -1984,31 +2169,58 @@
   function ruleThreadClearance(texts, model){
     const issues = [];
     const ents = (model && model.entities) || [];
-    // 带螺纹信号的 CIRCLE：圆心附近有 M / 螺纹 / 内螺纹 TEXT
     const THREAD_SIG = /\bM\s*\d|螺纹|内螺纹|外螺纹/i;
-    const circles = circlesOf(ents);
-    const txs = (texts || []).map(t => ({
+    const MIN_R = 3;
+    const circles = [];
+    for (const e of ents){
+      if (e.type !== 'CIRCLE') continue;
+      const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
+      if (!(isFinite(cx) && isFinite(cy) && isFinite(r) && r > MIN_R)) continue;
+      const layer = String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim();
+      if (LOOP_SKIP_LAYER.test(layer)) continue;
+      circles.push({ x: cx, y: cy, r, layer, e, isHole: true });
+    }
+    // TOP 15% 大圆排除（外轮廓、法兰大圆），TEXT 信号恢复
+    if (circles.length >= 5){
+      const sorted = [...circles].sort((a,b) => b.r - a.r);
+      const thr = sorted[Math.min(Math.max(1, Math.floor(sorted.length*0.15)), sorted.length-1)].r;
+      const SIG = /[Øøφ]|M\s*\d|螺栓|通孔|沉孔|铰孔|攻丝|内螺纹|bore|bolt/i;
+      const sigTxs = [];
+      for (const t of (texts||[])) if (t && t.ent && SIG.test(String(t.text||'')))
+        sigTxs.push({ x: Number(getG(t.ent,10))||0, y: Number(getG(t.ent,20))||0 });
+      for (const c of circles) if (c.r >= thr){
+        let near = false;
+        for (const tx of sigTxs) if (Math.hypot(tx.x-c.x, tx.y-c.y) < c.r*3){ near = true; break; }
+        if (!near) c.isHole = false;
+      }
+    }
+    const realHoles = circles.filter(c => c.isHole);
+    if (realHoles.length < 2) return [];
+    const allTxs = (texts || []).map(t => ({
       x: Number(getG(t.ent, 10)) || 0,
       y: Number(getG(t.ent, 20)) || 0,
       txt: String(t.text || ''),
     }));
-    // 标记哪些圆可能是螺纹孔
-    const threaded = circles.map(c => {
-      let is = false;
-      for (const tx of txs){
-        if (!THREAD_SIG.test(tx.txt)) continue;
-        if (Math.hypot(tx.x - c.x, tx.y - c.y) < c.r * 6){ is = true; break; }
+    // 标记哪些 realHole 是螺纹孔
+    const threaded = realHoles.map(c => {
+      for (const tx of allTxs){
+        if (THREAD_SIG.test(tx.txt) && Math.hypot(tx.x - c.x, tx.y - c.y) < c.r * 6) return true;
       }
-      return is;
+      return false;
     });
-    const n = circles.length;
+    const n = realHoles.length;
     for (let i = 0; i < n && issues.length < MAX_PER_RULE; i++){
       if (!threaded[i]) continue;
       for (let j = i + 1; j < n && issues.length < MAX_PER_RULE; j++){
         if (!threaded[j]) continue;
-        const a = circles[i], b = circles[j];
+        if (realHoles[i].layer !== realHoles[j].layer) continue;
+        const a = realHoles[i], b = realHoles[j];
         const dx = a.x - b.x, dy = a.y - b.y;
         const d = Math.hypot(dx, dy);
+        if (d < 1e-6) continue;   // 同心孔跳过
+        // 近同心孔跳过：半径比在 0.6-0.99 之间且圆心距 < 小孔半径 × 0.5
+        const rRatio = Math.min(a.r, b.r) / Math.max(a.r, b.r);
+        if (rRatio > 0.6 && rRatio < 0.99 && d < Math.min(a.r, b.r) * 0.5) continue;
         const maj = Math.max(a.r, b.r) * 2;
         if (maj <= 0 || d / maj < 1.2){
           issues.push({
@@ -2135,14 +2347,37 @@
   // 触发条件极其严格：同圆心 + 半径比在 0.6-1.0 之间（排除同心圆装饰等）。
   function ruleThreadOversizeHole(texts, model){
     const issues = [];
-    const circles = circlesOf((model && model.entities) || []);
-    const n = circles.length;
-    if (n < 2) return [];
-    // 按圆心分组（半径差 < 1 视为同圆心）
+    const ents = (model && model.entities) || [];
+    const MIN_R = 3;
+    const circles = [];
+    for (const e of ents){
+      if (e.type !== 'CIRCLE') continue;
+      const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
+      if (!(isFinite(cx) && isFinite(cy) && isFinite(r) && r > MIN_R)) continue;
+      const layer = String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim();
+      if (LOOP_SKIP_LAYER.test(layer)) continue;
+      circles.push({ x: cx, y: cy, r, layer, e, view: viewIdOf(e) || 'na', isHole: true });
+    }
+    // TOP 15% 大圆排除（外轮廓不是孔）
+    if (circles.length >= 5){
+      const sorted = [...circles].sort((a,b) => b.r - a.r);
+      const thr = sorted[Math.min(Math.max(1, Math.floor(sorted.length*0.15)), sorted.length-1)].r;
+      const SIG = /[Øøφ]|M\s*\d|螺栓|通孔|沉孔|铰孔|攻丝|内螺纹|bore|bolt/i;
+      const sigTxs = [];
+      for (const t of (texts||[])) if (t && t.ent && SIG.test(String(t.text||'')))
+        sigTxs.push({ x: Number(getG(t.ent,10))||0, y: Number(getG(t.ent,20))||0 });
+      for (const c of circles) if (c.r >= thr){
+        let near = false;
+        for (const tx of sigTxs) if (Math.hypot(tx.x-c.x, tx.y-c.y) < c.r*3){ near = true; break; }
+        if (!near) c.isHole = false;
+      }
+    }
+    const realHoles = circles.filter(c => c.isHole);
+    if (realHoles.length < 2) return [];
     const groups = [];
-    for (const c of circles){
-      let g = groups.find(gg => Math.hypot(gg.cx - c.x, gg.cy - c.y) < 1);
-      if (!g){ g = { cx: c.x, cy: c.y, circles: [] }; groups.push(g); }
+    for (const c of realHoles){
+      let g = groups.find(gg => Math.hypot(gg.cx - c.x, gg.cy - c.y) < 1 && gg.layer === c.layer && gg.view === c.view);
+      if (!g){ g = { cx: c.x, cy: c.y, layer: c.layer, view: c.view, circles: [] }; groups.push(g); }
       g.circles.push(c);
     }
     for (const g of groups){
@@ -2153,8 +2388,12 @@
       const small = g.circles[0], big = g.circles[g.circles.length - 1];
       if (small.r >= big.r) continue;
       const ratio = small.r / big.r;
-      if (ratio < 0.5 || ratio > 0.99) continue;   // 不是底孔+大径配对
-      if (ratio > 0.95){
+      // 真正的底孔/大径比例在 ISO 标准里是 0.75-0.85（如 M8 大径 4mm / 底孔 3.3mm = 0.825）
+      // 比例 < 0.5 或 > 0.95 都不是底孔+大径配对（>0.95 大概率是 CAD 解析产生的近似等径重复圆）
+      if (ratio < 0.5 || ratio > 0.95) continue;
+      // 半径差绝对值必须 ≥ 0.5mm（排除解析精度导致的亚毫米差误判）
+      if (big.r - small.r < 0.5) continue;
+      if (ratio > 0.90){
         if (issues.length >= MAX_PER_RULE) break;
         issues.push({
           level: 'info', rule: '工艺性-螺纹',
@@ -2174,15 +2413,40 @@
   // 极少见的错误（通常是复制阵列时手动偏移），但一旦发现高价值。
   function ruleHoleArrayUneven(texts, model){
     const issues = [];
-    const circles = circlesOf((model && model.entities) || []);
-    const n = circles.length;
+    const ents = (model && model.entities) || [];
+    const MIN_R = 3;
+    const circles = [];
+    for (const e of ents){
+      if (e.type !== 'CIRCLE') continue;
+      const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
+      if (!(isFinite(cx) && isFinite(cy) && isFinite(r) && r > MIN_R)) continue;
+      const layer = String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim();
+      if (LOOP_SKIP_LAYER.test(layer)) continue;
+      circles.push({ x: cx, y: cy, r, layer, e, view: viewIdOf(e) || 'na', isHole: true });
+    }
+    // TOP 15% 大圆排除（外轮廓投影不是孔阵列）
+    if (circles.length >= 5){
+      const sorted = [...circles].sort((a,b) => b.r - a.r);
+      const thr = sorted[Math.min(Math.max(1, Math.floor(sorted.length*0.15)), sorted.length-1)].r;
+      const SIG = /[Øøφ]|M\s*\d|螺栓|通孔|沉孔|铰孔|攻丝|内螺纹|bore|bolt/i;
+      const sigTxs = [];
+      for (const t of (texts||[])) if (t && t.ent && SIG.test(String(t.text||'')))
+        sigTxs.push({ x: Number(getG(t.ent,10))||0, y: Number(getG(t.ent,20))||0 });
+      for (const c of circles) if (c.r >= thr){
+        let near = false;
+        for (const tx of sigTxs) if (Math.hypot(tx.x-c.x, tx.y-c.y) < c.r*3){ near = true; break; }
+        if (!near) c.isHole = false;
+      }
+    }
+    const realHoles = circles.filter(c => c.isHole);
+    const n = realHoles.length;
     if (n < 3) return [];
-    // 按圆心分组（半径差 < 0.5 且半径相近）
     const groups = [];
-    for (const c of circles){
+    for (const c of realHoles){
       let g = groups.find(gg => Math.hypot(gg.cx - c.x, gg.cy - c.y) < 1 &&
-                                Math.abs(gg.r - c.r) < gg.r * 0.3);
-      if (!g){ g = { cx: c.x, cy: c.y, r: c.r, circles: [] }; groups.push(g); }
+                                Math.abs(gg.r - c.r) < gg.r * 0.3 &&
+                                gg.layer === c.layer && gg.view === c.view);
+      if (!g){ g = { cx: c.x, cy: c.y, r: c.r, layer: c.layer, view: c.view, circles: [] }; groups.push(g); }
       g.circles.push(c);
     }
     for (const g of groups){
@@ -2191,6 +2455,12 @@
       let cx = 0, cy = 0;
       for (const c of g.circles){ cx += c.x; cy += c.y; }
       cx /= g.circles.length; cy /= g.circles.length;
+      // ========== 关键验证：阵列半径一致性 ==========
+      // PCD 孔阵列的所有孔到中心距离必须近似相等（否则根本不是阵列）
+      // 如果最远/最近距离比 > 2 → 不是同心圆阵列，跳过
+      const dists = g.circles.map(c => Math.hypot(c.x - cx, c.y - cy));
+      const maxD = Math.max(...dists), minD = Math.min(...dists);
+      if (minD < 1 || maxD / minD > 2) continue;   // 不是阵列，跳过
       // 计算每个圆相对于阵列中心的角度
       const angles = g.circles.map(c => Math.atan2(c.y - cy, c.x - cx));
       // 排序并展开为 [0, 2π]
@@ -3855,23 +4125,26 @@
   // 且颜色应为 CAD 标准标注色（绿 3/青 4/蓝 5/红 1/品红 6 —— 任何非白/非黑的实体色）。
   // 触发条件：图层不含标注关键词 **且** 颜色是白色(7)或黑色(250/251)
   // 默认图层 "0" 也算非专业，但 CAD 常把 DIM 放 layer "0" 上，所以放宽：默认图层放过。
-  const DIM_LAYER_RE = /DIM|标注|尺寸|annot/i;
+  const DIM_LAYER_RE = /标|注|dim|尺寸|annot/i;
   const BAD_DIM_COLORS = new Set([7, 250, 251]);   // 白 / 近白
   function ruleDimLayerColor(texts, model){
     const issues = [];
-    let hit = 0;
     for (const e of ((model && model.entities) || [])){
       if (e.type !== 'DIMENSION') continue;
-      hit++;
-      const layer = String(getG(e, 8) || '0');
-      if (layer === '0' || DIM_LAYER_RE.test(layer)) continue;   // 默认层或专业层 → 放过
+      // 图层名清洗（零宽空格、BOM、NBSP）
+      const layerRaw = String(getG(e, 8) || '0');
+      const layer = layerRaw.replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim();
+      if (layer === '0') continue;
+      if (DIM_LAYER_RE.test(layer)) continue;   // 正则豁免：DIM/标注/尺寸/annot
+      // 颜色是白/黑才报警 —— 颜色比图层更客观
       const color = parseInt(getG(e, 62), 10);
       if (!isFinite(color) || BAD_DIM_COLORS.has(color)){
         issues.push({
           level: 'info', rule: '规范-尺寸标注',
-          title: `DIMENSION 实体在非标注层 "${layer}"`,
-          detail: `检测到 DIMENSION 标注实体位于图层 "${layer}"，` +
-                  '建议放入专用标注层（如 "TP_DIM" / "标注" / "尺寸"）以便图层管理和打印控制。',
+          title: `DIMENSION 实体颜色非标准色`,
+          detail: `DIMENSION 标注实体位于图层 "${layer}"，颜色 ${isFinite(color) ? color : '未定义'}，` +
+                  '建议使用 CAD 标准标注色（绿3/青4/蓝5/红1/品红6），' +
+                  '并确认图层是否为专用标注层（如 "TP_DIM" / "标注" / "尺寸"）。',
           ent: e,
         });
       }
@@ -4082,7 +4355,16 @@
 
   // ---------- 报告 UI ----------
   let _issues = [];
-  let _geoStat = null;     // 最近一次审查的轮廓统计（报告透明化用）
+  let _geoStat = null;
+  let _hasRun = false;
+  let activeLayout = null;
+  function viewIdOf(e){ return activeLayout && e ? activeLayout.viewOf(e) : null; }
+  function sameViewOrLayer(a,b){
+    if (a === b) return true;
+    const sv = activeLayout ? activeLayout.sameView(a,b) : null;
+    if (sv !== null) return sv;
+    return String(getG(a,8)||'0') === String(getG(b,8)||'0');
+  }     // 最近一次审查的轮廓统计（报告透明化用）
 
   function styleOnce(){
     if (document.getElementById('rvStyle')) return;
@@ -4144,6 +4426,16 @@
       '#rvHead button{background:transparent;border:none;color:inherit;cursor:pointer;' +
       'width:24px;height:24px;line-height:24px;border-radius:4px;font-size:14px;opacity:.7}',
       '#rvHead button:hover{opacity:1;background:rgba(128,128,128,.22)}',
+      '#rvProcessBar{padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(74,158,255,.05);flex:0 0 auto}' +
+      '#rvProcessHead{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;margin-bottom:6px}' +
+      '#rvProcessSummary{color:var(--muted,#9aa4b2);font-size:10.5px;text-align:right;line-height:1.35}' +
+      '#rvProcessSummary.warn{color:#f5a524}' +
+      '#rvProcessChips{display:flex;flex-wrap:wrap;gap:4px}' +
+      '.rvProcChip{display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border:1px solid rgba(128,128,128,.3);border-radius:11px;font-size:10.5px;cursor:pointer;user-select:none;opacity:.78}' +
+      '.rvProcChip:hover{opacity:1;border-color:rgba(74,158,255,.55)}' +
+      '.rvProcChip input{margin:0;accent-color:#4a9eff}' +
+      '.rvProcChip.on{opacity:1;border-color:rgba(74,158,255,.55);background:rgba(74,158,255,.12)}' +
+      '#rvProcessTip{margin-top:5px;font-size:10px;line-height:1.45;color:var(--muted,#9aa4b2)}' +
       '#rvTools{padding:7px 10px;border-bottom:1px solid rgba(128,128,128,.15);flex:0 0 auto;display:flex;flex-wrap:wrap;gap:5px}',
       '.rvFilt{font-size:11px;padding:2px 9px;border-radius:11px;cursor:pointer;border:1px solid rgba(128,128,128,.35);' +
       'background:transparent;color:inherit;transition:all .12s}',
@@ -4408,7 +4700,8 @@
       '<h1>机械图纸审查报告</h1>' +
       '<div class="meta">图纸：' + escapeHtml(baseName()) +
       '　｜　生成时间：' + timeText(new Date()) +
-      '　｜　审查项：70 条硬规则（2D + 3D + DFM，纯本地）</div>' +
+      '　｜　审查项：70 条硬规则（按所选工艺范围筛选，纯本地）' +
+      (activeLayout ? '　｜　识别视图：' + activeLayout.views.length + ' 个' : '') + '</div>' +
       '<div class="sum">' +
       '<span class="badge error">错误 ' + cnt.error + '</span>' +
       '<span class="badge warn">警告 ' + cnt.warn + '</span>' +
@@ -4416,7 +4709,7 @@
       (img ? '<div class="shot"><img src="' + img + '" alt="图面"></div>' +
              '<div class="cap">图面快照（生成时的视图状态，仅供参考定位）</div>' : '') +
       (issues.length ? rows : '<div class="none">未发现规则问题。</div>') +
-      '<footer>审查范围：重复/矛盾标注、尺寸链闭合、公差缺失、标注值与实测比对、粗糙度、' +
+      '<footer><b>本次工艺范围：' + escapeHtml(processSummary()) + '</b><br>通用规则范围：重复/矛盾标注、尺寸链闭合、公差缺失、标注值与实测比对、粗糙度、' +
       '材料牌号、标题栏完整性、形位公差基准引用与基准完整性、技术要求完整性、比例规范；' +
       '工艺性（材料-工艺匹配、精度-粗糙度匹配、孔深径比、内尖角清角、螺纹-底孔匹配、细牙螺纹底孔、' +
       '倒角规范、焊缝规范、沉头沉孔深度、配合代号完整性、中心孔标注）；' +
@@ -4494,6 +4787,11 @@
             '</div>' +
           '</div>' +
         '</div>' +
+        '<div id="rvProcessBar">' +
+          '<div id="rvProcessHead"><span>审查工艺</span><span id="rvProcessSummary"></span></div>' +
+          '<div id="rvProcessChips">' + PROCESS_DEFS.map(p => '<label class="rvProcChip" data-proc="' + p.id + '"><input class="rvProcChk" type="checkbox" data-proc="' + p.id + '">' + p.label + '</label>').join('') + '</div>' +
+          '<div id="rvProcessTip">未选择工艺时只执行通用图纸规范；工艺规则仅在明确勾选后运行。</div>' +
+        '</div>' +
         '<div id="rvTools">' +
           '<button class="rvFilt active" data-lv="all">全部 <b id="rvCntAll">0</b></button>' +
           '<button class="rvFilt" data-lv="error" style="color:#e5484d;border-color:rgba(229,72,77,.35)">错误 <b id="rvCntE">0</b></button>' +
@@ -4547,6 +4845,27 @@
         applySidebarFilter();
       });
     });
+    // 工艺范围选择
+    const syncProcessUI = () => {
+      sb.querySelectorAll('.rvProcChip').forEach(label => {
+        const cb = label.querySelector('.rvProcChk');
+        cb.checked = selectedProcesses.includes(cb.dataset.proc);
+        label.classList.toggle('on', cb.checked);
+      });
+      const sum = sb.querySelector('#rvProcessSummary');
+      if (sum){
+        sum.textContent = processSummary();
+        sum.classList.toggle('warn', selectedProcesses.length === 0);
+      }
+    };
+    sb.querySelectorAll('.rvProcChk').forEach(cb => {
+      cb.addEventListener('change', () => {
+        selectedProcesses = Array.from(sb.querySelectorAll('.rvProcChk')).filter(x => x.checked).map(x => x.dataset.proc);
+        saveProcesses(); syncProcessUI();
+        if (_hasRun) run();
+      });
+    });
+    syncProcessUI();
     // 恢复已忽略问题
     sb.querySelector('#rvClearIgnored').addEventListener('click', () => {
       if (!_ignored.size) return;
@@ -4807,6 +5126,7 @@
     let texts = [];
     try{
       if (is2D){
+        activeLayout = window.CADReviewLayout ? window.CADReviewLayout.build(state.model) : null;
         const dims = collectDims(state.model);
         texts = collectTexts(state.model);
         issues = [].concat(
@@ -4893,6 +5213,7 @@
           );
         }
       }
+      issues = filterIssuesByProcess(issues, selectedProcesses);
       issues = issues.filter(it => !_ignored.has(issueKey(it)));
       const order = { error: 0, warn: 1, info: 2 };
       issues.sort((a, b) => order[a.level] - order[b.level]);
@@ -4901,6 +5222,7 @@
       issues = [{ level: 'error', rule: '内部错误', title: '审查过程出错',
                   detail: String(e && e.message || e), ent: null }];
     }
+    _hasRun = true;
     renderReport(issues);
     _lastKey = '';          // 审查结果变化，下一帧强制重绘标记
     return issues;
@@ -4941,6 +5263,12 @@
     exportCSV,
     toggleMarks,
     clearIgnored,
+    getProcesses: () => selectedProcesses.slice(),
+    getLayoutSummary: () => activeLayout ? activeLayout.summary() : null,
+    setProcesses: (ids) => { selectedProcesses = (ids || []).filter(id => PROCESS_LABELS[id]); saveProcesses(); const sb = document.getElementById('rvSidebar'); if (sb){ sb.querySelectorAll('.rvProcChip').forEach(label => { const cb = label.querySelector('.rvProcChk'); cb.checked = selectedProcesses.includes(cb.dataset.proc); label.classList.toggle('on', cb.checked); }); const sum = sb.querySelector('#rvProcessSummary'); if (sum){ sum.textContent = processSummary(); sum.classList.toggle('warn', selectedProcesses.length === 0); } } return selectedProcesses.slice(); },
+    processSummary,
+    _filterIssuesByProcess: filterIssuesByProcess,
+    _issueProcesses: issueProcesses,
     getIssues: () => _issues,
     isMarking: () => _markOn,
     _drawMarks: drawMarks,

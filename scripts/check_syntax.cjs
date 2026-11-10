@@ -7,6 +7,7 @@ const files = [
   'CADViewer-3D/cad2d_module.js',
   'CADViewer-3D/c3d_module.js',
   'CADViewer-3D/ai_module.js',
+  'CADViewer-3D/review_layout.js',
   'CADViewer-3D/review_module.js',
   'CADViewer-3D/build_single_all.cjs',
   'CADViewer-3D/build_single_3d.cjs',
