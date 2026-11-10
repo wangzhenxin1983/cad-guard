@@ -1,25 +1,25 @@
 {
   "name": "CADViewer-全能版",
-  "version": "1.3.0",
-  "builtAt": "2026-11-10T01:32:45.599Z",
+  "version": "1.3.1",
+  "builtAt": "2026-11-10T02:10:26.428Z",
   "files": {
     "canonical": {
       "path": "CADViewer-全能版.html",
-      "size": 12987679,
-      "sha256": "cefaf8bc6fe983e94bbf159705bf688fca1f248c9b274da47f0c714428be2954",
-      "md5": "bddb84847225fabb52f7c92d83df6e65"
+      "size": 12988364,
+      "sha256": "75533a7318580ffb4295c6a55c15617d3d2a92027d8f1906ee7f301541a1b372",
+      "md5": "e92735767a2fba32d158114a1b74c8c0"
     },
     "mirror": {
       "path": "CAD编辑器.html",
-      "size": 12987679,
-      "sha256": "cefaf8bc6fe983e94bbf159705bf688fca1f248c9b274da47f0c714428be2954",
-      "md5": "bddb84847225fabb52f7c92d83df6e65"
+      "size": 12988364,
+      "sha256": "75533a7318580ffb4295c6a55c15617d3d2a92027d8f1906ee7f301541a1b372",
+      "md5": "e92735767a2fba32d158114a1b74c8c0"
     },
     "archive": {
-      "path": "release/CADViewer-全能版-1.3.0.html",
-      "size": 12987679,
-      "sha256": "cefaf8bc6fe983e94bbf159705bf688fca1f248c9b274da47f0c714428be2954",
-      "md5": "bddb84847225fabb52f7c92d83df6e65"
+      "path": "release/CADViewer-全能版-1.3.1.html",
+      "size": 12988364,
+      "sha256": "75533a7318580ffb4295c6a55c15617d3d2a92027d8f1906ee7f301541a1b372",
+      "md5": "e92735767a2fba32d158114a1b74c8c0"
     }
   }
 }

@@ -186,6 +186,20 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
     out.r14_loopSpline = R.ruleSharpCorners({ entities: withSpl }, []).length;
     out.splineEdges = window.CADReview._openEdges({ entities: withSpl }).length;
 
+    // 规则 34：孔边距必须排除中心线，并使用孔边净距而不是圆心距
+    const circle = (x, y, r, layer) => {
+      const gs = [[10, x], [20, y], [40, r]];
+      if (layer) gs.push([8, layer]);
+      return { type: 'CIRCLE', groups: gs };
+    };
+    const outer = lp([[-5, -5], [15, -5], [15, 15], [-5, 15]], '轮廓');
+    out.r34_centerline0 = R.ruleMinEdgeDistance([], { entities: [circle(5, 5, 1), line(0, 5, 10, 5), outer] }).length;
+    out.r34_centerLayer = R.ruleMinEdgeDistance([], { entities: [circle(5, 5, 1), line(6.5, 0, 6.5, 10, '中心线'), outer] }).length;
+    out.r34_close = R.ruleMinEdgeDistance([], { entities: [circle(1, 1, 1), lp([[0, 0], [10, 0], [10, 10], [0, 10]], '轮廓')] }).length;
+    out.r34_ok = R.ruleMinEdgeDistance([], { entities: [circle(5, 5, 1), lp([[0, 0], [10, 0], [10, 10], [0, 10]], '轮廓')] }).length;
+    const r34Issue = R.ruleMinEdgeDistance([], { entities: [circle(1, 1, 1), lp([[0, 0], [10, 0], [10, 10], [0, 10]], '轮廓')] })[0];
+    out.r34_hasEnt = !!(r34Issue && r34Issue.ent && r34Issue.ent.type === 'CIRCLE');
+
     // 基准识别：字母被圆圈住（块内的圆形基准符号）
     const datumBlk = {
       entities: [{ type: 'INSERT', groups: [[2, 'SYM1']] }],
@@ -424,6 +438,11 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
   chk('基准识别：圆形符号能识别（含大一号圆），大圆里的字母不误判',
       unit.rDatumCircle === 1 && unit.rDatumBigCircle === 0 && unit.rDatumWideCircle === 1,
       JSON.stringify({ circle: unit.rDatumCircle, big: unit.rDatumBigCircle, wide: unit.rDatumWideCircle }));
+  chk('R34 穿过孔心的中心线不再产生 0.00mm 误报', unit.r34_centerline0 === 0, JSON.stringify({ centerline0: unit.r34_centerline0 }));
+  chk('R34 中心线图层即使靠近孔边也跳过', unit.r34_centerLayer === 0, JSON.stringify({ centerLayer: unit.r34_centerLayer }));
+  chk('R34 孔边到轮廓净距过小时仍能检出', unit.r34_close === 1, JSON.stringify({ close: unit.r34_close }));
+  chk('R34 孔边净距充足时不报警', unit.r34_ok === 0, JSON.stringify({ ok: unit.r34_ok }));
+  chk('R34 问题项能定位回对应圆实体', unit.r34_hasEnt === true, JSON.stringify({ hasEnt: unit.r34_hasEnt }));
   chk('R15 螺纹-底孔：匹配/通孔/无底孔静默，明显不符时报警',
       unit.r15_ok === 0 && unit.r15_bad === 1 && unit.r15_oversize === 0 &&
       unit.r15_pitch === 0 && unit.r15_nohole === 0,

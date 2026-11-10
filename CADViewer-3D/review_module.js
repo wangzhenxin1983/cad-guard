@@ -444,7 +444,7 @@
     for (const e of (ents || [])){
       if (e.type === 'CIRCLE'){
         const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
-        if (isFinite(cx) && isFinite(cy) && r > 0) out.push({ x: cx, y: cy, r });
+        if (isFinite(cx) && isFinite(cy) && r > 0) out.push({ x: cx, y: cy, r, e });
       } else if (e.type === 'ARC'){
         const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
         const a0 = Number(getG(e, 50)), a1 = Number(getG(e, 51));
@@ -1872,31 +1872,30 @@
     return issues;
   }
 
-  // ---------- 规则 34：最小边距（孔到轮廓）----------
-  // 孔圆心到最近轮廓线（LWPOLYLINE / LINE）的距离应 ≥ 孔直径（冲压/激光切割下限）。
-  // 太小会导致板材在冲压/切割时撕裂或变形。
+  // ---------- 规则 34：最小边距（孔边到外轮廓）----------
+  // 孔边到最近有效轮廓线的净距应 ≥ 孔直径（冲压/激光切割保守下限）。
+  // 中心线、尺寸线、隐藏线、图框和文字轮廓不是外轮廓；穿过孔内的线也必须排除，
+  // 否则常见的十字中心线会让圆心距恒为 0，产生整批误报。
   function ruleMinEdgeDistance(texts, model){
     const issues = [];
     const ents = (model && model.entities) || [];
     const circles = circlesOf(ents);
-    // 收集所有线段（LINE + LWPOLYLINE 边）
     const edges = [];
+    const usableLayer = e => !LOOP_SKIP_LAYER.test(getG(e, 8) || '0');
     for (const e of ents){
+      if (!usableLayer(e)) continue;
       if (e.type === 'LINE'){
-        edges.push({ x1: Number(getG(e, 10)), y1: Number(getG(e, 20)),
-                     x2: Number(getG(e, 11)), y2: Number(getG(e, 21)), e });
+        const seg = { x1: Number(getG(e, 10)), y1: Number(getG(e, 20)),
+                      x2: Number(getG(e, 11)), y2: Number(getG(e, 21)), e };
+        if ([seg.x1, seg.y1, seg.x2, seg.y2].every(Number.isFinite)) edges.push(seg);
       } else if (e.type === 'LWPOLYLINE'){
-        let cur = null, flag = 0, last = null;
-        for (const g of (e.groups || [])){
-          if (g[0] === 70) flag = Number(g[1]);
-          else if (g[0] === 10) cur = { x: Number(g[1]), y: null };
-          else if (g[0] === 20 && cur){
-            cur.y = Number(g[1]);
-            if (last){
-              edges.push({ x1: last.x, y1: last.y, x2: cur.x, y2: cur.y, e });
-            }
-            last = cur; cur = null;
-          }
+        const pts = polyPoints(e);
+        for (let i = 1; i < pts.length; i++){
+          edges.push({ x1: pts[i-1].x, y1: pts[i-1].y, x2: pts[i].x, y2: pts[i].y, e });
+        }
+        if ((Number(getG(e, 70)) & 1) === 1 && pts.length > 2){
+          const a = pts[pts.length - 1], b = pts[0];
+          edges.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, e });
         }
       }
     }
@@ -1910,17 +1909,23 @@
     }
     for (const c of circles){
       if (issues.length >= MAX_PER_RULE) break;
-      let minD = Infinity;
+      let minCenter = Infinity, minClear = Infinity;
+      const insideEps = Math.max(1e-6, c.r * 0.02);
       for (const seg of edges){
         const d = ptSegDist(c.x, c.y, seg.x1, seg.y1, seg.x2, seg.y2);
-        if (d < minD) minD = d;
+        // 中心线通常穿过孔心；孔内部不可能存在有效外轮廓。
+        // 只排除真正落入孔内的线，保留与孔边相切/过近的真实轮廓用于报警。
+        if (d < c.r - insideEps) continue;
+        const clear = d - c.r;
+        if (clear < minClear){ minClear = clear; minCenter = d; }
       }
-      if (minD < Infinity && minD < c.r * 2){
+      const dia = c.r * 2;
+      if (minClear < Infinity && minClear < dia){
         issues.push({
           level: 'info', rule: '规范-最小边距',
-          title: `孔边距轮廓仅 ${minD.toFixed(2)}mm`,
-          detail: `圆孔圆心到最近轮廓线的距离仅 ${minD.toFixed(2)}mm（半径 ${c.r.toFixed(2)}mm，直径 ${(c.r*2).toFixed(2)}mm）。` +
-                  '冲压/激光切割下限通常要求边距 ≥ 孔径，过小会导致板材撕裂或变形。',
+          title: `孔边距轮廓仅 ${minClear.toFixed(2)}mm`,
+          detail: `孔边到最近有效轮廓的净距仅 ${minClear.toFixed(2)}mm（圆心距 ${minCenter.toFixed(2)}mm，半径 ${c.r.toFixed(2)}mm，直径 ${dia.toFixed(2)}mm）。` +
+                  '冲压/激光切割下限通常要求孔边距 ≥ 孔径，过小会导致板材撕裂或变形。中心线、标注线和隐藏线已排除。',
           ent: c.e || null,
         });
       }

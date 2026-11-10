@@ -3,7 +3,7 @@
  *  CADViewer —— 单文件、无后端 DXF/DWG 查看/简单编辑工具
  *  纯 Canvas2D 渲染，无外部依赖。
  * ============================================================ */
-window.CAD_APP_VERSION = '1.3.0';
+window.CAD_APP_VERSION = '1.3.1';
 
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
@@ -3473,7 +3473,7 @@ document.getElementById('btnSnap').onclick=function(){
   render();
 };
 document.getElementById('menuBtn').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
-document.getElementById('btnHelp').onclick=()=>showModal('使用帮助 · V1.3.0',
+document.getElementById('btnHelp').onclick=()=>showModal('使用帮助 · V1.3.1',
   `<p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg 拖入窗口。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
    <p><b>选择</b>：单击对象，右侧显示属性，可改图层 / 线型 / 颜色。</p>
@@ -3495,8 +3495,8 @@ document.getElementById('btnHelp').onclick=()=>showModal('使用帮助 · V1.3.0
    <p><b>保存</b>：“另存DXF”导出修改后的文件（含新建的标注与几何，R2000 格式）。</p>
    <p><b>图层</b>：单击图层名切换显示/隐藏，双击设为当前层（新实体归入该层）；点「图层/属性」标题可<b>折叠/展开</b>面板（状态自动记忆）；标题右侧 👁/🚫 一键<b>显示/隐藏全部图层</b>。工具栏「绘图」组有图层下拉框与「＋层」新建按钮，画图时可直接切换图层。点击图层行左侧的<b>颜色方块</b>弹出 AutoCAD 标准色板（ACI 1-255），点色块即应用为该图层颜色。</p>
    <p><b>DWG</b>：浏览器内 acadrust(WASM) 转 DXF，支持 R13~R2018。</p>
-   <p><b>3D 模式（V1.3.0）</b>：工具栏「🧊 3D 视图」可随时切回当前模型；支持前/后/左/右/俯视与等轴测、PNG 截图，支持 STEP/STP · IGES/IGS · STL · OBJ · GLTF/GLB · PLY · DAE · 3MF · FBX。点选模型后可 移动(M)/旋转(R)/缩放(S)、改色、复制、删除、重置（↺），Ctrl+Z 撤销；编辑完成点「⬇ 导出 GLB」保存为通用格式。注意：.gltf 需内嵌资源（推荐 GLB）。</p>
-   <p><b>AI 绘图（V1.3.0）</b>：点工具栏「✨ AI 绘图」打开面板，填入任意 OpenAI 兼容端点的 Base URL / API Key / 模型名（保存在本机 localStorage）。</p>
+   <p><b>3D 模式（V1.3.1）</b>：工具栏「🧊 3D 视图」可随时切回当前模型；支持前/后/左/右/俯视与等轴测、PNG 截图，支持 STEP/STP · IGES/IGS · STL · OBJ · GLTF/GLB · PLY · DAE · 3MF · FBX。点选模型后可 移动(M)/旋转(R)/缩放(S)、改色、复制、删除、重置（↺），Ctrl+Z 撤销；编辑完成点「⬇ 导出 GLB」保存为通用格式。注意：.gltf 需内嵌资源（推荐 GLB）。</p>
+   <p><b>AI 绘图（V1.3.1）</b>：点工具栏「✨ AI 绘图」打开面板，填入任意 OpenAI 兼容端点的 Base URL / API Key / 模型名（保存在本机 localStorage）。</p>
    <p>— <b>2D 绘图</b>：输入文字描述 → 大模型输出几何 JSON → 自动插入当前图纸的 <b>AI_GEN</b> 图层（未打开文件时自动新建图纸），随后可用 偏移/列阵/标注/导出DXF 全套能力。</p>
    <p>— <b>3D 建模</b>：输入形体描述 → 生成 基本图元（box/cylinder/sphere/cone/torus）与 轮廓挤出（extrude）实体 → 加入 3D 场景（命名 AI_GEN_*），可 点选/变换/改色/导出 GLB。</p>
    <p>— <b>CORS 提示</b>：file:// 本地页面请求第三方 API 时 Origin 为 null，部分服务商可能拒绝；若报错请换支持 CORS 的服务商，或使用本地 Ollama（设置 <code>OLLAMA_ORIGINS=*</code>，Base URL 填 <code>http://localhost:11434/v1</code>）。AI 生成结果以 JSON 校验后入库，非法内容会被拦截并在面板中显示原始返回供调试。</p>`);
