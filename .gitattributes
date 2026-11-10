@@ -1,0 +1,35 @@
+* text=auto
+
+*.html text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.svg text eol=lf
+*.dxf text eol=lf
+
+*.wasm binary
+*.tgz binary
+*.ico binary
+*.png binary
+*.stp binary
+*.step binary
+*.stl binary
+*.obj binary
+*.glb binary
+*.fbx binary
+*.3mf binary
+*.ply binary
+*.dae binary
+*.FCStd binary
+*.brep binary
+*.ipt binary
+*.igs binary
+
+CADViewer-全能版.html -diff linguist-generated=true
+CAD编辑器.html -diff linguist-generated=true
+release/*.html -diff linguist-generated=true
+CADViewer-3D/deps/** -diff linguist-vendored=true
+archive/** -diff linguist-vendored=true

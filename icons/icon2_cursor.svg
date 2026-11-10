@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#EAF3FA"/>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="none" stroke="#0F3C5C" stroke-width="8"/>
+  <!-- 图纸（右上卷角） -->
+  <path d="M 62 42 h 96 l 36 36 v 136 h -132 z" fill="#FFFFFF" stroke="#0F3C5C" stroke-width="9" stroke-linejoin="round"/>
+  <path d="M 158 42 v 36 h 36" fill="none" stroke="#0F3C5C" stroke-width="9" stroke-linejoin="round"/>
+  <!-- 图纸上的工程线 -->
+  <line x1="84" y1="108" x2="172" y2="108" stroke="#1B7BA8" stroke-width="7" stroke-linecap="round"/>
+  <line x1="84" y1="132" x2="150" y2="132" stroke="#1B7BA8" stroke-width="7" stroke-linecap="round"/>
+  <line x1="84" y1="156" x2="164" y2="156" stroke="#1B7BA8" stroke-width="7" stroke-linecap="round" stroke-dasharray="2 14"/>
+  <!-- CAD 十字拾取光标（橙色） -->
+  <line x1="128" y1="158" x2="128" y2="230" stroke="#E8823C" stroke-width="11" stroke-linecap="round"/>
+  <line x1="92" y1="194" x2="164" y2="194" stroke="#E8823C" stroke-width="11" stroke-linecap="round"/>
+  <rect x="116" y="182" width="24" height="24" fill="none" stroke="#E8823C" stroke-width="9"/>
+</svg>

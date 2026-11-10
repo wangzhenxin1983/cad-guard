@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset>
+    <contributor><authoring_tool>hand-made</authoring_tool></contributor>
+    <created>2024-01-01T00:00:00</created>
+    <modified>2024-01-01T00:00:00</modified>
+    <unit name="millimeter" meter="0.001"/>
+    <up_axis>Y_UP</up_axis>
+  </asset>
+  <library_geometries>
+    <geometry id="g1" name="cube">
+      <mesh>
+        <source id="g1-pos" name="position">
+          <float_array id="g1-pos-array" count="24">-10 -10 -10 10 -10 -10 10 10 -10 -10 10 -10 -10 -10 10 10 -10 10 10 10 10 -10 10 10</float_array>
+          <technique_common>
+            <accessor source="#g1-pos-array" count="8" stride="3">
+              <param name="X" type="float"/>
+              <param name="Y" type="float"/>
+              <param name="Z" type="float"/>
+            </accessor>
+          </technique_common>
+        </source>
+        <vertices id="g1-vtx">
+          <input semantic="POSITION" source="#g1-pos"/>
+        </vertices>
+        <triangles count="12">
+          <input semantic="VERTEX" source="#g1-vtx" offset="0"/>
+          <p>0 2 1 0 3 2 4 5 6 4 6 7 0 4 5 0 5 1 1 5 6 1 6 2 2 6 7 2 7 3 3 7 4 3 4 0</p>
+        </triangles>
+      </mesh>
+    </geometry>
+  </library_geometries>
+  <library_visual_scenes>
+    <visual_scene id="Scene" name="Scene">
+      <node id="n1" name="cube" type="NODE">
+        <instance_geometry url="#g1"/>
+      </node>
+    </visual_scene>
+  </library_visual_scenes>
+  <scene>
+    <instance_visual_scene url="#Scene"/>
+  </scene>
+</COLLADA>

@@ -1,0 +1,27 @@
+{
+  "name": "cad-viewer-desktop",
+  "version": "1.3.0",
+  "private": true,
+  "description": "单文件 CAD 查看、编辑、审图与 3D 模型工具",
+  "scripts": {
+    "build": "node CADViewer-3D/build_single_all.cjs",
+    "verify": "node scripts/verify_release.cjs",
+    "test:syntax": "node scripts/check_syntax.cjs",
+    "test:smoke": "node CADViewer-3D/test_smoke.cjs",
+    "test:shipped": "node CADViewer-3D/test_shipped.cjs",
+    "test:merged": "node CADViewer-3D/e2e_merged.cjs",
+    "test:3d": "node CADViewer-3D/test_3d_v11.cjs",
+    "test:ai": "node CADViewer-3D/test_ai_v12.cjs",
+    "test:aiqa": "node CADViewer-3D/qa_ai_v12.cjs",
+    "test:review": "node CADViewer-3D/review_e2e.cjs",
+    "test:release": "node scripts/verify_release.cjs",
+    "test": "node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs",
+    "test:full": "node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs && node CADViewer-3D/test_shipped.cjs && node CADViewer-3D/e2e_merged.cjs && node CADViewer-3D/test_3d_v11.cjs && node CADViewer-3D/test_ai_v12.cjs && node CADViewer-3D/qa_ai_v12.cjs && node CADViewer-3D/review_e2e.cjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.62.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

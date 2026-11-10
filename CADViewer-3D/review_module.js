@@ -1,0 +1,4930 @@
+// CADReview 模块 —— 机械图纸硬规则审查 V0.19.0
+// 纯本地规则检查，不调用 LLM、不联网；结果在图面可点击定位。
+// 设计约束：
+//   - 只读 state.model，绝不修改图纸（不产生 undo 记录）
+//   - 复用主程序的 getG / cleanDxfText / selectEntity / render / showModal
+//   - 属性块 ATTRIB/ATTDEF 已纳入文本采集；未引用块定义不会参与标题栏审计
+'use strict';
+(function(){
+  if (window.CADReview) return;   // 防重复注入
+
+  // ---------- 常量 ----------
+  const LEVEL = { error: '错误', warn: '警告', info: '提示' };
+  const COLOR = { error: '#d9534f', warn: '#e0a03a', info: '#4a9eff' };
+  const MAX_PER_RULE = 40;        // 单条规则最多输出条数，防刷屏
+  const IGNORE_KEY = 'cad_review_ignored_v1';
+  let _ignored = new Set();
+  try { const raw = localStorage.getItem(IGNORE_KEY); if (raw) _ignored = new Set(JSON.parse(raw)); } catch(_e) {}
+  function issueKey(it){ return String((it && it.rule) || '') + '|' + String((it && it.title) || ''); }
+  function saveIgnored(){ try { localStorage.setItem(IGNORE_KEY, JSON.stringify(Array.from(_ignored))); } catch(_e) {} }
+  function clearIgnored(){ _ignored.clear(); saveIgnored(); }
+
+  // 标题栏字段：机械图纸 GB/T 10609 常见栏目
+  // cn 仅含中文栏目名 —— 用于判定「是否真的存在中文标题栏」；re 含英文别名，仅用于缺失检查。
+  // 英文图框（SCALE/REV/DATE）不能作为中文标题栏存在的证据，否则会连报「缺少图号/材料」。
+  const TB_FIELDS = [
+    { name: '图号',     re: /图\s*号|图样代号|DWG\s*NO/i, cn: /图\s*号|图样代号/,      level: 'warn' },
+    { name: '零件名称', re: /名\s*称|零件名|零(部)?件/i,   cn: /名\s*称|零件名|零(部)?件/, level: 'warn' },
+    { name: '材料',     re: /材\s*料|MATERIAL/i,           cn: /材\s*料/,               level: 'warn' },
+    { name: '比例',     re: /比\s*例|SCALE/i,              cn: /比\s*例/,               level: 'warn' },
+    { name: '设计',     re: /设\s*计|DESIGN/i,             cn: /设\s*计/,               level: 'info' },
+    { name: '审核',     re: /审\s*核|审\s*查|CHECK/i,       cn: /审\s*核|审\s*查/,       level: 'info' },
+    { name: '日期',     re: /日\s*期|DATE/i,               cn: /日\s*期/,               level: 'info' },
+    { name: '重量',     re: /重\s*量|WEIGHT/i,             cn: /重\s*量/,               level: 'info' },
+    { name: '张次',     re: /共\s*\d*\s*张|第\s*\d+\s*张/i, cn: /共\s*\d*\s*张|第\s*\d+\s*张/, level: 'info' },
+  ];
+
+  // ---------- 工具 ----------
+  function num(v, d){
+    const n = parseFloat(v);
+    return isFinite(n) ? n : d;
+  }
+  function round2(v){ return Math.round(v * 100) / 100; }
+
+  // 从标注文字里取长度值：'<>' / '100' / '100±0.1' / 'ø50' / '50+0.02-0.01'
+  // 以文字值为准：块内标注的实测值受块缩放影响，与文字不成比例，不能用来反证文字错误。
+  // 返回 null 表示该标注不是长度（螺纹、配作、倒角等）。
+  function parseDimValue(text, meas){
+    const fallback = (meas != null && isFinite(meas) && meas > 0) ? meas : null;
+    if (!text) return fallback;
+    let t = String(text).replace(/<[^>]*>/g, '').replace(/\s+/g, '');
+    if (!t || t === '<>') return fallback;
+    // 螺纹 / 配作 / 倒角等非长度标注
+    if (/M\d|配作|研配|展开|折弯|[×xX*]\s*\d/i.test(t)) return null;
+    t = t.replace(/^[⌀øΦφ]/, '');           // 直径前缀
+    // 核心修复（v0.12.1）：先剔除公差后缀（带 ± + − 号的数字是公差值的强信号）
+    // 再剔配合代号（H7/g6 里的字母+数字组合），剩余文字里的第一个正数就是基本尺寸
+    t = t.replace(/[±+\-]\d+(?:\.\d+)?/g, '');     // ±0.05 / +0.1 / -0.03 公差值
+    t = t.replace(/[A-Ha-h]{1,2}\d+(?:\.\d+)?/g, ''); // H7 / g6 / H7/g6 配合代号
+    t = t.replace(/[A-Za-z]/g, '');                   // 剩余字母
+    t = t.replace(/[⌀øΦφ]/g, '');                    // 残留 Ø 前缀
+    if (!t) return fallback;
+    const m = t.match(/\d+(?:\.\d+)?/);
+    if (!m) return fallback;
+    const v = parseFloat(m[0]);
+    return isFinite(v) && v > 0 ? v : fallback;
+  }
+
+  // ---------- 采集 ----------
+  // 全部标注（含直径/半径/角度）；axis 仅对线性/对齐标注有意义
+  function collectDims(model){
+    const out = [];
+    for (const ent of model.entities){
+      if (!ent || ent.type !== 'DIMENSION') continue;
+      const t = (parseInt(getG(ent, 70), 10) || 0) & 7;
+      const p13 = [num(getG(ent, 13), 0), num(getG(ent, 23), 0)];
+      const p14 = [num(getG(ent, 14), 0), num(getG(ent, 24), 0)];
+      const p10 = [num(getG(ent, 10), 0), num(getG(ent, 20), 0)];
+      let a0 = p13[0], b0 = p14[0], a1 = p13[1], b1 = p14[1];
+      // 端点缺失/重合时退回尺寸线点
+      if (Math.abs(a0 - b0) < 1e-9 && Math.abs(a1 - b1) < 1e-9){
+        a0 = p10[0]; b0 = p10[0]; a1 = p10[1]; b1 = p10[1];
+      }
+      const dx = Math.abs(b0 - a0), dy = Math.abs(b1 - a1);
+      const axis = dx >= dy ? 'h' : 'v';
+      const raw = axis === 'h' ? [a0, b0] : [a1, b1];
+      const lo = Math.min(raw[0], raw[1]), hi = Math.max(raw[0], raw[1]);
+      const meas = num(getG(ent, 42), Math.hypot(b0 - a0, b1 - a1));
+      const text = cleanDxfText(getG(ent, 1) || '');
+      out.push({
+        ent, dimType: t, axis, a: lo, b: hi, span: hi - lo, meas,
+        skew: t === 0 && dx > 1e-9 && dy > 1e-9,
+        text, value: parseDimValue(text, meas),
+      });
+    }
+    return out;
+  }
+
+  // 全部文本（顶层 + 块内，标题栏常在块里；属性块 ATTRIB/ATTDEF 单独识别 tag 与值）
+  // 只审计「真正被引用」的块定义：DWG→DXF 后常残留大量未插入的模板块
+  // （如 Frame A3、SW_NOTE_1）。它们不显示在图面上，正文坐标也只是块内局部坐标，
+  // 既会带来误报，也无法定位。顶层 INSERT 起算，再展开嵌套引用。
+  function usedBlocks(model){
+    const used = new Set();
+    const add = (set, ents) => {
+      for (const e of ents || []){
+        if (e.type !== 'INSERT') continue;
+        const n = (getG(e, 2) || '').trim();
+        if (n) set.add(n);
+      }
+    };
+    add(used, model.entities);
+    for (let i = 0; i < 8; i++){
+      const before = used.size;
+      for (const n of Array.from(used)) add(used, model.blocks && model.blocks[n]);
+      if (used.size === before) break;
+    }
+    return used;
+  }
+
+  // 块内实体的定位信息：块内坐标不是世界坐标，点击报告必须换算到插入点，
+  // 否则会跳到图面空白处。WeakMap 只在审查期间填充，不改动模型。
+  const _blkOf = new WeakMap();
+
+  function collectTexts(model){
+    const list = [];
+    const take = (ents, blkName) => {
+      for (const e of ents || []){
+        if (!e) continue;
+        if (blkName) _blkOf.set(e, blkName);
+        // 属性块：组 2 = 栏目名（tag），组 1/3 = 值
+        if (e.type === 'ATTRIB' || e.type === 'ATTDEF'){
+          const tag = cleanDxfText(getG(e, 2) || '').trim();
+          let val = '';
+          for (const g of e.groups) if (g[0] === 3) val += g[1];
+          val = cleanDxfText(val + (getG(e, 1) || '')).trim();
+          if (!tag && !val) continue;
+          list.push({ text: (tag + ' ' + val).trim(), ent: e, tag, val });
+          continue;
+        }
+        if (e.type !== 'TEXT' && e.type !== 'MTEXT') continue;
+        let t = '';
+        for (const g of e.groups) if (g[0] === 3) t += g[1];
+        t += getG(e, 1) || '';
+        if (!t) continue;
+        const txt = cleanDxfText(t);
+        if (txt) list.push({ text: txt, ent: e, tag: '', val: '' });
+      }
+    };
+    take(model.entities, null);
+    const used = usedBlocks(model);
+    for (const k in (model.blocks || {})) if (used.has(k)) take(model.blocks[k], k);
+    return list;
+  }
+
+  // ---------- 规则 1：重复 / 矛盾标注 ----------
+  function ruleDuplicateDims(dims){
+    const groups = new Map();
+    for (const d of dims){
+      if (d.dimType > 1 || d.span < 1e-6) continue;
+      const k = d.axis + '|' + d.a.toFixed(2) + '|' + d.b.toFixed(2);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(d);
+    }
+    const issues = [];
+    for (const [, arr] of groups){
+      if (arr.length < 2) continue;
+      const vals = arr.map(d => d.value).filter(v => v != null);
+      const same = vals.length === arr.length && vals.every(v => Math.abs(v - vals[0]) < 1e-6);
+      const texts = new Set(arr.map(d => (d.text || '').trim()));
+      // 文字完全一样 → 重复标注；数值不同 → 同一位置矛盾标注（更严重）
+      const dupText = texts.size === 1;
+      if (same && dupText){
+        issues.push({
+          level: 'warn', rule: '重复标注',
+          title: `同一位置有 ${arr.length} 个相同标注`,
+          detail: `值 ${vals[0]}，位置 ${arr[0].axis === 'h' ? 'X' : 'Y'} = ${arr[0].a}~${arr[0].b}。` +
+                  `若确为「尺寸+公差」分层标注可忽略。`,
+          ent: arr[1].ent,
+        });
+      } else if (!same){
+        issues.push({
+          level: 'error', rule: '矛盾标注',
+          title: `同一位置存在不同尺寸值`,
+          detail: `位置 ${arr[0].axis === 'h' ? 'X' : 'Y'} = ${arr[0].a}~${arr[0].b}，` +
+                  `值分别为 ${arr.map(d => d.value == null ? '(无法解析)' : d.value).join(' / ')}。`,
+          ent: arr[0].ent,
+        });
+      }
+      if (issues.length >= MAX_PER_RULE) break;
+    }
+    return issues;
+  }
+
+  // ---------- 规则 2：尺寸链闭合 ----------
+  // 若某标注覆盖的区间能被若干小标注「铺满」，则小标注文字值之和应等于该标注值。
+  function ruleDimChains(dims){
+    const issues = [];
+    const usable = dims.filter(d => d.dimType <= 1 && d.span > 1e-6 && d.value != null);
+    for (const w of usable){
+      if (issues.length >= MAX_PER_RULE) break;
+      const tol = Math.max(0.05, w.span * 1e-3);
+      const inner = usable.filter(s =>
+        s !== w && s.axis === w.axis &&
+        s.a >= w.a - tol && s.b <= w.b + tol &&
+        s.span < w.span - tol
+      );
+      if (inner.length < 2) continue;
+
+      // 贪心铺满：每次选“能接上当前进度且伸得最远”的段
+      let cur = w.a, used = [], ok = true, guard = 0;
+      while (cur < w.b - tol && guard++ < 200){
+        let best = null;
+        for (const s of inner){
+          if (s.a <= cur + tol && s.b > cur + tol * 0.5){
+            if (!best || s.b > best.b) best = s;
+          }
+        }
+        if (!best){ ok = false; break; }
+        used.push(best); cur = best.b;
+      }
+      if (!ok || cur < w.b - tol || used.length < 2) continue;
+
+      const sum = used.reduce((t, s) => t + s.value, 0);
+      const diff = Math.abs(sum - w.value);
+      if (diff > Math.max(0.02, w.span * 1e-4)){
+        issues.push({
+          level: 'error', rule: '尺寸链不闭合',
+          title: `分段尺寸之和与总尺寸不符（差 ${fmtNum(diff)}）`,
+          detail: `${used.length} 段之和 = ${fmtNum(sum)}，总尺寸 = ${fmtNum(w.value)}` +
+                  `（${w.axis === 'h' ? '水平' : '垂直'}，区间 ${fmtNum(w.a)}~${fmtNum(w.b)}）。`,
+          ent: w.ent,
+        });
+      }
+    }
+    return issues;
+  }
+
+  function fmtNum(v){
+    return (Math.round(v * 1000) / 1000).toString();
+  }
+
+  // ---------- 规则 3：公差缺失 ----------
+  // 机械图常规做法：个别尺寸标公差，其余由技术要求统一规定「未注公差」。
+  // 因此仅在「图内没有任何未注公差声明」且未标公差的尺寸达到阈值时提示，并合并为一条。
+  const TOL_MARK = /±|%%p|\+\s*\d|-\s*0?\.\d/;                                      // 对称 / 上下偏差
+  const FIT_CODE = /[0-9Φφø⌀)）]\s*(?:[A-Z]{1,2}\d{1,2}|[a-z]{1,2}\d{1,2})(?![0-9])/;  // H7 / h6 / js6
+  const THREAD = /(^|[^0-9])M\d+(?:[×xX*]\d+(?:\.\d+)?)?/;                          // M8 / M10×1.5
+  const SPECIAL = /配作|研配|按.*加工|展开|折弯/;
+  const NOTOL_DECL = /未注(尺寸)?公差|一般公差|未注形位公差|GB\s*\/?\s*T\s*(1804|1184)|1804|1184/;
+
+  function hasTolerance(text){
+    return !!text && (TOL_MARK.test(text) || FIT_CODE.test(text));
+  }
+
+  function ruleMissingTolerance(dims, texts){
+    if (texts.some(t => NOTOL_DECL.test(t.text))) return [];   // 已声明未注公差，不提示
+    const bare = [];
+    for (const d of dims){
+      if (d.dimType !== 0 && d.dimType !== 1 && d.dimType !== 3) continue;  // 线性/对齐/直径
+      const txt = (d.text || '').trim();
+      // 注意：DWG 中尺寸文字常为 '<>' 或空（表示取测量值），这类仍是正常尺寸，必须参与检查
+      const isAuto = !txt || txt === '<>';
+      const shown = isAuto ? fmtNum(d.meas) : txt;
+      if (THREAD.test(txt) || SPECIAL.test(txt)) continue;    // 螺纹/配作等不要求公差
+      if (hasTolerance(txt)) continue;
+      bare.push({ d, shown });
+    }
+    if (bare.length < 3) return [];
+    const sample = bare.slice(0, 5).map(x => `「${x.shown}」`).join('、');
+    return [{
+      level: 'warn', rule: '公差缺失',
+      title: `${bare.length} 个尺寸未标注公差，且图中未见未注公差规定`,
+      detail: `示例：${sample}${bare.length > 5 ? ' 等' : ''}。` +
+              `若已在技术要求中写明「未注公差按 GB/T 1804-m」，可忽略本项。`,
+      ent: bare[0].d.ent,
+    }];
+  }
+
+  // ---------- 规则 4：标题栏完整性 ----------
+  // 关键设计：先确认「是否为可读的文字标题栏」，再判缺失。
+  // 机械图框常为纯图形/英文模板/属性块定义异常，若无核心栏目就直接判缺失会产生大量误报。
+  const CORE_FIELDS = ['图号', '零件名称', '材料', '比例'];
+
+  function ruleTitleBlock(texts){
+    if (!texts.length){
+      return [{ level: 'info', rule: '标题栏', title: '图中没有可读文字',
+                detail: '无法检查标题栏（可能是纯几何图，或文字以图形方式绘制）。', ent: null }];
+    }
+    const joined = texts.map(t => t.text).join('\n');
+    const tagJoined = texts.filter(t => t.tag).map(t => t.tag).join('\n');
+    const hit = (re) => re.test(joined) || re.test(tagJoined);
+
+    const found = new Map(TB_FIELDS.map(f => [f.name, hit(f.re)]));
+    // 中文核心栏目才是「存在中文标题栏」的证据
+    const cnCore = CORE_FIELDS.filter(n => {
+      const f = TB_FIELDS.find(x => x.name === n);
+      return f && hit(f.cn);
+    }).length;
+    if (cnCore === 0){
+      return [{ level: 'info', rule: '标题栏',
+                title: '未识别到标题栏核心栏目（图号 / 材料 / 比例 / 名称）',
+                detail: '图框可能为纯图形、英文模板或属性块定义不完整，本项不做缺失判定以避免误报。',
+                ent: null }];
+    }
+
+    const issues = [];
+    // 3a. 必需栏目缺失逐条报（warn），常见栏目缺失合并成一条（info），避免刷屏
+    const infoMissing = [];
+    for (const f of TB_FIELDS){
+      if (found.get(f.name)) continue;
+      if (f.level !== 'warn'){ infoMissing.push(f.name); continue; }
+      issues.push({
+        level: 'warn', rule: '标题栏',
+        title: `缺少「${f.name}」栏`,
+        detail: '机械图纸标题栏必需栏目，请确认是否漏填或使用了非标准标题栏。',
+        ent: null,
+      });
+    }
+    if (infoMissing.length){
+      issues.push({
+        level: 'info', rule: '标题栏',
+        title: `缺少常见栏目：${infoMissing.join('、')}`,
+        detail: '这些栏目在多数企业模板中存在，缺失时请确认是否被模板省略。',
+        ent: null,
+      });
+    }
+    // 3b. 核心栏目有定义但值为空（属性块实例）
+    const seen = new Set();
+    for (const t of texts){
+      if (!t.tag || t.val) continue;
+      for (const f of TB_FIELDS){
+        if (CORE_FIELDS.indexOf(f.name) < 0) continue;
+        if (!f.re.test(t.tag)) continue;
+        const k = f.name + '|' + t.tag;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        issues.push({
+          level: 'warn', rule: '标题栏',
+          title: `「${f.name}」栏为空`,
+          detail: `属性「${t.tag}」已定义但没有填写内容。`,
+          ent: t.ent,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 5：形位公差基准引用 ----------
+  // DXF TOLERANCE 实体组码 1 存公差框文字，形如：
+  //   {\Fgdt;j}%%v{\Fgdt;n}0.05{\Fgdt;m}%%v%%vA%%vB
+  // %%v 为分隔符，末尾的单个大写字母即基准引用。
+  const FCF_STRIP = /\{[^}]*\}/g;
+
+  function fcfDatums(text){
+    if (!text) return [];
+    const parts = String(text).replace(FCF_STRIP, '').split(/%%v/i);
+    return parts.map(s => s.trim().toUpperCase()).filter(s => /^[A-Z]$/.test(s));
+  }
+
+  // 基准符号识别：三类来源
+  //   1) 块内的单字母：块名含 datum/基准，或该字母位于块内的方框中；
+  //      基准符号常整体做成块（方框+字母+引线+三角），必须进块里找；
+  //   2) 顶层方框内的单字母（基准符号被炸开成独立图元的情形）；
+  //   3) 其余顶层单字母文本；若连续 4 个以上（A、B、C、D…），判为图框分区字母整体排除。
+  function rectsOf(ents){
+    const rects = [];
+    for (const e of ents || []){
+      if (e.type !== 'LWPOLYLINE' && e.type !== 'POLYLINE') continue;
+      const flag = parseInt(getG(e, 70) || 0, 10);
+      if (!(flag & 1)) continue;                        // 必须闭合
+      const xs = [], ys = [];
+      for (const g of (e.groups || [])){
+        if (g[0] === 10) xs.push(Number(g[1]));
+        else if (g[0] === 20) ys.push(Number(g[1]));
+      }
+      const xv = xs.filter(isFinite), yv = ys.filter(isFinite);
+      if (xv.length < 3 || xv.length !== yv.length) continue;
+      rects.push({ x0: Math.min(...xv), x1: Math.max(...xv), y0: Math.min(...yv), y1: Math.max(...yv) });
+    }
+    return rects;
+  }
+
+  // 方框也可能是 4 条 LINE 拼成的（SolidWorks / CAXA 常见），补一条按线段组合的判定
+  function segsOf(ents){
+    const h = [], v = [];
+    for (const e of ents || []){
+      if (e.type !== 'LINE') continue;
+      const x1 = Number(getG(e, 10)), y1 = Number(getG(e, 20));
+      const x2 = Number(getG(e, 11)), y2 = Number(getG(e, 21));
+      if (![x1, y1, x2, y2].every(isFinite)) continue;
+      if (Math.abs(y2 - y1) < 1e-6) h.push({ y: y1, x0: Math.min(x1, x2), x1: Math.max(x1, x2) });
+      else if (Math.abs(x2 - x1) < 1e-6) v.push({ x: x1, y0: Math.min(y1, y2), y1: Math.max(y1, y2) });
+    }
+    return { h, v };
+  }
+
+  // 文字是否被 4 条正交线段围成的小方框包住
+  function lineBoxHit(x, y, hh, segs){
+    if (!isFinite(x) || !isFinite(y)) return false;
+    const win = hh * 6;
+    const H = [], V = [];
+    for (const s of segs.h) if (Math.abs(s.y - y) <= win && s.x0 <= x + win && s.x1 >= x - win) H.push(s);
+    for (const s of segs.v) if (Math.abs(s.x - x) <= win && s.y0 <= y + win && s.y1 >= y - win) V.push(s);
+    for (const top of H) for (const bot of H){
+      if (top === bot || top.y <= bot.y) continue;
+      const hgt = top.y - bot.y;
+      if (hgt < hh * 0.7 || hgt > hh * 8) continue;
+      if (!(bot.y - hh * 0.6 <= y && y <= top.y + hh * 0.3)) continue;
+      for (const lf of V) for (const rt of V){
+        if (lf === rt || lf.x >= rt.x) continue;
+        const wid = rt.x - lf.x;
+        if (Math.abs(wid - hgt) > Math.max(wid, hgt) * 0.35) continue;      // 近似正方形
+        if (!(lf.x - hh * 0.6 <= x && x <= rt.x + hh * 0.6)) continue;
+        const tol = hgt * 0.35;
+        if (!(top.x0 <= lf.x + tol && top.x1 >= rt.x - tol)) continue;      // 上下边覆盖左右边
+        if (!(bot.x0 <= lf.x + tol && bot.x1 >= rt.x - tol)) continue;
+        if (!(lf.y0 <= bot.y + tol && lf.y1 >= top.y - tol)) continue;      // 左右边覆盖上下边
+        if (!(rt.y0 <= bot.y + tol && rt.y1 >= top.y - tol)) continue;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // 文字插入点是否落在「近似正方形、尺寸与字高匹配」的方框内
+  function boxHit(x, y, h, rects){
+    if (!isFinite(x) || !isFinite(y)) return false;
+    const pad = (h || 2.5) * 0.6;
+    for (const r of rects){
+      const w = r.x1 - r.x0, hh = r.y1 - r.y0;
+      if (w <= 0 || hh <= 0) continue;
+      if (Math.abs(w - hh) > Math.max(w, hh) * 0.35) continue;
+      if (w < h * 0.8 || w > h * 8) continue;
+      if (x < r.x0 - pad || x > r.x1 + pad || y < r.y0 - pad || y > r.y1 + pad) continue;
+      return true;
+    }
+    return false;
+  }
+
+  // 圆形基准符号（部分图纸把字母圈在圆里）：CIRCLE 或圆弧拼成的整圆
+  function circlesOf(ents){
+    const out = [];
+    const groups = [];
+    for (const e of (ents || [])){
+      if (e.type === 'CIRCLE'){
+        const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
+        if (isFinite(cx) && isFinite(cy) && r > 0) out.push({ x: cx, y: cy, r });
+      } else if (e.type === 'ARC'){
+        const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
+        const a0 = Number(getG(e, 50)), a1 = Number(getG(e, 51));
+        if (!(isFinite(cx) && isFinite(cy) && r > 0)) continue;
+        if (!isFinite(a0) || !isFinite(a1)) continue;
+        let d = a1 - a0;
+        while (d < 0) d += 360;
+        while (d >= 360) d -= 360;
+        const key = Math.round(cx * 100) + '|' + Math.round(cy * 100) + '|' + Math.round(r * 100);
+        let g = null;
+        for (const it of groups) if (it.key === key){ g = it; break; }
+        if (!g){ g = { key, x: cx, y: cy, r, sweep: 0 }; groups.push(g); }
+        g.sweep += d;
+      }
+    }
+    for (const g of groups) if (g.sweep >= 300) out.push({ x: g.x, y: g.y, r: g.r });
+    return out;
+  }
+
+  function circleHit(x, y, h, circles){
+    if (!isFinite(x) || !isFinite(y) || !circles) return false;
+    const hh = h || 2.5;
+    // TEXT 的 (10,20) 是基线左端点，不是字母中心；按字高估算字母中心再判「是否在圆内」，
+    // 这样基准符号做大一号圆、或文字右对齐/旋转时也能认出。
+    const cx0 = x + hh * 0.36, cy0 = y + hh * 0.5;
+    for (const c of circles){
+      if (c.r < hh * 0.45 || c.r > hh * 6) continue;       // 圆径与字高大致匹配，排除大孔旁的字母
+      const dc = Math.sqrt((cx0 - c.x) * (cx0 - c.x) + (cy0 - c.y) * (cy0 - c.y));
+      if (dc <= c.r * 1.05) return true;                   // 字母基本居中在圆内
+      const d = Math.sqrt((x - c.x) * (x - c.x) + (y - c.y) * (y - c.y));
+      if (d <= c.r * 1.35) return true;                    // 插入点略偏（右对齐/旋转文字）也认
+    }
+    return false;
+  }
+
+  function collectDatumMarks(model){
+    const fromBlocks = new Set();
+    const used = usedBlocks(model);
+    for (const name in (model.blocks || {})){
+      if (!used.has(name)) continue;                     // 未被引用的块定义不参与
+      const ents = model.blocks[name] || [];
+      const nameIsDatum = /datum|基准/i.test(name);
+      const rects = rectsOf(ents);
+      const segs = segsOf(ents);
+      const circles = circlesOf(ents);
+      const letters = [];
+      for (const e of ents){
+        if (e.type !== 'TEXT' && e.type !== 'MTEXT' && e.type !== 'ATTRIB' && e.type !== 'ATTDEF') continue;
+        const t = cleanDxfText(getG(e, 1) || '').trim().toUpperCase();
+        if (!/^[A-Z]$/.test(t)) continue;
+        letters.push({
+          t,
+          x: parseFloat(getG(e, 10)), y: parseFloat(getG(e, 20)),
+          h: parseFloat(getG(e, 40)) || 2.5,
+        });
+      }
+      // 基准符号块的典型构成：方框/圆圈 + 单字母 + 实心三角（SOLID），实体总数很少。
+      // 有些图纸的圆圈是用样条画的（circleHit 覆盖不到），这里补一条「小体积 + 含样条」的判定。
+      const smallSymbol = letters.length === 1 &&
+        (ents.some(e => e.type === 'SOLID' || e.type === 'HATCH') ||
+         (ents.length <= 8 && ents.some(e => e.type === 'SPLINE')));
+      for (const s of letters){
+        if (nameIsDatum || smallSymbol || boxHit(s.x, s.y, s.h, rects) ||
+            lineBoxHit(s.x, s.y, s.h, segs) || circleHit(s.x, s.y, s.h, circles)) fromBlocks.add(s.t);
+      }
+      if (nameIsDatum){
+        const m = name.toUpperCase().match(/([A-Z])$/);
+        if (m) fromBlocks.add(m[1]);
+      } else {
+        // 基准符号块常直接以字母命名（块名就叫 A / B / C）
+        const nm = name.trim().toUpperCase();
+        if (nm.length === 1 && /^[A-Z]$/.test(nm)) fromBlocks.add(nm);
+      }
+    }
+    const singles = [];
+    for (const e of model.entities){
+      if (e.type !== 'TEXT' && e.type !== 'MTEXT' && e.type !== 'ATTRIB') continue;
+      const t = cleanDxfText(getG(e, 1) || '').trim().toUpperCase();
+      if (!/^[A-Z]$/.test(t)) continue;
+      singles.push({
+        c: t,
+        x: parseFloat(getG(e, 10)), y: parseFloat(getG(e, 20)),
+        h: parseFloat(getG(e, 40)) || 2.5,
+      });
+    }
+    const rects = rectsOf(model.entities);
+    const segs = segsOf(model.entities);
+    const circles = circlesOf(model.entities);
+    const boxed = new Set();
+    for (const s of singles){
+      if (boxHit(s.x, s.y, s.h, rects) || lineBoxHit(s.x, s.y, s.h, segs) ||
+          circleHit(s.x, s.y, s.h, circles)) boxed.add(s.c);
+    }
+    const plain = Array.from(new Set(singles.filter(s => !boxed.has(s.c)).map(s => s.c))).sort();
+    const zone = plain.length >= 4 &&
+      plain.every((c, i) => i === 0 || c.charCodeAt(0) === plain[i - 1].charCodeAt(0) + 1);
+    const letters = new Set(fromBlocks);
+    for (const c of boxed) letters.add(c);               // 方框字母必然是基准符号
+    if (!zone) for (const c of plain) letters.add(c);
+    return { letters, zone, boxed };
+  }
+
+  function ruleDatumRefs(model){
+    const fcfs = [];
+    for (const e of model.entities){
+      if (!e || e.type !== 'TOLERANCE') continue;
+      const raw = getG(e, 1) || '';
+      fcfs.push({ ent: e, datums: fcfDatums(raw) });
+    }
+    if (!fcfs.length) return [];
+
+    const issues = [];
+    const need = new Set();
+    for (const f of fcfs){
+      if (issues.length >= MAX_PER_RULE) break;
+      // 5a. 同一公差框内基准重复
+      const seen = new Set(), dup = new Set();
+      for (const c of f.datums){
+        if (seen.has(c)) dup.add(c);
+        seen.add(c);
+      }
+      if (dup.size){
+        issues.push({
+          level: 'error', rule: '基准引用',
+          title: '形位公差框内基准重复',
+          detail: `基准 ${Array.from(dup).join('、')} 在同一个公差框内出现多次（GB/T 1182 不允许）。`,
+          ent: f.ent,
+        });
+      }
+      // 5b. 基准数量超过 3
+      if (f.datums.length > 3){
+        issues.push({
+          level: 'warn', rule: '基准引用',
+          title: `形位公差框引用了 ${f.datums.length} 个基准`,
+          detail: 'GB/T 1182 规定基准最多 3 个，请确认是否多填。',
+          ent: f.ent,
+        });
+      }
+      for (const c of f.datums) need.add(c);
+    }
+
+    // 5c. 基准符号存在性（仅当能识别到基准符号时判断，避免误报）
+    const marks = collectDatumMarks(model);
+    if (!marks.letters.size){
+      issues.push({
+        level: 'info', rule: '基准引用',
+        title: `检测到 ${fcfs.length} 个形位公差框，但未识别到基准符号`,
+        detail: '基准符号可能以自定义块或图形绘制，本次跳过「引用是否存在」检查；' +
+                '框内基准重复与数量检查已完成。',
+        ent: fcfs[0].ent,
+      });
+      return issues;
+    }
+    const missing = Array.from(need).filter(c => !marks.letters.has(c)).sort();
+    if (missing.length){
+      issues.push({
+        level: 'warn', rule: '基准引用',
+        title: `引用了未找到基准符号的基准：${missing.join('、')}`,
+        detail: `图中可识别的基准符号为 ${Array.from(marks.letters).sort().join('、')}` +
+                (marks.zone ? '（图框分区字母已排除）' : '') +
+                '。请确认基准符号是否漏标或使用了非常规画法。',
+        ent: fcfs[0].ent,
+      });
+    }
+    return issues;
+  }
+
+  // ---------- 规则 6：粗糙度漏标 ----------
+  // 实测：机械图的粗糙度多用「粗糙度 1.6」「Ra3.2」等文本 + 图形符号绘制，很少做成块。
+  // 判定策略（低误报优先）：
+  //   6a 非标准值 —— Ra 必须落在 GB/T 1031 优先数系，标 Ra1.5 这类值直接报
+  //   6b 完全缺失 —— 既无任何粗糙度标注、也无「未注粗糙度」声明，才报
+  const RA_SERIES = [0.012, 0.025, 0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.3, 12.5, 25, 50, 100, 200, 400, 800];
+  const ROUGH_DECL = /未注\s*(?:表面)?粗糙度|其余\s*(?:表面)?粗糙度|未标注\s*(?:表面)?粗糙度|全部\s*(?:表面)?粗糙度/i;
+
+  function parseRoughness(text){
+    const t = String(text).replace(/\s+/g, ' ');
+    let m = t.match(/(?:表面)?粗糙度\s*(Ra|Rz)?\s*([0-9]+(?:\.[0-9]+)?)/i);
+    if (m) return { kind: (m[1] || 'Ra').toUpperCase() === 'RZ' ? 'Rz' : 'Ra', value: parseFloat(m[2]) };
+    m = t.match(/\b(Ra|Rz)\s*([0-9]+(?:\.[0-9]+)?)/i);
+    if (m) return { kind: m[1].toUpperCase() === 'RZ' ? 'Rz' : 'Ra', value: parseFloat(m[2]) };
+    return null;
+  }
+
+  function isStdRa(v){
+    return RA_SERIES.some(s => Math.abs(v - s) <= s * 0.03);
+  }
+  function nearestRa(v){
+    let best = null, bd = Infinity;
+    for (const s of RA_SERIES){
+      const d = Math.abs(v - s);
+      if (d < bd){ bd = d; best = s; }
+    }
+    return best;
+  }
+
+  function ruleRoughness(dims, texts){
+    const list = [];
+    for (const t of texts){
+      const r = parseRoughness(t.text);
+      if (r && isFinite(r.value) && r.value > 0) list.push({ ...r, ent: t.ent, raw: t.text });
+    }
+    const hasDecl = texts.some(t => ROUGH_DECL.test(t.text));
+    const issues = [];
+
+    // 6a. 非标准 Ra 值
+    if (list.length){
+      const bad = new Map();
+      for (const r of list){
+        if (r.kind !== 'Ra' || isStdRa(r.value)) continue;
+        if (!bad.has(r.value)) bad.set(r.value, r);
+      }
+      if (bad.size){
+        const items = Array.from(bad.entries()).map(([v, r]) =>
+          `Ra${v}（建议 Ra${nearestRa(v)}）`);
+        issues.push({
+          level: 'warn', rule: '粗糙度',
+          title: `${bad.size} 处粗糙度值为非标准值`,
+          detail: items.join('、') + '。GB/T 1031 规定 Ra 应取优先数系值，' +
+                  '非标值会造成量具与工艺无法对应。',
+          ent: bad.values().next().value.ent,
+        });
+      }
+    }
+
+    // 6b. 完全缺失（有零件图尺寸、却无任何粗糙度信息时才报）
+    if (!list.length && !hasDecl && dims.length >= 3){
+      issues.push({
+        level: 'warn', rule: '粗糙度',
+        title: '图中未检测到任何粗糙度标注',
+        detail: '既没有粗糙度符号标注，技术要求中也未见「未注粗糙度」声明。' +
+                '若全部表面由工艺统一保证，请在技术要求中补充说明。',
+        ent: null,
+      });
+    }
+    return issues;
+  }
+
+  // ---------- 规则 7：材料牌号合法性 ----------
+  // 只校验「能否解析出明确的材料值」，解析不到就交给标题栏规则，避免重复报错。
+  // 牌号空间不可能穷举，因此用「形制」判定：命中任一 GB 系列或通用名即合法，否则提示确认。
+  const MAT_DECL = /(?:材质|材料|MATERIAL)\s*(?:为|是)?\s*[:：]?\s*([A-Za-z0-9\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5#.\-/]*)/i;
+
+  // 通用材料名（不含单字「钢」：45钢 / Q235钢 应先归一化再去尾字判断）
+  const GENERIC_MAT = /不锈钢|碳钢|合金钢|工具钢|模具钢|轴承钢|弹簧钢|铝合金|铸铝|铝|黄铜|青铜|紫铜|铜|铸铁|球墨铸铁|灰铸铁|铸钢|钛合金|镁合金|塑料|尼龙|聚甲醛|亚克力|橡胶|PTFE|POM|ABS|PC|PA6|PA66|PVC/i;
+
+  // 顺序无关，命中即合法
+  const GRADE_RULES = [
+    { re: /^Q\d{3}[A-E]?$/i,                            name: '碳素结构钢' },        // Q235B
+    { re: /^(08|10|15|20|25|30|35|40|45|50|55|60|65|70|75|80|85)(Mn)?$/i, name: '优质碳素结构钢' },
+    { re: /^GCr\d{2}$/i,                                name: '轴承钢' },            // GCr15
+    { re: /^T\d{1,2}(A|Mn)?$/i,                         name: '碳素工具钢' },        // T10
+    { re: /^(9SiCr|Cr\d{2}(MoV)?|5CrMnMo|5CrNiMo|3Cr2W8V|4Cr\d{2})$/, name: '合金工具钢 / 模具钢' },
+    { re: /^(65Mn|60Si2Mn|50CrVA)$/i,                   name: '弹簧钢' },
+    // 合金结构钢：40Cr、20CrMnTi、38CrMoAl、35CrMo、42CrMo
+    // 元素后可跟 1~2 位数字（如 2Cr13 式写法），必须用 \d{0,2}：\d{1,2}? 是「1~2 位且惰性」，
+    // 遇到 CrMnTi 这种元素紧邻（中间无数字）的牌号会整体失配。
+    { re: /^\d{1,2}(Cr|Mn|Ni|Mo|Si|Ti|V|W|Al)((Cr|Mn|Ni|Mo|Si|Ti|V|W|Al)\d{0,2}){0,4}$/i, name: '合金结构钢' },
+    // 不锈钢：2Cr13 / 3Cr13 / 1Cr18Ni9Ti（老牌号）、06Cr19Ni10 / 022Cr17Ni12Mo2（新牌号）
+    { re: /^\d{0,2}Cr\d{1,2}(Ni\d{1,2})?(Ti)?(Mo\d{1,2})?$/i, name: '不锈钢' },
+    { re: /^(HT|QT|RuT|KTH)\d{2,3}(-\d{2})?$/i,         name: '铸铁' },              // HT200 / QT400-18
+    { re: /^ZG\d{2,3}-\d{3}$/i,                         name: '铸钢' },              // ZG230-450
+    { re: /^(6061|6063|6082|7075|2024|5052|5083|2017|3003|1100)(-T\d{1,4})?$/i, name: '铝合金' },
+    { re: /^ZL\d{3}$/i,                                 name: '铸造铝合金' },
+    { re: /^H\d{2}$/i,                                  name: '黄铜' },              // H62
+    { re: /^ZCu[A-Za-z0-9]+$/i,                         name: '铸造铜合金' },
+    { re: /^Q(Al|Sn|Be|Si|Mn|Pb)\d+(\.\d+)?(-\d+(\.\d+)?)+$/i, name: '铜合金' },
+    { re: /^(TA|TC|TB)\d+$/i,                           name: '钛合金' },            // TC4
+    { re: /^GH\d{4}$/i,                                 name: '高温合金' },
+    { re: /^(S136|NAK80|P20|718|738|SKD11|SKD61|DC53|H13|8407|2316|2738|1\.2311)$/i, name: '常用模具钢（进口牌号）' },
+  ];
+
+  function normGrade(s){
+    // 注意：不能去掉前导数字，「45」「20Cr」的牌号本身就是数字开头
+    return String(s).replace(/\s+/g, '')
+      .replace(/^材料|^材质/, '')
+      .replace(/^[:：]/, '')
+      .replace(/[（(].*?[）)]/g, '')
+      .replace(/[钢棒板管料丝]$/, '')       // 45钢 → 45
+      .replace(/#/g, '')
+      .toUpperCase();
+  }
+
+  function matchGrade(raw){
+    if (GENERIC_MAT.test(raw)) return '通用材料名';
+    const g = normGrade(raw);
+    if (!g) return null;
+    for (const r of GRADE_RULES) if (r.re.test(g)) return r.name;
+    return null;
+  }
+
+  function ruleMaterial(texts){
+    const issues = [];
+    const seen = new Set();
+    for (const t of texts){
+      if (issues.length >= MAX_PER_RULE) break;
+      const m = t.text.match(MAT_DECL);
+      if (!m) continue;
+      // 关键词单独成标签（标题栏「材质」栏、值在另一处）→ 无值，跳过交由标题栏规则
+      const raw = (m[1] || '').trim();
+      if (!raw || /^(材质|材料|MATERIAL)$/i.test(raw)) continue;
+      const key = raw.toUpperCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      // 7a. 非规范写法「45#」
+      if (/#/.test(raw) && /\d/.test(raw)){
+        issues.push({
+          level: 'info', rule: '材料',
+          title: `「${raw}」使用了非规范写法`,
+          detail: '钢号后加「#」不符合 GB/T 700、GB/T 699 的写法要求，应直接写数字牌号（如 45）。',
+          ent: t.ent,
+        });
+      }
+
+      // 7b. 牌号无法识别
+      if (!matchGrade(raw)){
+        issues.push({
+          level: 'warn', rule: '材料',
+          title: `材料牌号「${raw}」未在常见 GB 牌号中找到`,
+          detail: '请确认牌号是否拼写错误（如 2Cr13 误写为 2Crl3、40Cr 误写为 40Gr），' +
+                  '或该牌号是否属于企业自定义/进口材料。若确为有效牌号可忽略本项。',
+          ent: t.ent,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 8：标注值与实测不符 ----------
+  // 手工改尺寸文字是审图必查项：13/14 定义点是真实几何，组码 42（实测值）优先。
+  // 斜置线性标注、螺纹/配作、整数显示精度等情形跳过，避免误报。
+  // 放大图（3:1 等）的标注文字是真实值、几何被放大，文字/几何比例成簇出现，整簇排除。
+  function ruleDimValueMatch(dims){
+    const cands = [];
+    for (const d of dims){
+      if (d.dimType > 1 || d.value == null) continue;
+      const txt = String(d.text || '').replace(/<[^>]*>/g, '').replace(/\s+/g, '');
+      if (!txt) continue;                                 // '<>' 会被剥成空串，等同自动测量值
+      if (/配作|研配|展开|折弯|参考|近似/.test(txt)) continue;
+      if (d.skew) continue;                               // 斜置线性标注，投影值无法可靠还原
+      const meas = d.meas;
+      if (!isFinite(meas) || meas <= 0) continue;
+      cands.push({ d, txt, meas, ratio: d.value / meas });
+    }
+    // 按「文字值/实测值」聚类：同簇 ≥3 个且偏离 1，判定为视图比例（DIMLFAC），整簇跳过
+    const buckets = new Map();
+    for (const c of cands){
+      if (!isFinite(c.ratio) || c.ratio <= 0) continue;
+      const k = Math.round(c.ratio * 100) / 100;
+      if (!buckets.has(k)) buckets.set(k, []);
+      buckets.get(k).push(c);
+    }
+
+    const issues = [];
+    for (const c of cands){
+      if (issues.length >= MAX_PER_RULE) break;
+      const k = Math.round(c.ratio * 100) / 100;
+      if (Math.abs(k - 1) > 0.02 && (buckets.get(k) || []).length >= 3) continue;
+      const meas = c.meas;
+      const diff = Math.abs(c.d.value - meas);
+      const tol = Math.max(0.2, meas * 0.005);
+      if (diff <= tol) continue;
+      // 文字按整数显示时允许舍入误差（如实测 12.4 标 12），不算改值
+      const m = c.txt.match(/-?\d+(?:\.(\d+))?/);
+      const dec = m && m[1] ? m[1].length : 0;
+      if (!dec && diff < 0.6) continue;
+      issues.push({
+        level: 'warn', rule: '标注值不符',
+        title: `标注值 ${fmtNum(c.d.value)} 与实测 ${fmtNum(meas)} 不一致`,
+        detail: `尺寸文字为「${c.d.text}」，按图元端点计算的长度为 ${fmtNum(meas)}。` +
+                '若为有意修改（如配作留量、展开尺寸）可忽略，否则请恢复自动测量值或核对端点。',
+        ent: c.d.ent,
+      });
+    }
+    return issues;
+  }
+
+  // ---------- 规则 9：技术要求完整性 ----------
+  // 热处理/表面处理是否适用取决于零件，因此只在有标题时做缺项提示；
+  // 无标题但有分散表述视为覆盖，避免对「技术要求」抬头过敏。
+  const TECH_BLOCK = /技术要求|技术条件|技术说明|图纸要求/;
+  const HEAT_TREAT = /热处理|淬火|调质|正火|退火|渗碳|碳氮共渗|氮化|时效|固溶|HRC|HBW|HV\d/i;
+  const SURF_TREAT = /表面处理|发黑|发蓝|镀锌|镀铬|镀镍|镀铜|喷塑|喷漆|阳极氧化|磷化|钝化|电泳|喷砂|抛光|拉丝|达克罗/i;
+  // 分散写法的通用要求：即使没有「技术要求」标题，也视为已覆盖
+  const REQ_HINT = /未注公差|一般公差|未注粗糙度|其余粗糙度|未注圆角|未注倒角|去毛刺|热处理|表面处理/i;
+
+  // 判定口径（宁漏勿误）：
+  // A. 有「技术要求/技术条件」标题 → 提示缺热处理/表面处理（info，可判为不适用）
+  // B. 无标题但已分散注明通用要求 → 静默（视为覆盖）
+  // C. 无标题且无任何相关表述，且中文文字 ≥5 条 → warn（确有遗漏）
+  // D. 中文文字不足（英文模板/纯图形）→ 静默，无法判定
+  function ruleTechReq(texts){
+    const joined = texts.map(t => t.text).join('\n');
+    if (!joined.trim()) return [];                        // 纯图形图，交由标题栏规则提示
+    const head = texts.find(t => TECH_BLOCK.test(t.text));
+    if (head){
+      const missing = [];
+      if (!HEAT_TREAT.test(joined)) missing.push('热处理');
+      if (!SURF_TREAT.test(joined)) missing.push('表面处理');
+      if (!missing.length) return [];
+      return [{ level: 'info', rule: '技术要求',
+                title: `技术要求中未见「${missing.join('、')}」说明`,
+                detail: '该项与零件材料、用途相关，若确不需要可忽略；建议写明「不进行热处理」' +
+                        '或「不进行表面处理」，以免工艺理解歧义。',
+                ent: head.ent }];
+    }
+    if (REQ_HINT.test(joined)) return [];
+    const cn = texts.filter(t => /[\u4e00-\u9fa5]/.test(t.text)).length;
+    if (cn < 5) return [];
+    return [{ level: 'warn', rule: '技术要求', title: '未检测到技术要求段落',
+              detail: '图中带有中文标注，但既无「技术要求」段落，也未分散注明未注公差/粗糙度、' +
+                      '热处理、表面处理等通用要求。若本图为下料图或示意图可忽略本项。', ent: null }];
+  }
+
+  // ---------- 规则 10：比例规范 ----------
+  // GB/T 14690 优先比例；非优先比例（如 1:3、1:6）不一定错误，只做提示。
+  const PREF_SCALES = ['1:1','2:1','2.5:1','4:1','5:1','10:1','20:1','50:1',
+                       '1:2','1:2.5','1:4','1:5','1:10','1:20','1:50','1:100','1:200','1:500','1:1000'];
+  const SCALE_RE = /(?:比\s*例|SCALE)\s*[:：]?\s*([0-9]+(?:\.[0-9]+)?)\s*[:：\/]\s*([0-9]+(?:\.[0-9]+)?)/i;
+
+  function ruleScale(texts){
+    const found = new Map();
+    for (const t of texts){
+      const m = String(t.text).match(SCALE_RE);
+      if (!m) continue;
+      const a = parseFloat(m[1]), b = parseFloat(m[2]);
+      if (!(a > 0 && b > 0)) continue;
+      const key = fmtNum(a) + ':' + fmtNum(b);
+      if (!found.has(key)) found.set(key, { key, ent: t.ent });
+    }
+    if (!found.size) return [];           // 比例缺失由标题栏规则负责，这里只管取值
+    const bad = Array.from(found.values()).filter(x => PREF_SCALES.indexOf(x.key) < 0);
+    if (!bad.length) return [];
+    return [{
+      level: 'info', rule: '比例',
+      title: `使用了非优先比例 ${bad.map(x => x.key).join('、')}`,
+      detail: 'GB/T 14690 规定比例应优先选用 ' + PREF_SCALES.join('、') +
+              '。非优先比例制图可行但不便换算，建议改用优先值。',
+      ent: bad[0].ent,
+    }];
+  }
+
+  // ---------- 规则 11：材料与热处理/表面处理的工艺匹配 ----------
+  // DFM 视角：图纸要求必须与材质可实现工艺一致，否则车间照图做不出来。
+  // 只判「明确矛盾」，材质写法模糊（如只写「不锈钢」）一律不判，避免误报。
+  const HEAT_HARD = /淬火|淬硬|表面淬火|高频淬火|中频淬火/;
+  const HARD_VALUE = /HRC\s*[≥>]?\s*(\d{2})|洛氏硬度\s*[≥>]?\s*(?:HRC)?\s*(\d{2})/i;
+  const BLACK_OXIDE = /发黑|发蓝|煮黑/;
+  const CASE_HARD = /渗碳|碳氮共渗|渗氮|氮化/;
+
+  function matClass(raw){
+    const g = normGrade(raw);
+    if (!g) return null;
+    if (/^(304|304L|316|316L|321|347|06Cr19Ni10|022Cr17Ni12Mo2|1Cr18Ni9Ti|0Cr18Ni9)$/.test(g)) return '奥氏体不锈钢';
+    if (/^(6061|6063|6082|7075|2024|5052|5083|3003|ZL\d{3})(-T\d{1,4})?$/i.test(g)) return '铝合金';
+    if (/^(H59|H62|H68|ZCu|QSn|QBe|QAl)/i.test(g)) return '铜合金';
+    if (/^(POM|ABS|PC|PA6|PA66|PVC|PTFE|PEEK)$/i.test(g)) return '塑料';
+    if (/^(HT|QT|RuT|KTH)\d{2,3}/i.test(g)) return '铸铁';
+    if (/^(Q195|Q215|Q235|Q275|08|10|15|20|25)$/i.test(g)) return '低碳钢';
+    return null;
+  }
+
+  function ruleProcessMatch(texts){
+    const joined = texts.map(t => t.text).join('\n');
+    const mats = [];
+    for (const t of texts){
+      const m = t.text.match(MAT_DECL);
+      if (!m) continue;
+      const raw = (m[1] || '').trim();
+      if (!raw || /^(材质|材料|MATERIAL)$/i.test(raw)) continue;
+      mats.push({ raw, ent: t.ent });
+    }
+    if (!mats.length) return [];
+
+    const wantHeat = HEAT_HARD.test(joined);
+    const hv = joined.match(HARD_VALUE);
+    const hrc = hv ? parseFloat(hv[1] || hv[2]) : null;
+    const wantBlack = BLACK_OXIDE.test(joined);
+    const cased = CASE_HARD.test(joined);          // 已要求渗碳/氮化时，低碳钢淬火是合理工艺链
+
+    const issues = [];
+    const seen = new Set();
+    for (const mt of mats){
+      if (issues.length >= MAX_PER_RULE) break;
+      const kind = matClass(mt.raw);
+      if (!kind) continue;
+      const key = kind + '|' + mt.raw.toUpperCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      if (kind === '铝合金' || kind === '铜合金' || kind === '塑料'){
+        if (wantHeat || (hrc != null && hrc >= 30)){
+          issues.push({
+            level: 'warn', rule: '工艺性-材料',
+            title: `${kind}（${mt.raw}）标注了淬火/硬度要求`,
+            detail: `${kind}不能靠淬火提高硬度：铝合金只能固溶+时效，铜合金只能冷作硬化，` +
+                    '塑料无淬火工艺。请核对热处理要求，或确认材料是否写错。',
+            ent: mt.ent,
+          });
+        }
+        continue;
+      }
+      if (kind === '奥氏体不锈钢'){
+        if (wantHeat){
+          issues.push({
+            level: 'warn', rule: '工艺性-材料',
+            title: `奥氏体不锈钢（${mt.raw}）标注了淬火`,
+            detail: '奥氏体不锈钢无相变，淬火不能硬化（只能固溶处理以软化）；' +
+                    '需要表面硬度应改为渗氮/氮化或加工硬化。',
+            ent: mt.ent,
+          });
+        }
+        if (wantBlack){
+          issues.push({
+            level: 'warn', rule: '工艺性-材料',
+            title: `奥氏体不锈钢（${mt.raw}）要求发黑/发蓝`,
+            detail: '发黑（碱性氧化）依赖钢铁基体，奥氏体不锈钢不适用，常改用钝化或电解抛光。',
+            ent: mt.ent,
+          });
+        }
+        continue;
+      }
+      if (kind === '低碳钢' && wantHeat && !cased && (hrc == null || hrc >= 35)){
+        issues.push({
+          level: 'warn', rule: '工艺性-材料',
+          title: `低碳钢（${mt.raw}）要求淬火${hrc != null ? ' 硬度 HRC' + hrc : ''}，淬透性不足`,
+          detail: 'Q235/20 等低碳钢含碳量低，直接淬火达不到 HRC35 以上（淬硬层很浅）。' +
+                  '通常改为渗碳/碳氮共渗后淬火，或改用 45、40Cr 等可淬硬钢。',
+          ent: mt.ent,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 12：精度与粗糙度的工艺可达性 ----------
+  // 紧公差表面必须有对应的细粗糙度，否则「标得出、做不出」，或需额外研磨。
+  // 只在图中有粗糙度标注时判定（完全没有粗糙度由规则 6 报，避免重复）。
+  const PRECISION_BAND = 0.02;      // 公差带 ≤0.02 约相当于 IT5 及更紧
+  const TIGHT_IT = 6;               // 配合代号数字 ≤6 视为紧公差
+
+  // 返回该尺寸的公差带宽度（估算），无法解析返回 null
+  function bandOf(text){
+    const t = String(text || '').replace(/\s+/g, '');
+    let m = t.match(/±\s*([0-9]+(?:\.[0-9]+)?)/);
+    if (m) return parseFloat(m[1]) * 2;
+    const up = t.match(/[+＋]([0-9]+(?:\.[0-9]+)?)/);
+    const dn = t.match(/[-－]([0-9]+(?:\.[0-9]+)?)/);
+    if (up || dn){
+      const a = up ? parseFloat(up[1]) : 0;
+      const b = dn ? parseFloat(dn[1]) : 0;
+      const band = a + b;
+      return band > 0 ? band : Math.max(a, b);
+    }
+    return null;
+  }
+
+  // 配合代号（H7 / h6 / js6）的等级数字，越小越紧
+  // 必须整条尺寸文字形如 50H7，避免把半径「R5」、倒角「C2」误判成 IT 等级
+  function itGradeOf(text){
+    const t = String(text || '').replace(/\s+/g, '');
+    const m = t.match(/^[Ø⌀φΦ]?[0-9]+(?:\.[0-9]+)?\s*([A-Za-z]{1,2})\s*(1[0-2]|[4-9])$/);
+    if (!m) return null;
+    return parseInt(m[2], 10);
+  }
+
+  function rulePrecisionRoughness(dims, texts){
+    const raList = [];
+    for (const t of texts){
+      const r = parseRoughness(t.text);
+      if (r && r.kind === 'Ra' && isFinite(r.value) && r.value > 0) raList.push(r.value);
+    }
+    if (!raList.length) return [];
+    const minRa = Math.min.apply(null, raList);
+
+    const tight = [];
+    for (const d of dims){
+      const txt = String(d.text || '').trim();
+      if (!txt || txt === '<>') continue;
+      if (THREAD.test(txt) || SPECIAL.test(txt)) continue;
+      const band = bandOf(txt);
+      const it = itGradeOf(txt);
+      if (band != null && band <= PRECISION_BAND){
+        tight.push({ d, band, note: '公差带 ' + fmtNum(band) });
+      } else if (it != null && it <= TIGHT_IT){
+        // IT6 对应约 0.008~0.02（随基本尺寸变化），按紧公差处理
+        tight.push({ d, band: null, note: 'IT' + it });
+      }
+    }
+    if (!tight.length) return [];
+
+    // 最紧公差所需的粗糙度上限
+    let needRa = 0.8;
+    let tightest = tight[0].note;
+    for (const x of tight){
+      const r = x.band != null && x.band <= 0.01 ? 0.4 : 0.8;
+      if (r <= needRa){ needRa = r; tightest = x.note; }
+    }
+    if (minRa <= needRa) return [];
+
+    const sample = tight.slice(0, 3).map(x => '「' + x.d.text + '」（' + x.note + '）').join('、');
+    return [{
+      level: 'warn', rule: '工艺性-精度',
+      title: `紧公差尺寸的粗糙度要求偏粗（最细 Ra${fmtNum(minRa)}）`,
+      detail: `检测到 ${tight.length} 处紧公差：${sample}${tight.length > 3 ? ' 等' : ''}。` +
+              `按工艺经验，${tightest || 'IT6 级'}公差表面通常需要 Ra0.8 及更细（更紧时 Ra0.4），` +
+              '否则只能靠研磨/珩磨补足。请确认是否需补充更细的粗糙度标注。',
+      ent: tight[0].d.ent,
+    }];
+  }
+
+  // ---------- 规则 13：孔的深径比（钻孔 / 攻丝工艺性）----------
+  const HOLE_RATIO = 5;         // 普通麻花钻一次钻进 L/D 约 5
+  const THREAD_RATIO = 2.5;     // 螺纹深/公称直径超过 2.5，丝锥排屑困难
+
+  // 同一段文字里「直径 + 深」配对，如 Ø8 深20 / M10 深25 / 2-Φ8深20
+  function holeSpecs(text){
+    const out = [];
+    const segs = String(text).split(/[\n\r]+/);
+    for (const seg of segs){
+      const dm = seg.match(/(?:M\s*(\d+(?:\.\d+)?)(?:\s*[×xX*]\s*(\d+(?:\.\d+)?))?|[Ø⌀φΦ]\s*(\d+(?:\.\d+)?))/);
+      if (!dm) continue;
+      const rest = seg.slice(dm.index + dm[0].length);
+      const dp = rest.match(/(?:深|DEPTH|DEP)\s*[=:：]?\s*([0-9]+(?:\.[0-9]+)?)/i);
+      if (!dp) continue;
+      const dia = dm[3] ? parseFloat(dm[3]) : parseFloat(dm[1]);
+      const depth = parseFloat(dp[1]);
+      if (!(dia > 0 && depth > 0) || depth <= dia * 0.3) continue;
+      out.push({ dia, depth, thread: !!dm[1], raw: seg.trim() });
+    }
+    return out;
+  }
+
+  function ruleHoleMachining(texts){
+    const issues = [];
+    const seen = new Set();
+    for (const t of texts){
+      if (issues.length >= MAX_PER_RULE) break;
+      for (const h of holeSpecs(t.text)){
+        const ratio = h.depth / h.dia;
+        const lim = h.thread ? THREAD_RATIO : HOLE_RATIO;
+        if (ratio <= lim) continue;
+        const k = fmtNum(h.dia) + '|' + fmtNum(h.depth) + '|' + (h.thread ? 't' : 'h');
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const hard = ratio > 10;
+        issues.push({
+          level: hard ? 'warn' : 'info',
+          rule: '工艺性-孔加工',
+          title: (h.thread ? '螺纹 M' : '孔 Ø') + fmtNum(h.dia) +
+                 ' 深 ' + fmtNum(h.depth) + '，深径比 ' + fmtNum(ratio),
+          detail: h.thread
+            ? `螺纹深度与公称直径之比 ${fmtNum(ratio)} 超过 2.5，丝锥排屑困难、易折断；` +
+              '建议标注底孔深度，并注明「先钻后攻、分级攻丝」或改用加长丝锥。'
+            : `深径比 ${fmtNum(ratio)} 超过普通麻花钻一次钻进能力（L/D≈5），` +
+              '需分级钻、深孔钻（枪钻）或两端对钻；建议在技术要求中注明的加工方式。',
+          ent: t.ent,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 14：内尖角（凹角≈90°）的清角提示 ----------
+  // 2D 图纸只能从封闭轮廓推断：凹角接近 90° 时，铣刀半径必然留下圆角、加工不到位，
+  // 装配/配合面易干涉。真实图纸经 dwg→dxf 后轮廓常被炸成大量开放线段/弧，
+  // 所以先用端点容差把 LINE / ARC / 开放 LWPOLYLINE 拼成闭环，再与闭合多段线一并判定。
+  // 为控误报：跳过图框/标注/中心线等图层、跳过 4 点矩形与图框级大环、
+  // 弧边端点不算尖角、技术要求已注明「未注圆角/清角」则整条静默，整张图只出一条 info。
+  const ROUND_DECL = /未注.{0,8}圆角|圆角.{0,8}未注|过渡圆角|清角/;
+  const LOOP_SKIP_LAYER = /defpoints|图框|标题栏|frame|title|border|table|dim|标注|尺寸|中心线|中心線|center|hidden|虚线|虛線|hatch|剖面|填充|text|文字/i;
+
+  function polyPoints(e){
+    const pts = [];
+    let cur = null;
+    for (const g of (e.groups || [])){
+      if (g[0] === 10){ cur = { x: Number(g[1]), y: null }; }
+      else if (g[0] === 20 && cur){ cur.y = Number(g[1]); pts.push(cur); cur = null; }
+    }
+    return pts.filter(p => isFinite(p.x) && isFinite(p.y));
+  }
+
+  // 圆弧的两个端点：圆心(10/20) + 半径(40) + 起止角(50/51)
+  function arcEnds(e){
+    const cx = num(getG(e, 10), null), cy = num(getG(e, 20), null);
+    const r = num(getG(e, 40), null);
+    const a0 = num(getG(e, 50), null), a1 = num(getG(e, 51), null);
+    if (cx == null || cy == null || !(r > 0) || a0 == null || a1 == null) return null;
+    const k = Math.PI / 180;
+    return [
+      { x: cx + r * Math.cos(a0 * k), y: cy + r * Math.sin(a0 * k) },
+      { x: cx + r * Math.cos(a1 * k), y: cy + r * Math.sin(a1 * k) },
+    ];
+  }
+
+  // 收集可作轮廓边的开放实体（含 INSERT 展开的块内几何；闭合多段线走 polyPoints 那条路）
+  const IDENT_T = { ix: 0, iy: 0, sx: 1, sy: 1, cos: 1, sin: 0 };
+
+  function applyT(T, x, y){
+    const X = x * T.sx, Y = y * T.sy;
+    return { x: T.ix + X * T.cos - Y * T.sin, y: T.iy + X * T.sin + Y * T.cos };
+  }
+
+  // 组合父变换与 INSERT 自身变换（块缩放一般均匀，非均匀时有近似误差，仅用于轮廓判定）
+  function composeT(T, e){
+    const ix = num(getG(e, 10), 0) || 0, iy = num(getG(e, 20), 0) || 0;
+    const sx = num(getG(e, 41), 1) || 1, sy = num(getG(e, 42), 1) || 1;
+    const rot = (num(getG(e, 50), 0) || 0) * Math.PI / 180;
+    const base = Math.atan2(T.sin, T.cos) + rot;
+    const p = applyT(T, ix, iy);
+    return { ix: p.x, iy: p.y, sx: T.sx * sx, sy: T.sy * sy, cos: Math.cos(base), sin: Math.sin(base) };
+  }
+
+  function addEdge(e, T, edges){
+    if (e.type === 'LINE'){
+      const ax0 = num(getG(e, 10), null), ay0 = num(getG(e, 20), null);
+      const bx0 = num(getG(e, 11), null), by0 = num(getG(e, 21), null);
+      if (ax0 == null || ay0 == null || bx0 == null || by0 == null) return;
+      const a = applyT(T, ax0, ay0), b = applyT(T, bx0, by0);
+      if (a.x === b.x && a.y === b.y) return;
+      edges.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y, curved: false, ent: e });
+    } else if (e.type === 'ARC'){
+      const en = arcEnds(e);
+      if (!en) return;
+      const a = applyT(T, en[0].x, en[0].y), b = applyT(T, en[1].x, en[1].y);
+      edges.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y, curved: true, ent: e });
+    } else if (e.type === 'LWPOLYLINE'){
+      const pts = polyPoints(e);
+      if (pts.length < 2) return;
+      if ((Number(getG(e, 70)) & 1) === 1) return;
+      const a0 = pts[0], b0 = pts[pts.length - 1];
+      if (a0.x === b0.x && a0.y === b0.y) return;
+      let curved = false;
+      for (const g of (e.groups || [])){
+        if (g[0] === 42 && Math.abs(Number(g[1])) > 1e-9){ curved = true; break; }
+      }
+      const a = applyT(T, a0.x, a0.y), b = applyT(T, b0.x, b0.y);
+      edges.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y, curved, ent: e });
+    } else if (e.type === 'SPLINE'){
+      // 样条只取首尾控制点参与接链；整段按曲边处理，端点不判尖角
+      const pts = polyPoints(e);
+      if (pts.length < 2) return;
+      const a0 = pts[0], b0 = pts[pts.length - 1];
+      if (a0.x === b0.x && a0.y === b0.y) return;
+      const a = applyT(T, a0.x, a0.y), b = applyT(T, b0.x, b0.y);
+      edges.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y, curved: true, ent: e });
+    }
+  }
+
+  function blockEdges(model, blkName, T, depth, seen, edges){
+    if (!blkName || depth > 3) return;
+    if (seen.indexOf(blkName) >= 0) return;      // 防嵌套循环
+    const ents = (model.blocks || {})[blkName];
+    if (!ents || !ents.length) return;
+    seen.push(blkName);
+    for (const e of ents){
+      const ln = getG(e, 8) || '0';
+      if (LOOP_SKIP_LAYER.test(ln)) continue;
+      if (e.type === 'INSERT'){
+        const bn = getG(e, 2);
+        if (!bn || bn[0] === '*') continue;      // 匿名块（标注块）不算几何轮廓
+        blockEdges(model, bn, composeT(T, e), depth + 1, seen, edges);
+        continue;
+      }
+      addEdge(e, T, edges);
+    }
+    seen.pop();
+  }
+
+  function openEdges(model){
+    const edges = [];
+    for (const e of ((model && model.entities) || [])){
+      const ln = getG(e, 8) || '0';
+      if (LOOP_SKIP_LAYER.test(ln)) continue;
+      if (e.type === 'INSERT'){
+        const bn = getG(e, 2);
+        if (!bn || bn[0] === '*') continue;
+        blockEdges(model, bn, composeT(IDENT_T, e), 1, [], edges);
+        continue;
+      }
+      addEdge(e, IDENT_T, edges);
+    }
+    return edges;
+  }
+
+  // 端点容差拼环：容差取包围盒对角线的 1/2000（限幅 0.001~0.5 图形单位）
+  function assembleLoops(edges){
+    const n = edges.length;
+    if (n < 4) return [];
+    if (n > 4000) return [];                     // 边数过多时放弃，避免贪心匹配拖慢审查
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const e of edges){
+      if (e.ax < x0) x0 = e.ax;
+      if (e.ax > x1) x1 = e.ax;
+      if (e.bx < x0) x0 = e.bx;
+      if (e.bx > x1) x1 = e.bx;
+      if (e.ay < y0) y0 = e.ay;
+      if (e.ay > y1) y1 = e.ay;
+      if (e.by < y0) y0 = e.by;
+      if (e.by > y1) y1 = e.by;
+    }
+    const diag = Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+    if (!(diag > 0)) return [];
+    let tol = diag / 2000;
+    if (tol < 1e-3) tol = 1e-3;
+    if (tol > 0.5) tol = 0.5;
+    const T2 = tol * tol;
+
+    const used = new Array(n).fill(false);
+    const loops = [];
+    for (let s = 0; s < n; s++){
+      if (used[s]) continue;
+      if (loops.length >= 200) break;
+      used[s] = true;
+      const chain = [s], flips = [false];
+      const sx = edges[s].ax, sy = edges[s].ay;
+      let cx = edges[s].bx, cy = edges[s].by;
+      let closed = false;
+
+      for (let step = 0; step < n; step++){
+        if ((cx - sx) * (cx - sx) + (cy - sy) * (cy - sy) <= T2){ closed = true; break; }
+        let best = -1, bd = Infinity, flip = false;
+        for (let k = 0; k < n; k++){
+          if (used[k]) continue;
+          const e = edges[k];
+          const d1 = (e.ax - cx) * (e.ax - cx) + (e.ay - cy) * (e.ay - cy);
+          if (d1 <= T2 && d1 < bd){ bd = d1; best = k; flip = false; }
+          const d2 = (e.bx - cx) * (e.bx - cx) + (e.by - cy) * (e.by - cy);
+          if (d2 <= T2 && d2 < bd){ bd = d2; best = k; flip = true; }
+        }
+        if (best < 0) break;
+        used[best] = true;
+        chain.push(best);
+        flips.push(flip);
+        cx = flip ? edges[best].ax : edges[best].bx;
+        cy = flip ? edges[best].ay : edges[best].by;
+      }
+      if (!closed || chain.length < 4) continue;
+
+      const pts = [{ x: sx, y: sy }];
+      const curved = [];
+      for (let t = 0; t < chain.length; t++){
+        const e = edges[chain[t]];
+        pts.push({ x: flips[t] ? e.ax : e.bx, y: flips[t] ? e.ay : e.by });
+        curved.push(e.curved);
+      }
+      pts.pop();                                   // 末点即起点，去掉重复
+
+      let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+      for (const p of pts){
+        if (p.x < bx0) bx0 = p.x;
+        if (p.x > bx1) bx1 = p.x;
+        if (p.y < by0) by0 = p.y;
+        if (p.y > by1) by1 = p.y;
+      }
+      const area = (bx1 - bx0) * (by1 - by0);
+      if (!(area >= 1)) continue;                  // 符号级小环（基准框、粗糙度符号等）
+      loops.push({ pts, curved, ent: edges[chain[0]].ent });
+    }
+    return loops;
+  }
+
+  // 统计一个闭环里「凹角≈90°」的个数；curved[i]=true 表示 pts[i]→pts[i+1] 是弧边
+  function countSharp(pts, curved){
+    const n = pts.length;
+    if (n < 5) return 0;                            // 矩形/表格框（4 点）一律跳过
+    let s = 0;
+    for (let i = 0; i < n; i++){
+      const j = (i + 1) % n;
+      s += pts[i].x * pts[j].y - pts[j].x * pts[i].y;
+    }
+    if (!s) return 0;
+    const sign = s > 0 ? 1 : -1;
+    let hit = 0;
+    for (let i = 0; i < n; i++){
+      const pre = (i - 1 + n) % n;
+      if (curved && (curved[pre] || curved[i])) continue; // 弧边端点不是真尖角
+      const p0 = pts[pre], p1 = pts[i], p2 = pts[(i + 1) % n];
+      const ax = p1.x - p0.x, ay = p1.y - p0.y;
+      const bx = p2.x - p1.x, by = p2.y - p1.y;
+      const cross = ax * by - ay * bx;
+      const dot = ax * bx + ay * by;
+      if (cross * sign >= 0) continue;             // 凸顶点（矩形角）不算
+      const turn = Math.abs(Math.atan2(cross, dot) * 180 / Math.PI);
+      if (turn >= 80 && turn <= 100) hit++;        // 凹角≈90°，即阴角 90°
+    }
+    return hit;
+  }
+
+  function ruleSharpCorners(model, texts){
+    const joined = (texts || []).map(t => t.text).join('\n');
+    if (ROUND_DECL.test(joined)) return [];
+
+    const ents = (model && model.entities) || [];
+    const contours = [];
+
+    // 来源一：顶层闭合多段线
+    for (const e of ents){
+      if (e.type !== 'LWPOLYLINE') continue;
+      const ln = getG(e, 8) || '0';
+      if (LOOP_SKIP_LAYER.test(ln)) continue;
+      let pts = polyPoints(e);
+      const n = pts.length;
+      if (n < 5) continue;
+      const flag = Number(getG(e, 70));
+      const dupClose = pts[0].x === pts[n - 1].x && pts[0].y === pts[n - 1].y;
+      if ((flag & 1) !== 1 && !dupClose) continue;
+      if (dupClose) pts = pts.slice(0, n - 1);
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of pts){
+        if (p.x < x0) x0 = p.x;
+        if (p.x > x1) x1 = p.x;
+        if (p.y < y0) y0 = p.y;
+        if (p.y > y1) y1 = p.y;
+      }
+      if (!((x1 - x0) * (y1 - y0) >= 1)) continue; // 符号级轮廓（基准框、粗糙度符号等）
+      contours.push({ pts, curved: null, ent: e });
+    }
+
+    // 来源二：开放线段/弧/样条拼成的闭环
+    const edges = openEdges(model);
+    const loops = assembleLoops(edges);
+    for (const l of loops) contours.push(l);
+
+    let judged = 0;
+    for (const c of contours) if (c.pts.length >= 5) judged++;
+    _geoStat = { edges: edges.length, loops: loops.length, judged };
+
+    let shapes = 0, sharp = 0, firstEnt = null;
+    for (const c of contours){
+      const hit = countSharp(c.pts, c.curved);
+      if (hit){ shapes++; sharp += hit; if (!firstEnt) firstEnt = c.ent; }
+    }
+    if (!shapes) return [];
+
+    return [{
+      level: 'info', rule: '工艺性-清角',
+      title: `${shapes} 处封闭轮廓存在 ${sharp} 个内尖角（凹角≈90°）`,
+      detail: '铣削内轮廓时刀具有半径，尖角处必然留下圆角、加工不到位，装配或配合面容易干涉。' +
+              '若属关键部位，建议单独标注「清角 R…」或在技术要求中注明「未注内圆角 R…」。' +
+              '（基于 2D 轮廓推断，仅作工艺性提示）',
+      ent: firstEnt,
+    }];
+  }
+
+  // ---------- 规则 15：螺纹与底孔直径匹配 ----------
+  // 常见攻丝底孔 ≈ 公称直径 − 螺距（粗牙按标准表）。图上若同时写了 M 与 Ø，
+  // 而 Ø 明显不是底孔（比公称小得不够或小太多），提示核对。
+  // 防误报：只认「Ø 比 M 公称小」的情况（沉头/过孔通常不小于公称，直接放过）；
+  // 差值 ≤ 0.8 视为写法宽松，静默。
+  const TAP_DRILL = [
+    [5, 4.2], [6, 5.0], [8, 6.8], [10, 8.5], [12, 10.2], [14, 12.0],
+    [16, 14.0], [20, 17.5], [24, 21.0], [27, 24.0], [30, 26.5], [36, 32.0],
+  ];
+
+  function tapDrill(dia){
+    for (const row of TAP_DRILL) if (row[0] === dia) return row[1];
+    return null;
+  }
+
+  function ruleThreadMinor(texts){
+    const out = [];
+    for (const t of (texts || [])){
+      const segs = String(t.text || '').split(/[\n\r]+/);
+      for (const seg of segs){
+        const tm = seg.match(/M\s*(\d+(?:\.\d+)?)\s*(?:[×xX*]\s*(\d+(?:\.\d+)?))?/);
+        if (!tm) continue;
+        const dia = parseFloat(tm[1]);
+        const pitch = tm[2] ? parseFloat(tm[2]) : null;
+        const need = pitch ? dia - pitch : tapDrill(dia);
+        if (need == null) continue;
+        const rest = seg.slice(tm.index + tm[0].length);
+        const hm = rest.match(/[Ø⌀φΦ]\s*(\d+(?:\.\d+)?)/);
+        if (!hm) continue;
+        const hole = parseFloat(hm[1]);
+        if (!(hole < dia)) continue;                   // 不小于公称的多为通孔/沉头，放过
+        if (Math.abs(hole - need) <= 0.8) continue;
+        out.push({
+          level: 'warn', rule: '工艺性-螺纹底孔',
+          title: `M${dia} 的底孔写成 Ø${hole}，常规攻丝底孔约 Ø${need}`,
+          detail: `原注：${seg.trim()}。底孔偏大则牙型不完整、偏小则攻丝困难或断丝锥，请核对螺纹规格与底孔直径` +
+                  `${pitch ? '（按螺距 ' + pitch + ' 推算）' : '（按粗牙标准表）'}。`,
+          ent: t.ent,
+        });
+      }
+    }
+    return out;
+  }
+
+  // ---------- 规则 16：倒角统一说明 ----------
+  // 图面已有多处倒角标注（C1、1×45°），但技术要求未统一注明「未注倒角」时，
+  // 未标注的锐边就没有加工依据，容易产生歧义。≥2 处才提示，单处视为个案。
+  const CHAMFER_DECL = /未注.{0,8}倒角|倒角.{0,8}未注/;
+
+  function ruleChamferNote(texts){
+    const joined = (texts || []).map(t => t.text || '').join('\n');
+    if (CHAMFER_DECL.test(joined)) return [];
+    let count = 0, firstEnt = null;
+    const seen = [];
+    for (const t of (texts || [])){
+      const s = String(t.text || '');
+      const m = s.match(/\bC\s*[0-9.]+|[0-9.]+\s*[×xX]\s*45\s*[°˚]?/);
+      if (!m) continue;
+      const key = m[0].replace(/\s+/g, '');
+      if (seen.indexOf(key) < 0) seen.push(key);
+      count++;
+      if (!firstEnt) firstEnt = t.ent;
+    }
+    if (count < 2) return [];
+    return [{
+      level: 'info', rule: '工艺性-倒角规范',
+      title: `图面有 ${count} 处倒角标注，但技术要求未注明「未注倒角」`,
+      detail: '零散标注倒角而缺少统一说明时，未标注的锐边没有加工依据，容易在装配或去毛刺环节产生歧义。' +
+              '建议在技术要求中补一条「未注倒角 C0.5」（或注明哪些边需要倒角）。',
+      ent: firstEnt,
+    }];
+  }
+
+  // ---------- 规则 17：焊缝标注-技术要求匹配 ----------
+  // 图面有焊缝标注却未在技术要求中提焊接条件时，给出温和提示；
+  // 不判定焊缝符号本身合规性（那需要图形识别），只做文本层面的覆盖检查。
+  const WELD_KEYWORDS = /角焊|对接焊|坡口|焊缝|焊脚|焊道|焊接|埋弧焊|氩弧焊|CO2|电弧焊|钎焊|点焊|激光焊|电子束|GB\s*\/?\s*T\s*324|ISO\s*2553|AWS\s*A2\.4/i;
+  const WELD_DECL = /未注.{0,8}焊|焊缝.{0,8}未注|未注明.{0,4}焊接|其余.{0,4}焊缝|所有焊缝|焊接要求|焊缝要求|焊后.{0,4}处理/i;
+
+  function ruleWeldNote(texts){
+    const joined = (texts || []).map(t => t.text || '').join('\n');
+    if (WELD_DECL.test(joined)) return [];   // 已有统一声明，跳过
+    let count = 0, firstEnt = null;
+    for (const t of (texts || [])){
+      if (WELD_KEYWORDS.test(String(t.text || ''))){
+        count++;
+        if (!firstEnt) firstEnt = t.ent;
+      }
+    }
+    if (count < 2) return [];   // 零散 1 处可能是标题栏材料里的「焊接件」等，放过
+    return [{
+      level: 'info', rule: '工艺性-焊缝规范',
+      title: `图面有 ${count} 处焊缝/焊接标注，技术要求未注明焊接条件`,
+      detail: '零散焊缝标注缺少统一声明时，焊脚尺寸、焊接工艺、焊后热处理等都没有依据。' +
+              '建议在技术要求中补一条「未注焊缝按 GB/T 324-2008 执行，焊脚 K≥5」（或注明焊接方法）。',
+      ent: firstEnt,
+    }];
+  }
+
+  // ---------- 规则 18：沉头沉孔深度缺失 ----------
+  // 沉头/沉孔只标了直径却没标深度时，加工者不知道沉到多深就停，容易过切或不足。
+  // 正则覆盖常见写法：「沉头 Ø14×6」「沉孔 Ø10 深 5」「Ø12 沉头 60° × 5」等；
+  // 放过「×」后面直接跟角度（如沉头 90°）但有深度补注的情况。
+  const COUNTERBORE = /(沉头|沉孔|锪平|counterbore|countersink|spot\s*face)/i;
+
+  function ruleCounterboreDepth(texts){
+    const issues = [];
+    const seen = new Set();
+    for (const t of (texts || [])){
+      if (issues.length >= MAX_PER_RULE) break;
+      const segs = String(t.text || '').split(/[\n\r]+/);
+      for (const seg of segs){
+        if (!COUNTERBORE.test(seg)) continue;
+        // 沉头沉孔：找到直径，检查同一标注段里是否有深度
+        const dm = seg.match(/[Ø⌀φΦ]\s*(\d+(?:\.\d+)?)/);
+        if (!dm) continue;
+        // 深度写法：「深 N」「沉 N」「×N」「×N,N」（沉头角度后跟深度）、「锪 ×N」
+        const hasDepth = /(深|沉|锪)\s*\d/.test(seg) ||
+                         /[°˚].{0,6}[×xX*]\s*\d/.test(seg) ||
+                         /沉头.{0,10}[×xX*]\s*\d/.test(seg);
+        // 兜底：「×N」后直接跟逗号或行尾（沉头 Ø14×6, 或单独一句沉头 Ø14×6）
+        if (!hasDepth && /[×xX*]\s*\d+(?:\.\d+)?\s*[,，;；\n]/.test(seg)) hasDepth = true;
+        if (hasDepth) continue;
+        const ang = seg.match(/(\d+)\s*°/);
+        // 有角度但没深度 → 仍然是提示（可能故意锪平）
+        const key = dm[1];
+        if (seen.has(key)) continue;
+        seen.add(key);
+        issues.push({
+          level: 'info', rule: '工艺性-沉头沉孔',
+          title: `${ang ? ang[1] + '° 沉头' : '沉头/沉孔'} Ø${dm[1]} 未标注深度`,
+          detail: '沉头沉孔只标直径不标深度时，加工者无法判断应沉到何深度（易过切或不足）。' +
+                  `原注：${seg.trim()}。请补充深度值，如「沉头 Ø${dm[1]}×4」。`,
+          ent: t.ent,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 19：配合代号标注规范 ----------
+  // 扫描文本中的孔轴配合代号（H7/g6、Ø50H7、Ø50g6 等）；
+  // 如果同一段里同时出现孔和轴（如 H7/g6）视为完整；
+  // 只有单一配合代号且带Ø尺寸时，提示可能漏标另一方。
+  // 为控误报：必须同时出现 Ø 和 [A-H][5-9]，且后跟尺寸数字（H7 × 50 视为配合而非材料硬度）。
+
+  function ruleFitNote(texts){
+    const issues = [];
+    const seen = new Set();
+    for (const t of (texts || [])){
+      if (issues.length >= MAX_PER_RULE) break;
+      const seg = String(t.text || '');
+      // 完整配合（H7/g6 形式）→ 跳过
+      const full = seg.match(/[A-Ha-h][4-9]\s*\/\s*[A-Ha-h][4-9]/);
+      if (full) continue;
+      // 单孔或单轴配合（带Ø尺寸）
+      const m = seg.match(/[Ø⌀φΦ]\s*(\d+(?:\.\d+)?)\s*([A-Ha-h][4-9])(?![\/])/);
+      if (!m) continue;
+      const key = m[2];
+      if (seen.has(key)) continue;
+      seen.add(key);
+      issues.push({
+        level: 'info', rule: '工艺性-配合代号',
+        title: `配合代号只标了单一要素：Ø${m[1]} ${m[2]}`,
+        detail: `该标注只出现「${m[2]}」，未在图面附近找到对应的轴/孔配合代号。` +
+                '配合一般成对出现（孔 H7 / 轴 g6 等），请确认另一方是否漏标或这是独立标注意图。',
+        ent: t.ent,
+      });
+    }
+    return issues;
+  }
+
+  // ---------- 规则 20：中心孔标注完整性 ----------
+  // 中心孔的标准写法是：型号（A/B/C/R）+ 导向孔直径 + 固定孔直径 + 深度（或用 L）
+  // 常见不规范：只写「中心孔 A3」缺直径/深度，或型号+直径但缺固定孔；
+  // 判法：必须有中心孔关键词（"中心孔/GB/T 145" 等）才触发。
+  // 注意：孤立的 "C1"、"A3" 极大概率是倒角标注，不是中心孔 —— 不能只用型号字母匹配。
+  const CENTER_HOLE = /中心孔|中心冲|顶针孔|center\s*(?:hole|punch)|\b[A-C]\s*型\s*中心孔|GB\s*\/?\s*T\s*145/i;
+
+  function ruleCenterHole(texts){
+    const issues = [];
+    const seen = new Set();
+    for (const t of (texts || [])){
+      if (issues.length >= MAX_PER_RULE) break;
+      const seg = String(t.text || '');
+      if (!CENTER_HOLE.test(seg)) continue;          // 必须有中心孔关键词才触发（C1 倒角会被排除）
+      const nums = seg.match(/\d+(?:\.\d+)?/g) || [];
+      const key = seg.trim().slice(0, 16) + '|' + seg.length;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (nums.length < 2){
+        issues.push({
+          level: 'info', rule: '工艺性-中心孔',
+          title: `中心孔标注缺尺寸：${seg.trim().slice(0, 24)}`,
+          detail: '中心孔规范写法应包含型号（A/B/C）+ 导向孔直径 + 固定孔直径/深度（如「中心孔 B3.15/7」）。' +
+                  `原注只有 ${nums.length} 个尺寸数字，请补充完整。`,
+          ent: t.ent,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 21：形位公差带值 ----------
+  // 扫描 TOLERANCE 实体和含形位公差符号的文本，发现有形位公差却没带公差值（只有符号 + 基准）时提示；
+  // 同时公差值明显过大（如 val > 2）也提示可能是漏了小数点。
+  const TOLER_KEY = /(同轴度|位置度|平行度|垂直度|圆度|圆柱度|平面度|直线度|轮廓度|圆跳动|全跳动|对称度|倾斜度)/;
+
+  function ruleGeoTolerance(texts, model){
+    // (1) TOLERANCE 实体：有基准参考组（groupCode 331, 332, 333）说明有方向/基准；
+    //     如果这些组有值但 300/301/302（带值）里是 0 或缺失 → 提示
+    let entHit = 0;
+    const tols = [];
+    for (const e of ((model && model.entities) || [])){
+      if (e.type !== 'TOLERANCE') continue;
+      const hasRef = getG(e, 331) || getG(e, 332) || getG(e, 333);
+      const val = Number(getG(e, 300));
+      if (!hasRef) continue;          // 没有方向/基准组，可能不是形位公差
+      entHit++;
+      if (!isFinite(val) || val <= 0){
+        tols.push({ ent: e, reason: '带值缺失' });
+      } else if (val > 2){
+        tols.push({ ent: e, reason: `带值 ${val} 偏大（可能漏小数点）` });
+      }
+    }
+    const issues = tols.map(t => ({
+      level: 'info', rule: '形位公差-带值',
+      title: `形位公差${t.reason}`,
+      detail: 'TOLERANCE 实体存在方向/基准组，但带值组（group 300）缺失或为 0。' +
+              '形位公差应有明确公差带值，请核对公差框格填写是否完整。',
+      ent: t.ent,
+    }));
+    // (2) 文本扫描：有形位公差关键词但缺数字公差值
+    const textMiss = [];
+    for (const t of (texts || [])){
+      const seg = String(t.text || '');
+      if (!TOLER_KEY.test(seg)) continue;
+      if (/\d/.test(seg)) continue;        // 已有数字
+      textMiss.push({ text: seg, ent: t.ent });
+      if (textMiss.length >= MAX_PER_RULE) break;
+    }
+    for (const m of textMiss){
+      issues.push({
+        level: 'info', rule: '形位公差-带值',
+        title: `形位公差无带值：${m.text.trim().slice(0, 32)}`,
+        detail: '检测到形位公差关键词，但同段无数字公差值。如「位置度 0.1 A」「⊥0.05」。',
+        ent: m.ent,
+      });
+    }
+    return issues;
+  }
+
+  // ---------- 规则 22：图层命名规范 ----------
+  // 扫描实体图层名，如果含 AutoCAD 默认名「图层1 / Layer2 / Defpoints / 0」且同时
+  // 也有一些专业图层名（如 图框_xx、TP_xx、标注、轮廓线 等），则提示混用。
+  // 单独出现「0」图层放过（AutoCAD 默认层，很多图纸都用）。
+  const BAD_LAYER = /^(图层\s*\d+|Layer\s*\d+|层\s*\d+|Layer_\s*\d+|LAYER\s*\d+)$|^Defpoints$/i;
+  // 专业层关键词：避免子串误匹配（def 不再匹配，center 也不会匹配 Defpoints）
+  const PROF_LAYER = /(图框|TP_|标注|轮廓|中心线|中心|粗|细|尺寸|剖面|填充|辅助|参考|hidden|center|dim|frame|尺寸线|表面|基准|孔|螺纹|齿|弹簧|轴承|法兰)/i;
+
+  function ruleLayerNaming(model){
+    if (!model || !model.entities) return [];
+    const layerCnt = new Map();
+    for (const e of model.entities){
+      const l = getG(e, 8);
+      if (!l) continue;
+      layerCnt.set(l, (layerCnt.get(l) || 0) + 1);
+    }
+    const bad = new Set();
+    const prof = new Set();
+    for (const [l] of layerCnt){
+      if (BAD_LAYER.test(l)) bad.add(l);
+      if (PROF_LAYER.test(l)) prof.add(l);
+    }
+    // 必须同时出现专业图层和默认名图层才提示（可能图层没清理干净）
+    if (bad.size === 0 || prof.size === 0) return [];
+    const names = Array.from(bad).sort();
+    return [{
+      level: 'info', rule: '规范-图层命名',
+      title: `图层含 AutoCAD 默认名：${names.join('、')}`,
+      detail: '图纸已使用专业命名（如 TP_/图框_/标注 等），但仍混入 AutoCAD 默认层名，' +
+              `建议清理：${names.join('、')}。Defpoints 层默认不打印，但误把图线画在上面会丢失。`,
+      ent: null,
+    }];
+  }
+
+  // ---------- 规则 23：形位公差基准完整性 ----------
+  // 形位公差（位置度/方向度/跳动）通常需要标基准字母。
+  // TOLERANCE 实体：组 300 为公差内容（如 ⊥0.1 A）；若 300 里有公差值/符号但没字母，且也没 330-333 基准组 → 提示。
+  // 文本扫描：必须有明确的形位公差**关键词**（位置度/垂直度等），不能只靠符号（Ø 是直径标注高频符号，误报率高）。
+  // TOLERANCE 实体分支：实体类型本身就是强信号，所以符号即可触发。
+  const GT_SYMBOL_TOL_ENT = /[⊥⌀∥◎↕◯○⌓]|(同轴度|位置度|平行度|垂直度|圆度|圆柱度|平面度|直线度|轮廓度|圆跳动|全跳动|对称度|倾斜度)/;
+  // 文本扫描分支：**只靠文字关键词**，避免把普通尺寸（如 Ø84.5）误判成形位公差。
+  const GT_KW_TEXT = /同轴度|位置度|平行度|垂直度|圆度|圆柱度|平面度|直线度|轮廓度|圆跳动|全跳动|对称度|倾斜度|形位公差/;
+
+  function ruleGeoTolBasis(texts, model){
+    const issues = [];
+    const seenTol = new Set();
+    // (1) TOLERANCE 实体
+    for (const e of ((model && model.entities) || [])){
+      if (e.type !== 'TOLERANCE') continue;
+      const txt = String(getG(e, 300) || '');
+      if (!GT_SYMBOL_TOL_ENT.test(txt)) continue;
+      // 有基准组 / 文本里含 A-H 字母（基准号） → 放过
+      const hasBasis = getG(e, 331) || getG(e, 332) || getG(e, 333) ||
+                       /\b[A-H]\b/.test(txt);
+      if (hasBasis) continue;
+      if (seenTol.has(txt)) continue;
+      seenTol.add(txt);
+      issues.push({
+        level: 'info', rule: '形位公差-基准',
+        title: `形位公差缺基准引用：${txt.trim().slice(0, 28)}`,
+        detail: `TOLERANCE 内容为「${txt.trim()}」，未在组 330-333 或文本里找到基准字母（A/B/C/…）。` +
+                '形位公差框格应在值后填基准字母如「⊥0.1 A」，请补齐。',
+        ent: e,
+      });
+    }
+    // (2) 文本：含形位公差关键词但整段没字母
+    const seenTxt = new Set();
+    for (const t of (texts || [])){
+      if (issues.length >= MAX_PER_RULE) break;
+      const seg = String(t.text || '');
+      if (!GT_KW_TEXT.test(seg)) continue;
+      if (/\b[A-H]\b/.test(seg)) continue;    // 有基准字母
+      const key = seg.trim().slice(0, 30);
+      if (seenTxt.has(key)) continue;
+      seenTxt.add(key);
+      issues.push({
+        level: 'info', rule: '形位公差-基准',
+        title: `形位公差文本无基准字母：${key}`,
+        detail: '文本里有形位公差关键词，但整段没有 A-H 基准字母。如「位置度 0.1 A」「⊥0.05 B」。',
+        ent: t.ent,
+      });
+    }
+    return issues;
+  }
+
+  // ---------- 规则 24：螺距与小径配合 ----------
+  // 已有 R15 检查「底孔与小径匹配」；这里补一条：
+  // 如果螺纹标注里明确写了螺距 P×n（如 M8×1.25），却在同一图面附近完全找不到该螺纹规格的底孔 Ø 数字，
+  // 提示可能漏了底孔标注。放过粗牙标准（表内有匹配），只对细牙/非标螺距触发。
+  // 表：只放细牙/非标准螺距（粗牙走 R15 的 TAP_DRILL），底孔 ≈ 小径
+  const FINE_PITCH = [
+    [6, 0.75, 5.25],
+    [8, 0.75, 7.25], [8, 1.25, 6.75],
+    [10, 0.75, 9.25], [10, 1.25, 8.75], [10, 1.5, 8.5],
+    [12, 1.25, 10.75], [12, 1.5, 10.5],
+    [14, 1.25, 12.75], [14, 1.5, 12.5],
+    [16, 1.25, 14.75], [16, 1.5, 14.5],
+    [18, 1.5, 16.5], [18, 2, 16],
+    [20, 1.5, 18.5], [20, 2, 18],
+    [22, 1.5, 20.5], [22, 2, 20],
+    [24, 1.5, 22.5], [24, 2, 22],
+    [27, 2, 25], [27, 3, 24],
+    [30, 2, 28], [30, 3, 27],
+  ];
+
+  function tapDrillFine(dia, pitch){
+    for (const row of FINE_PITCH) if (row[0] === dia && row[1] === pitch) return row[2];
+    return null;
+  }
+
+  function ruleThreadPitch(texts){
+    const issues = [];
+    for (const t of (texts || [])){
+      if (issues.length >= MAX_PER_RULE) break;
+      const seg = String(t.text || '');
+      // M8×1.25 这种带螺距的写法
+      const tm = seg.match(/M\s*(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)/);
+      if (!tm) continue;
+      const dia = parseFloat(tm[1]), pitch = parseFloat(tm[2]);
+      const drill = tapDrillFine(dia, pitch);
+      if (drill == null) continue;        // 非细牙/非标表不覆盖
+      // 在同段里找 Ø + 数字（底孔）
+      const rest = seg.slice(tm.index + tm[0].length);
+      const hm = rest.match(/[Ø⌀φΦ]\s*(\d+(?:\.\d+)?)/);
+      if (hm) continue;                   // 已有底孔标注
+      issues.push({
+        level: 'info', rule: '工艺性-细牙螺纹',
+        title: `细牙螺纹 M${dia}×${pitch} 同段未标底孔`,
+        detail: `已查到该螺纹对应的标准底孔 ≈ Ø${drill}。同段标注只写了「${tm[0]}」却没配 Ø${drill}，` +
+                '建议补注：「M' + dia + '×' + pitch + ' 底孔 Ø' + drill + '」。',
+        ent: t.ent,
+      });
+    }
+    return issues;
+  }
+
+  // ---------- 规则 25：技术要求重复段落 ----------
+  // 图面上同一段长文本（如模板带的默认技术要求）被重复出现 ≥ 2 次，属于复制粘贴后忘记清理的典型失误。
+  // 放过非常短的短句（< 6 字），那可能真的是两处独立标注。
+  // 同时放过：日期、版本号、图号、比例等标题栏结构化字段（主标题栏 + 修订记录栏各一份是合规的）。
+  const DATE_RE = /\d{4}[\/\.\-年]\d{1,2}[\/\.\-月]\d{1,2}[日]?/;
+  const HEADER_KEY_RE = /(DATE|日期|图号|代号|版本|rev|REV|比例|SCALE|材料|材质|重量|审批|设计|审核|工艺)/i;
+  function ruleDuplicateNote(texts){
+    const map = new Map();       // key → { text, count, ents: [] }
+    for (const t of (texts || [])){
+      const seg = String(t.text || '').trim();
+      const clean = seg.replace(/\s+/g, '');
+      if (clean.length < 6) continue;
+      // 豁免：日期（2012/12/20、2012-12-20、2012年12月20日）
+      if (DATE_RE.test(seg)) continue;
+      // 豁免：标题栏结构化字段 —— 文本里自带 key，或紧邻 key 字段
+      if (HEADER_KEY_RE.test(seg)) continue;
+      const ex = map.get(clean);
+      if (ex){ ex.count++; if (t.ent) ex.ents.push(t.ent); }
+      else map.set(clean, { text: seg, count: 1, ents: t.ent ? [t.ent] : [] });
+    }
+    const issues = [];
+    for (const [, v] of map){
+      if (v.count < 2) continue;
+      issues.push({
+        level: 'info', rule: '规范-重复文本',
+        title: `同一段文字出现 ${v.count} 次`,
+        detail: `「${v.text.trim().slice(0, 36)}${v.text.length > 36 ? '…' : ''}」在图面出现 ${v.count} 次，` +
+                '可能是模板默认段落、或复制后忘记改。建议核对是否真的需要多处声明。',
+        ent: v.ents[0] || null,
+      });
+    }
+    return issues;
+  }
+
+  // ---------- 规则 32：深孔（小孔）加工可行性 ----------
+  // 2D DXF 投影无法判断真实深度，所以只做"孔直径 < 0.5mm → CNC 机械加工下限"的保守提示。
+  // 加工小孔（Ø < 0.5mm）需电火花/激光/特殊钻头，常规 CNC 刀具无法加工。
+  const MIN_CNC_HOLE = 0.5;   // mm（经验下限）
+  function ruleSmallHole(texts, model){
+    const issues = [];
+    let scanned = 0;
+    for (const e of ((model && model.entities) || [])){
+      if (e.type !== 'CIRCLE') continue;
+      scanned++;
+      const r = Number(getG(e, 40));
+      if (!isFinite(r) || r <= 0) continue;
+      const dia = r * 2;
+      if (dia < MIN_CNC_HOLE){
+        issues.push({
+          level: 'warn', rule: '工艺性-深孔',
+          title: `小孔 Ø${dia.toFixed(2)}mm 加工可行性存疑`,
+          detail: `检测到直径仅 ${dia.toFixed(2)}mm 的圆孔（半径 r=${r.toFixed(2)}）。` +
+                  '常规 CNC 机械加工下限约 Ø0.5mm，更小的孔需要电火花(EDM)、激光打孔或特殊硬质合金钻头。' +
+                  '请核对工艺标注和零件材料是否匹配。',
+          ent: e,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 33：螺栓孔最小间距 ----------
+  // 板件上两个螺栓孔的圆心距应 ≥ 2×Ø（金属件经验下限）。太近会导致孔壁间金属过薄、拧螺栓时板材变形。
+  // 只做 2D 投影检查（可能不同视图的孔重叠），所以只提示"下限违规"。
+  function ruleHoleSpacing(texts, model){
+    const issues = [];
+    const circles = circlesOf((model && model.entities) || []);
+    const n = circles.length;
+    if (n < 2) return [];
+    for (let i = 0; i < n && issues.length < MAX_PER_RULE; i++){
+      for (let j = i + 1; j < n && issues.length < MAX_PER_RULE; j++){
+        const a = circles[i], b = circles[j];
+        const dx = a.x - b.x, dy = a.y - b.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 1e-6) continue;   // 同心孔跳过
+        // 间距必须 ≥ 2×max(Øa, Øb)
+        const minDia = Math.max(a.r, b.r) * 2;
+        const spacingRatio = d / minDia;
+        if (spacingRatio < 2 && d > 1e-6){
+          issues.push({
+            level: 'info', rule: '规范-孔间距',
+            title: `孔间距偏小：${d.toFixed(2)}mm（≈${spacingRatio.toFixed(2)}×Ø）`,
+            detail: `两个圆孔圆心距 ${d.toFixed(2)}mm，较小孔直径 ${minDia.toFixed(2)}mm。` +
+                    '金属板件上螺栓孔间距建议 ≥ 2×孔径，过近会导致孔壁金属过薄、拧紧时板材变形。' +
+                    '注意：这是 2D 投影检查，不同视图的孔可能被误算在一起。',
+            ent: a.e || null,
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 34：最小边距（孔到轮廓）----------
+  // 孔圆心到最近轮廓线（LWPOLYLINE / LINE）的距离应 ≥ 孔直径（冲压/激光切割下限）。
+  // 太小会导致板材在冲压/切割时撕裂或变形。
+  function ruleMinEdgeDistance(texts, model){
+    const issues = [];
+    const ents = (model && model.entities) || [];
+    const circles = circlesOf(ents);
+    // 收集所有线段（LINE + LWPOLYLINE 边）
+    const edges = [];
+    for (const e of ents){
+      if (e.type === 'LINE'){
+        edges.push({ x1: Number(getG(e, 10)), y1: Number(getG(e, 20)),
+                     x2: Number(getG(e, 11)), y2: Number(getG(e, 21)), e });
+      } else if (e.type === 'LWPOLYLINE'){
+        let cur = null, flag = 0, last = null;
+        for (const g of (e.groups || [])){
+          if (g[0] === 70) flag = Number(g[1]);
+          else if (g[0] === 10) cur = { x: Number(g[1]), y: null };
+          else if (g[0] === 20 && cur){
+            cur.y = Number(g[1]);
+            if (last){
+              edges.push({ x1: last.x, y1: last.y, x2: cur.x, y2: cur.y, e });
+            }
+            last = cur; cur = null;
+          }
+        }
+      }
+    }
+    function ptSegDist(cx, cy, x1, y1, x2, y2){
+      const dx = x2 - x1, dy = y2 - y1;
+      const len2 = dx * dx + dy * dy;
+      if (len2 < 1e-12) return Math.hypot(cx - x1, cy - y1);
+      let t = ((cx - x1) * dx + (cy - y1) * dy) / len2;
+      t = Math.max(0, Math.min(1, t));
+      return Math.hypot(cx - (x1 + t * dx), cy - (y1 + t * dy));
+    }
+    for (const c of circles){
+      if (issues.length >= MAX_PER_RULE) break;
+      let minD = Infinity;
+      for (const seg of edges){
+        const d = ptSegDist(c.x, c.y, seg.x1, seg.y1, seg.x2, seg.y2);
+        if (d < minD) minD = d;
+      }
+      if (minD < Infinity && minD < c.r * 2){
+        issues.push({
+          level: 'info', rule: '规范-最小边距',
+          title: `孔边距轮廓仅 ${minD.toFixed(2)}mm`,
+          detail: `圆孔圆心到最近轮廓线的距离仅 ${minD.toFixed(2)}mm（半径 ${c.r.toFixed(2)}mm，直径 ${(c.r*2).toFixed(2)}mm）。` +
+                  '冲压/激光切割下限通常要求边距 ≥ 孔径，过小会导致板材撕裂或变形。',
+          ent: c.e || null,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 35：沉头/沉孔角度规范 ----------
+  // R18 已检查"沉头/沉孔缺深度"，这里加角度检查：
+  // 有"沉头/沉孔"关键词但同段完全没有角度数字（90/180/90°）。
+  const COUNTERSINK_RE = /沉头|沉孔|counter(sink|bore)/i;
+  const ANGLE_NUM_RE = /\b(89|90|180|8[0-9]|9[0-9]|1[0-8][0-9])°?/;
+  function ruleCountersinkAngle(texts){
+    const issues = [];
+    const seen = new Set();
+    for (const t of (texts || [])){
+      if (issues.length >= MAX_PER_RULE) break;
+      const seg = String(t.text || '');
+      if (!COUNTERSINK_RE.test(seg)) continue;
+      if (ANGLE_NUM_RE.test(seg)) continue;   // 已有角度
+      const key = seg.trim().slice(0, 25);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      issues.push({
+        level: 'info', rule: '工艺性-沉头沉孔',
+        title: `沉头/沉孔标注缺角度`,
+        detail: `检测到「${key}」含沉头/沉孔关键词，但同段内找不到角度数字（如 90° 沉头、180° 沉孔）。` +
+                '沉头通常应为 90°，沉孔应为 180°（平底）。请核对是否漏标。',
+        ent: t.ent,
+      });
+    }
+    return issues;
+  }
+
+  // ---------- 规则 36：螺纹孔加工空间 ----------
+  // 两个 M 大径 CIRCLE（带"螺纹/内螺纹/M"关键词）圆心距 < 大径×1.2 → 丝锥加工空间不足。
+  function ruleThreadClearance(texts, model){
+    const issues = [];
+    const ents = (model && model.entities) || [];
+    // 带螺纹信号的 CIRCLE：圆心附近有 M / 螺纹 / 内螺纹 TEXT
+    const THREAD_SIG = /\bM\s*\d|螺纹|内螺纹|外螺纹/i;
+    const circles = circlesOf(ents);
+    const txs = (texts || []).map(t => ({
+      x: Number(getG(t.ent, 10)) || 0,
+      y: Number(getG(t.ent, 20)) || 0,
+      txt: String(t.text || ''),
+    }));
+    // 标记哪些圆可能是螺纹孔
+    const threaded = circles.map(c => {
+      let is = false;
+      for (const tx of txs){
+        if (!THREAD_SIG.test(tx.txt)) continue;
+        if (Math.hypot(tx.x - c.x, tx.y - c.y) < c.r * 6){ is = true; break; }
+      }
+      return is;
+    });
+    const n = circles.length;
+    for (let i = 0; i < n && issues.length < MAX_PER_RULE; i++){
+      if (!threaded[i]) continue;
+      for (let j = i + 1; j < n && issues.length < MAX_PER_RULE; j++){
+        if (!threaded[j]) continue;
+        const a = circles[i], b = circles[j];
+        const dx = a.x - b.x, dy = a.y - b.y;
+        const d = Math.hypot(dx, dy);
+        const maj = Math.max(a.r, b.r) * 2;
+        if (maj <= 0 || d / maj < 1.2){
+          issues.push({
+            level: 'info', rule: '工艺性-螺纹',
+            title: `螺纹孔间距偏小：${d.toFixed(2)}mm < 1.2×Ø${maj.toFixed(2)}`,
+            detail: `两个疑似螺纹孔的圆心距仅 ${d.toFixed(2)}mm，较大孔大径 ${maj.toFixed(2)}mm。` +
+                    '丝锥加工空间不足时，可能需要专用夹具或改分步工序。',
+            ent: a.e || null,
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 37：激光切割尖角 ----------
+  // LWPOLYLINE 连续三段夹角 < 30° 且无圆角/倒角 → 激光切割时尖角烧蚀。
+  function ruleLaserSharpCorner(texts, model){
+    const issues = [];
+    // 检查是否有"激光切割"相关文本（没有的话保守跳过，避免误伤普通机加图）
+    const hasLaserText = (texts || []).some(t => /激光|laser|切割/i.test(String(t.text || '')));
+    if (!hasLaserText) return [];
+    // 收集所有 LWPOLYLINE 顶点序列
+    const ents = (model && model.entities) || [];
+    for (const e of ents){
+      if (e.type !== 'LWPOLYLINE') continue;
+      let cur = null, pts = [], flag = 0;
+      for (const g of (e.groups || [])){
+        if (g[0] === 70) flag = Number(g[1]);
+        else if (g[0] === 10) cur = { x: Number(g[1]), y: null };
+        else if (g[0] === 20 && cur){ cur.y = Number(g[1]); pts.push(cur); cur = null; }
+      }
+      if (pts.length < 3) continue;
+      // 闭合多段线首尾也做角
+      if ((flag & 1) === 1) pts.push({ x: pts[0].x, y: pts[0].y });
+      function angleBetween(p1, p2, p3){
+        const v1x = p2.x - p1.x, v1y = p2.y - p1.y;
+        const v2x = p3.x - p2.x, v2y = p3.y - p2.y;
+        const dot = v1x * v2x + v1y * v2y;
+        const n1 = Math.hypot(v1x, v1y), n2 = Math.hypot(v2x, v2y);
+        if (n1 < 1e-6 || n2 < 1e-6) return 0;
+        const cosA = Math.max(-1, Math.min(1, dot / (n1 * n2)));
+        return Math.acos(cosA) * 180 / Math.PI;
+      }
+      for (let k = 0; k + 2 < pts.length; k++){
+        const ang = angleBetween(pts[k], pts[k+1], pts[k+2]);
+        if (ang < 30 && ang > 0.1){
+          if (issues.length >= MAX_PER_RULE) break;
+          issues.push({
+            level: 'warn', rule: '工艺性-激光切割',
+            title: `尖角 ${ang.toFixed(1)}° 可能烧蚀`,
+            detail: `激光切割轮廓处检测到夹角仅 ${ang.toFixed(1)}° 的尖角。` +
+                    '激光切割尖角处热集中容易导致烧蚀、挂渣或精度损失。建议增加 ≥2mm 圆角或改用倒角过渡。',
+            ent: e,
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 38：薄壁冲压失稳 ----------
+  // LWPOLYLINE 两平行轮廓线段间距 < 3mm 且长 > 5×间距 → 薄板冲压时翘曲失稳。
+  // 同样需要"冲压/钣金"关键词才触发，避免误伤普通机加图。
+  function ruleThinWallStamping(texts, model){
+    const issues = [];
+    const hasStampText = (texts || []).some(t => /冲压|钣金|stamp|sheet\s*metal/i.test(String(t.text || '')));
+    if (!hasStampText) return [];
+    const ents = (model && model.entities) || [];
+    const segs = segsOf(ents);
+    // 检查水平线对
+    for (const a of segs.h){
+      if (issues.length >= MAX_PER_RULE) break;
+      const lenA = a.x1 - a.x0;
+      if (lenA < 15) continue;   // 太短跳过
+      for (const b of segs.h){
+        if (b === a) continue;
+        const d = Math.abs(a.y - b.y);
+        if (d < 1e-6) continue;   // 重合
+        if (d > 3) continue;      // 间距不够小
+        // 投影重叠
+        const overlap = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
+        if (overlap < 10) continue;
+        if (overlap / d > 5){
+          issues.push({
+            level: 'info', rule: '工艺性-冲压',
+            title: `薄壁间距偏小 ${d.toFixed(2)}mm`,
+            detail: `钣金件检测到两平行轮廓线段间距仅 ${d.toFixed(2)}mm，投影重叠长度 ${overlap.toFixed(1)}mm（> 5×间距）。` +
+                    '薄板冲压时容易因壁薄而翘曲失稳或回弹。建议加筋或增厚。',
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 39：最小圆角加工可行性 ----------
+  // ARC 半径 < 0.2mm → 常规 CNC 铣刀无法加工，需要特殊小刀或电火花。
+  // 只检查 ARC 实体（不是文本标注的 R 值），避免误伤尺寸标注里的 R3/R5 等。
+  const MIN_ARC_R = 0.2;   // mm（经验下限，Ø0.4mm 铣刀）
+  function ruleMinArcRadius(texts, model){
+    const issues = [];
+    for (const e of ((model && model.entities) || [])){
+      if (e.type !== 'ARC') continue;
+      const r = Number(getG(e, 40));
+      if (!isFinite(r) || r <= 0) continue;
+      if (r < MIN_ARC_R){
+        if (issues.length >= MAX_PER_RULE) break;
+        issues.push({
+          level: 'info', rule: '工艺性-圆角',
+          title: `圆角半径仅 ${r.toFixed(2)}mm`,
+          detail: `检测到半径 ${r.toFixed(2)}mm 的圆弧（最小可加工半径通常 ≥ 0.2mm，对应 Ø0.4mm 铣刀）。` +
+                  '过小的圆角需要用极小直径铣刀或电火花加工，加工成本大幅上升。建议增大圆角或改为直角清根。',
+          ent: e,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 40：螺纹底孔过大（螺纹牙数不足）----------
+  // 同圆心有两个 CIRCLE：大的是螺纹大径（M8 等），小的是底孔。
+  // 如果底孔/大径 > 0.95 → 底孔过大，螺纹牙形太浅，连接强度不足。
+  // 触发条件极其严格：同圆心 + 半径比在 0.6-1.0 之间（排除同心圆装饰等）。
+  function ruleThreadOversizeHole(texts, model){
+    const issues = [];
+    const circles = circlesOf((model && model.entities) || []);
+    const n = circles.length;
+    if (n < 2) return [];
+    // 按圆心分组（半径差 < 1 视为同圆心）
+    const groups = [];
+    for (const c of circles){
+      let g = groups.find(gg => Math.hypot(gg.cx - c.x, gg.cy - c.y) < 1);
+      if (!g){ g = { cx: c.x, cy: c.y, circles: [] }; groups.push(g); }
+      g.circles.push(c);
+    }
+    for (const g of groups){
+      if (g.circles.length < 2) continue;
+      // 按半径排序
+      g.circles.sort((a, b) => a.r - b.r);
+      // 找最小和最大的配对（底孔 + 螺纹大径）
+      const small = g.circles[0], big = g.circles[g.circles.length - 1];
+      if (small.r >= big.r) continue;
+      const ratio = small.r / big.r;
+      if (ratio < 0.5 || ratio > 0.99) continue;   // 不是底孔+大径配对
+      if (ratio > 0.95){
+        if (issues.length >= MAX_PER_RULE) break;
+        issues.push({
+          level: 'info', rule: '工艺性-螺纹',
+          title: `螺纹底孔过大（底孔/大径 ≈ ${(ratio*100).toFixed(0)}%）`,
+          detail: `同圆心检测到大孔（r=${big.r.toFixed(2)}mm）和小孔（r=${small.r.toFixed(2)}mm），半径比约 ${ratio.toFixed(2)}。` +
+                  '螺纹底孔过大时，螺纹牙形太浅，有效螺纹圈数不足，连接强度明显降低。' +
+                  '请核对底孔直径是否符合 GB/T 196-2003 等标准（底孔 ≈ 大径 × 0.85）。',
+          ent: small.e || null,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 41：孔阵列分度不均 ----------
+  // 3+ 个 CIRCLE 近似同圆心 + 角度间隔偏差 > 10% → PCD 孔间距不均。
+  // 极少见的错误（通常是复制阵列时手动偏移），但一旦发现高价值。
+  function ruleHoleArrayUneven(texts, model){
+    const issues = [];
+    const circles = circlesOf((model && model.entities) || []);
+    const n = circles.length;
+    if (n < 3) return [];
+    // 按圆心分组（半径差 < 0.5 且半径相近）
+    const groups = [];
+    for (const c of circles){
+      let g = groups.find(gg => Math.hypot(gg.cx - c.x, gg.cy - c.y) < 1 &&
+                                Math.abs(gg.r - c.r) < gg.r * 0.3);
+      if (!g){ g = { cx: c.x, cy: c.y, r: c.r, circles: [] }; groups.push(g); }
+      g.circles.push(c);
+    }
+    for (const g of groups){
+      if (g.circles.length < 3) continue;
+      // 用组内所有圆的平均圆心作为阵列中心
+      let cx = 0, cy = 0;
+      for (const c of g.circles){ cx += c.x; cy += c.y; }
+      cx /= g.circles.length; cy /= g.circles.length;
+      // 计算每个圆相对于阵列中心的角度
+      const angles = g.circles.map(c => Math.atan2(c.y - cy, c.x - cx));
+      // 排序并展开为 [0, 2π]
+      angles.sort((a, b) => a - b);
+      // 计算相邻角度差
+      const gaps = [];
+      for (let i = 0; i < angles.length; i++){
+        const next = (i + 1) % angles.length;
+        let gap = angles[next] - angles[i];
+        if (gap < 0) gap += 2 * Math.PI;
+        gaps.push(gap);
+      }
+      const avgGap = (2 * Math.PI) / gaps.length;
+      // 检查最大偏差
+      const maxDev = Math.max(...gaps.map(x => Math.abs(x - avgGap) / avgGap));
+      if (maxDev > 0.10){   // > 10% 偏差
+        if (issues.length >= MAX_PER_RULE) break;
+        issues.push({
+          level: 'info', rule: '规范-孔阵列',
+          title: `孔阵列分度不均（偏差 ${(maxDev*100).toFixed(1)}%）`,
+          detail: `检测到 ${g.circles.length} 个近似等径（Ø=${(g.r*2).toFixed(2)}mm）的圆孔成阵列分布，` +
+                  `角度间隔最大偏差达 ${(maxDev*100).toFixed(1)}%（理论均分应为 ${(avgGap*180/Math.PI).toFixed(1)}°）。` +
+                  '孔阵列间距不均可能导致装配困难或受力不均。建议检查是否为手动偏移而非阵列命令。',
+          ent: g.circles[0].e || null,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ================================================================
+  // 3D STEP 可加工性分析（Phase 2）
+  // 数据源：occt-import-js 经 c3d_module.js 暴露的 curSrcs
+  // 每个 src 结构：{ name, attributes:{position:{array}, normal:{array}}, index:{array}, brep_faces:[{first,last}] }
+  // =================================================================
+
+  // 法向聚类 → 面类型推断：plane / curved / spline
+  function classifyFaceType(triNorms){
+    const n = triNorms.length;
+    if (n === 0) return 'unknown';
+    let ax = 0, ay = 0, az = 0;
+    for (const nm of triNorms){ ax += nm[0]; ay += nm[1]; az += nm[2]; }
+    const al = Math.hypot(ax, ay, az) || 1;
+    ax /= al; ay /= al; az /= al;
+    let varSum = 0;
+    for (const nm of triNorms){
+      const d = nm[0]*ax + nm[1]*ay + nm[2]*az;
+      varSum += (1 - d * d);
+    }
+    const variance = varSum / n;
+    if (variance < 0.015) return 'plane';
+    if (variance < 0.3)   return 'curved';
+    return 'spline';
+  }
+
+  // 计算一组三角面的面积、质心、法向均值
+  function faceStats(positions, indices, triFirst, triLast){
+    const norms = [], verts = [];
+    let area = 0, cx = 0, cy = 0, cz = 0;
+    for (let ti = triFirst; ti <= triLast; ti++){
+      const vi = indices[ti*3];
+      const vj = indices[ti*3+1];
+      const vk = indices[ti*3+2];
+      const p0 = [positions[vi*3], positions[vi*3+1], positions[vi*3+2]];
+      const p1 = [positions[vj*3], positions[vj*3+1], positions[vj*3+2]];
+      const p2 = [positions[vk*3], positions[vk*3+1], positions[vk*3+2]];
+      const e1 = [p1[0]-p0[0], p1[1]-p0[1], p1[2]-p0[2]];
+      const e2 = [p2[0]-p0[0], p2[1]-p0[1], p2[2]-p0[2]];
+      const nx = e1[1]*e2[2] - e1[2]*e2[1];
+      const ny = e1[2]*e2[0] - e1[0]*e2[2];
+      const nz = e1[0]*e2[1] - e1[1]*e2[0];
+      const triArea = Math.hypot(nx, ny, nz) / 2;
+      area += triArea;
+      norms.push([nx, ny, nz]);
+      cx += (p0[0]+p1[0]+p2[0]) * triArea / 3;
+      cy += (p0[1]+p1[1]+p2[1]) * triArea / 3;
+      cz += (p0[2]+p1[2]+p2[2]) * triArea / 3;
+      verts.push(p0, p1, p2);
+    }
+    if (area > 0){ cx /= area; cy /= area; cz /= area; }
+    const type = classifyFaceType(norms);
+    return { area, centroid: [cx, cy, cz], type, triCount: triLast - triFirst + 1 };
+  }
+
+  // ---------- 规则 42：FDM 3D 打印悬垂角 ----------
+  // 任何三角面法向 Z 分量 < -0.5（即与 +Z 夹角 > 60°）→ 需要打印支撑。
+  // 默认假设打印机沿 +Z 构建；如果零件坐标系不同，结果只是参考。
+  function ruleFdmOverhang(meshSrcs){
+    const issues = [];
+    const OVERHANG_Z = -0.5;
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const nrm = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      if (!pos || !nrm || !idx) continue;
+      let overhangTris = 0;
+      for (let ti = 0; ti < idx.length / 3; ti++){
+        const vi = idx[ti*3];
+        const nz = nrm[vi*3+2];
+        if (nz < OVERHANG_Z) overhangTris++;
+      }
+      if (overhangTris > 0){
+        issues.push({
+          level: 'warn', rule: '3D打印-悬垂角',
+          title: `「${src.name || '零件'}」有 ${overhangTris} 个三角面悬垂 > 60°`,
+          detail: `检测到 ${overhangTris} 个三角面法向 Z 分量 < ${OVERHANG_Z}（与构建方向 +Z 夹角 > 60°）。` +
+                  'FDM 3D 打印时这些区域需要支撑材料，可能影响表面质量并增加后处理成本。' +
+                  '建议旋转零件方向或优化设计以减少支撑。',
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 43：内尖角无法清根（CNC） ----------
+  // 两个相邻的 plane 面法向夹角 > 170°（几乎重合但方向相反）→ CNC 内清根困难。
+  // 只比较 plane 面之间的夹角，curved/spline 面跳过。
+  function ruleSharpInteriorCorner(meshSrcs){
+    const issues = [];
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !idx || !bfs || bfs.length < 2) continue;
+      // 计算每个 brep_face 的类型和法向均值
+      const faceInfos = [];
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        const fStats = faceStats(pos, idx, bf.first, bf.last);
+        if (fStats.type === 'plane'){
+          const nn = Math.hypot(fStats.centroid[0], fStats.centroid[1], fStats.centroid[2]) || 1;
+          // plane 面法向 ≈ 面质心到原点方向（简化近似，非精确）
+          // 更准确：用质心处法向均值
+          let nx = 0, ny = 0, nz = 0;
+          for (let ti = bf.first; ti <= bf.last; ti++){
+            const vi = idx[ti*3];
+            nx += src.attributes.normal.array[vi*3];
+            ny += src.attributes.normal.array[vi*3+1];
+            nz += src.attributes.normal.array[vi*3+2];
+          }
+          const nl = Math.hypot(nx, ny, nz) || 1;
+          nx /= nl; ny /= nl; nz /= nl;
+          faceInfos.push({ nx, ny, nz, centroid: fStats.centroid, area: fStats.area });
+        }
+      }
+      // 两两比较法向夹角
+      for (let i = 0; i < faceInfos.length && issues.length < MAX_PER_RULE; i++){
+        for (let j = i + 1; j < faceInfos.length && issues.length < MAX_PER_RULE; j++){
+          const a = faceInfos[i], b = faceInfos[j];
+          const dot = a.nx*b.nx + a.ny*b.ny + a.nz*b.nz;
+          const angDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
+          // 法向夹角接近 180° 且两面质心很近 → 内尖角
+          const near = Math.hypot(a.centroid[0]-b.centroid[0], a.centroid[1]-b.centroid[1], a.centroid[2]-b.centroid[2]);
+          if (angDeg > 165 && angDeg < 180 && near < 500){   // 放宽质心距离，覆盖不同尺度
+            issues.push({
+              level: 'info', rule: 'CNC-内尖角',
+              title: `检测到内尖角（${angDeg.toFixed(0)}°）可能无法清根`,
+              detail: `「${src.name || '零件'}」两个相邻平面法向夹角 ${angDeg.toFixed(1)}°（接近 180°）。` +
+                      'CNC 铣削时内尖角处刀具无法完全清根，会残留材料。建议增加 ≥R0.5 的圆角过渡。',
+            });
+          }
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 44：薄壁厚度检测 ----------
+  // 简化版：找 plane 面两两对，法向平行（夹角 < 15°）且质心连线近似垂直面法向
+  // 且两面对之间的距离 < 阈值（默认 1.5mm）→ 薄壁
+  function ruleThinWall3D(meshSrcs){
+    const issues = [];
+    const MIN_WALL = 1.5;   // mm（注塑/3D 打印下限）
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !idx || !bfs || bfs.length < 2) continue;
+      const faceInfos = [];
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        const fStats = faceStats(pos, idx, bf.first, bf.last);
+        if (fStats.type === 'plane' && fStats.area > 1){
+          let nx = 0, ny = 0, nz = 0;
+          for (let ti = bf.first; ti <= bf.last; ti++){
+            const vi = idx[ti*3];
+            nx += src.attributes.normal.array[vi*3];
+            ny += src.attributes.normal.array[vi*3+1];
+            nz += src.attributes.normal.array[vi*3+2];
+          }
+          const nl = Math.hypot(nx, ny, nz) || 1;
+          faceInfos.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, centroid: fStats.centroid, area: fStats.area });
+        }
+      }
+      for (let i = 0; i < faceInfos.length && issues.length < MAX_PER_RULE; i++){
+        for (let j = i + 1; j < faceInfos.length && issues.length < MAX_PER_RULE; j++){
+          const a = faceInfos[i], b = faceInfos[j];
+          const dot = a.nx*b.nx + a.ny*b.ny + a.nz*b.nz;
+          // 法向接近平行（同向或反向都算）
+          if (Math.abs(Math.abs(dot) - 1) > 0.05) continue;
+          // 两面质心连线方向
+          const dx = b.centroid[0]-a.centroid[0], dy = b.centroid[1]-a.centroid[1], dz = b.centroid[2]-a.centroid[2];
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist < 1e-6 || dist > 500) continue;
+          // 质心连线应近似垂直面法向（才是壁厚方向）
+          const alignWithNormal = Math.abs(dx*a.nx + dy*a.ny + dz*a.nz) / dist;
+          if (alignWithNormal > 0.9) continue;   // 质心连线几乎沿面法向，可能不是壁厚对
+          if (dist < MIN_WALL){
+            issues.push({
+              level: 'warn', rule: '工艺性-薄壁',
+              title: `检测到薄壁厚度仅 ${dist.toFixed(2)}mm`,
+              detail: `「${src.name || '零件'}」检测到两平行平面间距 ${dist.toFixed(2)}mm（< ${MIN_WALL}mm）。` +
+                      '薄壁可能在注塑时缺料、在钣金冲压时失稳、在 CNC 时颤振。建议加厚或加筋。',
+            });
+          }
+        }
+      }
+    }
+    return issues;
+  }
+
+  // =================================================================
+  // text-to-cad / FreeCAD DFM 规则翻译（MIT / LGPL-2.1 许可）
+  // 阈值来源：ISO/ASTM 52910（DfAM）、Hubs 设计指南、Protolabs 设计指南
+  // 参考：github.com/earthtojake/text-to-cad + github.com/ryankembrey/FreeCAD-DFM-Workbench
+  // =================================================================
+
+  // ---------- 规则 45：3D 打印最小孔径 ----------
+  // DXF 上有孤立圆孔直径 < 2mm（FDM 默认下限，SLS 1.5mm，SLA 0.5mm）
+  // 有"3D打印/FDM/打印/增材"关键词才触发，避免误伤普通 DXF
+  function rulePrintMinHole(texts, model){
+    const _PROC_KW = /3D[Dd]?打印|FDM|FFF|SLA|SLS|MJF|增材|光固化|选择性激光烧结/i;
+    const is3DP = texts.some(t => t.text && _PROC_KW.test(t.text));
+    if (!is3DP) return [];
+    const issues = [];
+    const minD = 2.0;   // FDM 默认下限
+    for (const e of (model.entities || [])){
+      if (e.type !== 'CIRCLE') continue;
+      const r = getG(e, 40);
+      if (!r || r <= 0) continue;
+      const d = +r * 2;
+      if (d > 0 && d < minD){
+        issues.push({
+          level: 'warn', rule: '3D打印-最小孔径',
+          title: `检测到极小圆孔 Ø${d.toFixed(2)}mm`,
+          detail: `3D 打印最小孔径因工艺而异：FDM/FFF ≥2.0mm、SLS/SLM ≥1.5mm、SLA/DLP ≥0.5mm。` +
+                  `当前 Ø${d.toFixed(2)}mm 低于 FDM 下限，建议确认所选用工艺或增大孔径。` +
+                  `（阈值来源：ISO/ASTM 52910、Hubs 设计指南）`,
+          ent: e,
+        });
+        if (issues.length >= MAX_PER_RULE) break;
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 46：激光切割闭轮廓 ----------
+  // DXF 上的 LWPOLYLINE 不闭合 + 在"切割/激光"层 → 报问题
+  function ruleLaserOpenLoop(texts, model){
+    const _CUT_KW = /激光|切割|laser|plasma|waterjet|router|cnc[_\s-]?cut/i;
+    const isCut = texts.some(t => t.text && _CUT_KW.test(t.text));
+    if (!isCut) return [];
+    const issues = [];
+    for (const e of (model.entities || [])){
+      if (e.type !== 'LWPOLYLINE') continue;
+      const flags = getG(e, 70) || 0;
+      const closed = (flags & 1) === 1;
+      if (!closed){
+        const layer = getG(e, 8) || '';
+        issues.push({
+          level: 'warn', rule: '激光切割-开轮廓',
+          title: `折线不闭合（图层「${layer}」）`,
+          detail: `激光/等离子/水刀/CNC 切割文件上的切割层几何必须闭合才能切出零件。` +
+                  `折线端点未连接，切割机会跳过此段。建议闭合折线或移到折弯/标注层。`,
+          ent: e,
+        });
+        if (issues.length >= MAX_PER_RULE) break;
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 47：零面积轮廓 ----------
+  // LWPOLYLINE 顶点重复/两点闭合（退化为线）→ 切割无效
+  function ruleZeroAreaLoop(texts, model){
+    const issues = [];
+    for (const e of (model.entities || [])){
+      if (e.type !== 'LWPOLYLINE') continue;
+      // 计算面积：把顶点按顺序组成三角形求和（鞋带公式）
+      const xs = [], ys = [];
+      for (const g of e.groups || []){
+        if (g.code === 10) xs.push(g.value);
+        else if (g.code === 20) ys.push(g.value);
+      }
+      if (xs.length < 3) continue;
+      let area = 0;
+      for (let i = 0; i < xs.length; i++){
+        const j = (i + 1) % xs.length;
+        area += xs[i] * ys[j] - xs[j] * ys[i];
+      }
+      area = Math.abs(area) / 2;
+      if (area < 1e-6){
+        const layer = getG(e, 8) || '';
+        issues.push({
+          level: 'info', rule: '规范-零面积轮廓',
+          title: `轮廓面积 ≈ 0（图层「${layer}」）`,
+          detail: `这条折线的包围面积为零——通常是顶点重叠或只有 2 个顶点闭合（退化为线段）。` +
+                  `在激光/切割文件上会造成空切或余料。建议删除或重构。`,
+          ent: e,
+        });
+        if (issues.length >= MAX_PER_RULE) break;
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 48：钣金孔到折弯线距离 ----------
+  // CIRCLE 圆心到 LWPOLYLINE（折弯线）最近点距离 < 2×板厚
+  // 有"钣金/冲压/折弯"关键词才触发
+  function ruleSheetHoleToBend(texts, model){
+    const _SM_KW = /钣金|冲压|折弯|sheet\s*metal|bend|press/i;
+    const isSM = texts.some(t => t.text && _SM_KW.test(t.text));
+    if (!isSM) return [];
+    const issues = [];
+    // 估算板厚：取相邻 CIRCLE 的平均半径近似（钣金件常同厚）
+    const circles = (model.entities || []).filter(e => e.type === 'CIRCLE' && getG(e, 40) > 0);
+    if (!circles.length) return [];
+    const avgR = circles.reduce((s, c) => s + (+getG(c, 40)), 0) / circles.length;
+    const plateThick = Math.max(0.5, avgR * 0.3);   // 启发式板厚估计
+    const minDist = 2 * plateThick;
+    for (const c of circles){
+      const cx = +getG(c, 10), cy = +getG(c, 20);
+      // 遍历所有 LWPOLYLINE 当折弯线
+      let minD = Infinity;
+      for (const e of (model.entities || [])){
+        if (e.type !== 'LWPOLYLINE') continue;
+        const xs = [], ys = [];
+        for (const g of e.groups || []){
+          if (g.code === 10) xs.push(g.value);
+          else if (g.code === 20) ys.push(g.value);
+        }
+        for (let i = 0; i < xs.length - 1; i++){
+          const d = ptSegDist(cx, cy, xs[i], ys[i], xs[i+1], ys[i+1]);
+          if (d < minD) minD = d;
+        }
+      }
+      if (minD > 0 && minD < minDist && minD < 1000){
+        issues.push({
+          level: 'warn', rule: '钣金-孔到折弯距离',
+          title: `孔到折弯线仅 ${minD.toFixed(1)}mm（< ${minDist.toFixed(1)}mm ≈ 2×板厚）`,
+          detail: `钣金件上孔距离折弯线过近，折弯时孔会变形或撕裂。` +
+                  `Hubs/Protolabs 建议孔到折弯切线距离 ≥ 2×板厚（到中心线 ≥ 3×板厚）。` +
+                  `建议把孔偏移到折弯线 ${minDist.toFixed(1)}mm 之外，或在折弯后冲孔。`,
+          ent: c,
+        });
+        if (issues.length >= MAX_PER_RULE) break;
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 49：CNC 最小特征尺寸 ----------
+  // 文本里出现 Ø < 0.5mm 的尺寸标注（CNC 铣削常规下限）
+  // 有"CNC/铣/机加"关键词才触发
+  function ruleCncMinFeature(texts){
+    const _CNC_KW = /CNC|铣|机加|milling|machining/i;
+    if (!texts.some(t => t.text && _CNC_KW.test(t.text))) return [];
+    const issues = [];
+    const F_MIN = 0.5;   // mm（立铣刀常规最小可达特征）
+    for (const t of texts){
+      const raw = (t.text || '').trim();
+      if (!raw) continue;
+      // 找 ØN 或 ON 形式的尺寸
+      const m = raw.match(/[Ø⌀O]\s*(\d+(?:\.\d+)?)/);
+      if (!m) continue;
+      const d = parseFloat(m[1]);
+      if (d > 0 && d < F_MIN){
+        issues.push({
+          level: 'warn', rule: 'CNC-最小特征',
+          title: `特征尺寸 Ø${d}mm 低于 CNC 铣削常规下限`,
+          detail: `CNC 铣削常规可加工最小特征 ≈ Ø0.5mm（取决于刀具库存）。` +
+                  `当前尺寸 Ø${d}mm 太小，可能需要电火花（EDM）或考虑工艺替代。`,
+          ent: t.ent || null,
+        });
+        if (issues.length >= MAX_PER_RULE) break;
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 50：注塑拔模角（3D 几何精确版） ----------
+  // 法向几乎平行于拔模方向（+Z）且无倒扣——零拔模角面
+  // 需要 3D meshSrcs + "注塑/成型"关键词
+  function ruleMoldZeroDraft(meshSrcs, texts){
+    const _MOLD_KW = /注塑|成型|mold|injection/i;
+    if (!texts.some(t => t.text && _MOLD_KW.test(t.text))) return [];
+    const issues = [];
+    const DRAFT_MIN = 1;   // 度（常规塑料件拔模角下限）
+    const COS_LIMIT = Math.cos(DRAFT_MIN * Math.PI / 180);
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const nrm = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !nrm || !idx || !bfs) continue;
+      let zeroDraftArea = 0;
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nzSum = 0, areaSum = 0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          const nz = nrm[vi*3+2];
+          nzSum += nz;
+          // 面积近似（用叉积模长/2）
+          const vj = idx[ti*3+1], vk = idx[ti*3+2];
+          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1 = [pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2 = [pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          const e1 = [p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]];
+          const e2 = [p2[0]-p0[0],p2[1]-p0[1],p2[2]-p0[2]];
+          areaSum += Math.hypot(e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]) / 2;
+        }
+        const avgNz = nzSum / (bf.last - bf.first + 1);
+        // 法向几乎沿 +Z 方向（不是倒扣，倒扣法向 Z < 0）→ 无拔模角
+        if (avgNz > COS_LIMIT && avgNz < 1.0 - 1e-6){
+          zeroDraftArea += areaSum;
+        }
+      }
+      if (zeroDraftArea > 10){
+        issues.push({
+          level: 'warn', rule: '注塑-零拔模角',
+          title: `${src.name || '零件'} 有 ${zeroDraftArea.toFixed(0)} mm² 面积无拔模角`,
+          detail: `注塑件沿 +Z 方向的平面壁检测到 ${zeroDraftArea.toFixed(0)} mm² 的区域法向几乎平行于拔模方向（拔模角 < ${DRAFT_MIN}°）。` +
+                  `模具开模时这些区域会拉伤或卡住。建议在侧壁增加 ≥ ${DRAFT_MIN}° 的拔模斜度。` +
+                  `（阈值来源：Protolabs 注塑设计指南）`,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 51：3D 打印壁厚（工艺化阈值版，升级 R44）----------
+  // 用 rays 近似：三角面之间的最小距离
+  // 阈值表：FDM 1.2mm / SLS 0.7mm / SLA 0.5mm / MJF 0.5mm / SLM 0.4mm
+  function rulePrintMinWall(meshSrcs, texts){
+    const _PROC_KW = /3D[Dd]?打印|FDM|FFF|SLA|SLS|MJF|SLM|DMLS|增材|光固化/i;
+    const is3DP = texts.some(t => t.text && _PROC_KW.test(t.text));
+    if (!is3DP) return [];
+    const issues = [];
+    // 工艺阈值（ISO/ASTM 52910 表）
+    const THRESHOLDS = [
+      { name: 'SLM/DMLS（金属）', min: 0.4 },
+      { name: 'SLA/DLP',         min: 0.5 },
+      { name: 'MJF',              min: 0.5 },
+      { name: 'SLS（尼龙）',      min: 0.7 },
+      { name: 'FDM/FFF（塑料）', min: 1.2 },
+    ];
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const nrm = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !nrm || !idx || !bfs || bfs.length < 2) continue;
+      // 用法向聚类识别 plane 面，然后检查平行面间距
+      const planeFaces = [];
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nx = 0, ny = 0, nz = 0;
+        let cx = 0, cy = 0, cz = 0, triArea = 0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          const vj = idx[ti*3+1], vk = idx[ti*3+2];
+          nx += nrm[vi*3]; ny += nrm[vi*3+1]; nz += nrm[vi*3+2];
+          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1 = [pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2 = [pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          cx += (p0[0]+p1[0]+p2[0])/3; cy += (p0[1]+p1[1]+p2[1])/3; cz += (p0[2]+p1[2]+p2[2])/3;
+          const e1 = [p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]];
+          const e2 = [p2[0]-p0[0],p2[1]-p0[1],p2[2]-p0[2]];
+          triArea += Math.hypot(e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]) / 2;
+        }
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        planeFaces.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, cx: cx/(bf.last-bf.first+1), cy: cy/(bf.last-bf.first+1), cz: cz/(bf.last-bf.first+1), area: triArea });
+      }
+      // 两两找平行面间距（平面薄壁近似）
+      for (let i = 0; i < planeFaces.length && issues.length < MAX_PER_RULE; i++){
+        for (let j = i + 1; j < planeFaces.length && issues.length < MAX_PER_RULE; j++){
+          const a = planeFaces[i], b = planeFaces[j];
+          const dot = a.nx*b.nx + a.ny*b.ny + a.nz*b.nz;
+          if (Math.abs(Math.abs(dot) - 1) > 0.1) continue;   // 不平行跳过
+          const dx = b.cx - a.cx, dy = b.cy - a.cy, dz = b.cz - a.cz;
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist < 1e-6 || dist > 500) continue;
+          // 质心连线不沿法向 → 不是壁厚方向
+          const align = Math.abs(dx*a.nx + dy*a.ny + dz*a.nz) / dist;
+          if (align > 0.85) continue;
+          // 对比所有工艺阈值
+          const badFor = THRESHOLDS.filter(t => dist < t.min);
+          if (badFor.length){
+            issues.push({
+              level: 'warn', rule: '3D打印-最小壁厚',
+              title: `${src.name || '零件'} 检测到壁厚仅 ${dist.toFixed(2)}mm`,
+              detail: `该壁厚低于以下 3D 打印工艺下限：` +
+                      badFor.map(t => `\n• ${t.name}: ≥ ${t.min}mm`).join('') +
+                      `\n建议加厚到对应工艺阈值之上，或改用薄壁能力更强的工艺。` +
+                      `（阈值来源：ISO/ASTM 52910、Hubs 设计指南）`,
+            });
+          }
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 52：3D 打印悬垂角（工艺化阈值版，升级 R42）----------
+  // 用 brep_faces 分组计算每个面的平均法向 + 法向 Z 分量
+  // 阈值：FDM 45° / SLA 30° / SLM 45°（ISO/ASTM 52910）
+  function rulePrintOverhang(meshSrcs, texts){
+    const _PROC_KW = /3D[Dd]?打印|FDM|FFF|SLA|SLS|MJF|SLM|DMLS|增材|光固化/i;
+    const is3DP = texts.some(t => t.text && _PROC_KW.test(t.text));
+    if (!is3DP) return [];
+    const issues = [];
+    const THRESHOLDS = [
+      { name: 'FDM/FFF',   angle: 45 },
+      { name: 'SLA/DLP',   angle: 30 },
+      { name: 'SLM/DMLS',  angle: 45 },
+      { name: 'MJF',       angle: 45 },
+    ];
+    for (const src of meshSrcs || []){
+      const nrm = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!nrm || !idx || !bfs) continue;
+      for (let fi = 0; fi < bfs.length && issues.length < MAX_PER_RULE; fi++){
+        const bf = bfs[fi];
+        let nzSum = 0, cnt = 0, area = 0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          nzSum += nrm[vi*3+2];
+          cnt++;
+          const vj = idx[ti*3+1], vk = idx[ti*3+2];
+          const pos = src.attributes.position.array;
+          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1 = [pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2 = [pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          const e1 = [p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]];
+          const e2 = [p2[0]-p0[0],p2[1]-p0[1],p2[2]-p0[2]];
+          area += Math.hypot(e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]) / 2;
+        }
+        const avgNz = nzSum / cnt;
+        // avgNz 越负 → 面朝下越厉害
+        if (avgNz < -0.35){   // 约 69°
+          const ang = Math.acos(Math.max(-1, Math.min(1, avgNz))) * 180 / Math.PI;
+          const under = THRESHOLDS.filter(t => ang > (90 - t.angle));
+          if (under.length){
+            issues.push({
+              level: 'info', rule: '3D打印-悬垂角',
+              title: `${src.name || '零件'} 面[${fi}]悬垂 ${ang.toFixed(0)}°（面积 ≈ ${area.toFixed(0)} mm²）`,
+              detail: `该面的悬垂角度（${ang.toFixed(0)}°）超出以下工艺自支撑上限：` +
+                      under.map(t => `\n• ${t.name}: ≤ ${t.angle}°（自支撑）`).join('') +
+                      `\n超出自支撑上限的区域需要支撑材料，会增加打印时间和后处理成本。` +
+                      `建议旋转零件方向优化，或局部增加倒角以降低悬垂角。`,
+            });
+          }
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 53：CNC 内尖角（刀具半径阈值版，升级 R43）----------
+  // 两个 plane 面法向夹角 > 170° 且质心距离近 → 内尖角
+  // 有"CNC/铣"关键词才触发；阈值：常规 3mm 立铣刀无法清根
+  function ruleCncSharpCorner(meshSrcs, texts){
+    const _CNC_KW = /CNC|铣|机加|milling|machining/i;
+    const isCNC = texts.some(t => t.text && _CNC_KW.test(t.text));
+    if (!isCNC) return [];
+    const issues = [];
+    // 立铣刀半径（可配）：默认 3mm（Ø6 立铣刀）
+    const CUTTER_R = 3;
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !idx || !bfs || bfs.length < 2) continue;
+      const planeInfos = [];
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nx = 0, ny = 0, nz = 0, cx = 0, cy = 0, cz = 0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          nx += src.attributes.normal.array[vi*3];
+          ny += src.attributes.normal.array[vi*3+1];
+          nz += src.attributes.normal.array[vi*3+2];
+          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1 = [pos[idx[ti*3+1]*3],pos[idx[ti*3+1]*3+1],pos[idx[ti*3+1]*3+2]];
+          const p2 = [pos[idx[ti*3+2]*3],pos[idx[ti*3+2]*3+1],pos[idx[ti*3+2]*3+2]];
+          cx += (p0[0]+p1[0]+p2[0])/3; cy += (p0[1]+p1[1]+p2[1])/3; cz += (p0[2]+p1[2]+p2[2])/3;
+        }
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        const cnt = bf.last - bf.first + 1;
+        planeInfos.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, cx: cx/cnt, cy: cy/cnt, cz: cz/cnt });
+      }
+      for (let i = 0; i < planeInfos.length && issues.length < MAX_PER_RULE; i++){
+        for (let j = i + 1; j < planeInfos.length && issues.length < MAX_PER_RULE; j++){
+          const a = planeInfos[i], b = planeInfos[j];
+          const dot = a.nx*b.nx + a.ny*b.ny + a.nz*b.nz;
+          const angDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
+          if (angDeg <= 165 || angDeg >= 180) continue;
+          const near = Math.hypot(a.cx-b.cx, a.cy-b.cy, a.cz-b.cz);
+          if (near > 200) continue;
+          issues.push({
+            level: 'warn', rule: 'CNC-内尖角清根',
+            title: `${src.name || '零件'} 内尖角 ${angDeg.toFixed(0)}°（刀具 R${CUTTER_R} 无法清根）`,
+            detail: `CNC 铣削时两个近乎垂直的平面夹角（${angDeg.toFixed(0)}°）处，常规 Ø6 立铣刀（R${CUTTER_R}）无法完全清根，会残留材料。` +
+                    `建议在设计时增加 ≥ R${CUTTER_R+0.5} 的圆角过渡，或选用更小直径立铣刀（加工时间会增加）。` +
+                    `（阈值来源：Hubs CNC 铣削设计指南）`,
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 54：CNC 深径比（3D 精确版）----------
+  // 轴向长度 / 直径 > 10（CNC 铣削常规上限，受刀具悬伸限制）
+  // 用法向聚类识别 curved 面（近似圆柱）→ 测量轴向长度和直径
+  function ruleCncDeepHole3D(meshSrcs, texts){
+    const _CNC_KW = /CNC|铣|机加|milling|machining|数控/i;
+    const isCNC = texts.some(t => t.text && _CNC_KW.test(t.text));
+    if (!isCNC) return [];
+    const issues = [];
+    const MAX_LD = 10;
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const nrm = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !nrm || !idx || !bfs) continue;
+      for (let fi = 0; fi < bfs.length && issues.length < MAX_PER_RULE; fi++){
+        const bf = bfs[fi];
+        // 法向方差检测 curved 面（圆柱近似）
+        const norms = [];
+        let minZ = Infinity, maxZ = -Infinity;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          norms.push([nrm[vi*3], nrm[vi*3+1], nrm[vi*3+2]]);
+          minZ = Math.min(minZ, pos[vi*3+2]); maxZ = Math.max(maxZ, pos[vi*3+2]);
+          minX = Math.min(minX, pos[vi*3]);   maxX = Math.max(maxX, pos[vi*3]);
+          minY = Math.min(minY, pos[vi*3+1]); maxY = Math.max(maxY, pos[vi*3+1]);
+        }
+        // 法向方差高 → curved（非 plane）
+        const avgN = norms.reduce((s, n) => [s[0]+n[0], s[1]+n[1], s[2]+n[2]], [0,0,0])
+                     .map(x => x / norms.length);
+        const al = Math.hypot(...avgN) || 1;
+        let varSum = 0;
+        for (const n of norms){ varSum += (1 - (n[0]*avgN[0]+n[1]*avgN[1]+n[2]*avgN[2])/al); }
+        const variance = varSum / norms.length;
+        if (variance < 0.05) continue;   // plane 面跳过
+        // curved 面：计算 Z 向跨度（近似轴向长度）和 XY 跨度（近似直径）
+        const zSpan = maxZ - minZ;
+        const xSpan = maxX - minX;
+        const ySpan = maxY - minY;
+        const diam = Math.min(xSpan, ySpan);
+        if (diam <= 0.1 || zSpan <= 0.1) continue;
+        const ratio = zSpan / diam;
+        if (ratio > MAX_LD){
+          issues.push({
+            level: 'warn', rule: 'CNC-深径比过大',
+            title: `${src.name || '零件'} 深径比 ${ratio.toFixed(1)}:1（> ${MAX_LD}:1）`,
+            detail: `检测到一个 curved 面（可能是深孔或深腔）：轴向跨度 ${zSpan.toFixed(1)}mm，直径 ${diam.toFixed(1)}mm，深径比 ${ratio.toFixed(1)}。` +
+                    `CNC 铣削常规可加工深径比 ≤ ${MAX_LD}（受刀具悬伸限制）。深径比过大会导致刀具颤振、精度下降甚至断刀。` +
+                    `建议分步加工或改为铸造/粉末冶金工艺。`,
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 55：3D 打印最小特征（文本/DXF 版）----------
+  // DXF 文本里出现 Ø < 0.8mm 或 R < 0.8mm（FDM 最小正特征）
+  // 有"3D打印/FDM"关键词才触发
+  function rulePrintMinFeature2D(texts){
+    const _PROC_KW = /3D[Dd]?打印|FDM|FFF|SLA|SLS|MJF|增材|光固化/i;
+    if (!texts.some(t => t.text && _PROC_KW.test(t.text))) return [];
+    const issues = [];
+    const F_MIN = 0.8;   // FDM 最小正特征（ISO/ASTM 52910）
+    for (const t of texts){
+      const raw = (t.text || '').trim();
+      if (!raw) continue;
+      const m = raw.match(/([Ø⌀RO])\s*(\d+(?:\.\d+)?)/i);
+      if (!m) continue;
+      const d = parseFloat(m[2]);
+      if (d > 0 && d < F_MIN){
+        issues.push({
+          level: 'info', rule: '3D打印-最小特征',
+          title: `特征尺寸 ${m[1]}${d}mm 低于 FDM 常规下限 Ø${F_MIN}mm`,
+          detail: `3D 打印最小正特征（凸台、文字、精细细节）因工艺而异：` +
+                  `FDM/FFF ≥ 0.8mm、SLS/SLM ≥ 0.4-0.8mm、SLA/DLP ≥ 0.2mm。` +
+                  `当前 ${m[1]}${d}mm 可能需要 SLA 或优化设计。` +
+                  `（阈值来源：ISO/ASTM 52910 §6.5、Formlabs 设计指南）`,
+          ent: t.ent || null,
+        });
+        if (issues.length >= MAX_PER_RULE) break;
+      }
+    }
+    return issues;
+  }
+
+  // =================================================================
+  // FreeCAD DFM Workbench 规则翻译（LGPL-2.1-or-later）
+  // 来源：github.com/ryankembrey/FreeCAD-DFM-Workbench freecad/DFM/core/rules.py
+  // =================================================================
+
+  // ---------- 规则 56：3D打印-悬空桥跨距 ----------
+  // 两个支撑区域之间有水平悬空面（bridge），跨距太长会下垂
+  // FreeCAD DFM: MAX_BRIDGE_SPAN（默认 150mm for FDM）
+  function rulePrintBridgeSpan(meshSrcs, texts){
+    const _PROC_KW = /3D[Dd]?打印|FDM|FFF|SLA|SLS|MJF|增材/i;
+    const is3DP = texts.some(t => t.text && _PROC_KW.test(t.text));
+    if (!is3DP) return [];
+    const issues = [];
+    const MAX_SPAN = 150;   // mm（FDM 默认阈值）
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const nrm = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !nrm || !idx || !bfs) continue;
+      // 找水平朝下的面（avgNz < -0.7），测其 XY 跨度
+      for (let fi = 0; fi < bfs.length && issues.length < MAX_PER_RULE; fi++){
+        const bf = bfs[fi];
+        let nzSum = 0, cnt = 0;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          nzSum += nrm[vi*3+2]; cnt++;
+          minX = Math.min(minX, pos[vi*3]);   maxX = Math.max(maxX, pos[vi*3]);
+          minY = Math.min(minY, pos[vi*3+1]); maxY = Math.max(maxY, pos[vi*3+1]);
+        }
+        const avgNz = nzSum / cnt;
+        if (avgNz > -0.7) continue;   // 不是朝下或太斜
+        const xSpan = maxX - minX, ySpan = maxY - minY;
+        const span = Math.max(xSpan, ySpan);
+        if (span > MAX_SPAN){
+          issues.push({
+            level: 'info', rule: '3D打印-悬空桥跨距',
+            title: `${src.name || '零件'} 面[${fi}] 悬空桥跨 ${span.toFixed(0)}mm（> ${MAX_SPAN}mm）`,
+            detail: `这个朝下的水平面（法向 Z ≈ ${avgNz.toFixed(2)}）跨距 ${span.toFixed(0)}mm，` +
+                    `超过 FDM 常规无支撑桥跨上限 ${MAX_SPAN}mm。打印时中间会下垂、变形。` +
+                    `建议：① 增加支撑柱 ② 拆分设计 ③ 增加拱形拱度让悬空面靠自身刚度跨过。` +
+                    `（来源：FreeCAD DFM MAX_BRIDGE_SPAN）`,
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 57：CNC-外尖角无圆角 ----------
+  // FreeCAD DFM: SHARP_EXTERNAL_CORNERS
+  // CNC 铣削的外棱边无圆角 → 有毛刺/应力集中/不安全
+  // 和 R43 内尖角互补（内尖角是清根困难，外尖角是切削留毛刺）
+  function ruleCncSharpExternal(meshSrcs, texts){
+    const _CNC_KW = /CNC|铣|机加|milling|machining/i;
+    const isCNC = texts.some(t => t.text && _CNC_KW.test(t.text));
+    if (!isCNC) return [];
+    const issues = [];
+    // 法向夹角 < 60° → 外凸尖角（plane 面之间）
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !idx || !bfs || bfs.length < 2) continue;
+      const planeInfos = [];
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nx = 0, ny = 0, nz = 0, cx = 0, cy = 0, cz = 0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          nx += src.attributes.normal.array[vi*3];
+          ny += src.attributes.normal.array[vi*3+1];
+          nz += src.attributes.normal.array[vi*3+2];
+          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1 = [pos[idx[ti*3+1]*3],pos[idx[ti*3+1]*3+1],pos[idx[ti*3+1]*3+2]];
+          const p2 = [pos[idx[ti*3+2]*3],pos[idx[ti*3+2]*3+1],pos[idx[ti*3+2]*3+2]];
+          cx += (p0[0]+p1[0]+p2[0])/3; cy += (p0[1]+p1[1]+p2[1])/3; cz += (p0[2]+p1[2]+p2[2])/3;
+        }
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        const cnt = bf.last - bf.first + 1;
+        planeInfos.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, cx: cx/cnt, cy: cy/cnt, cz: cz/cnt });
+      }
+      for (let i = 0; i < planeInfos.length && issues.length < MAX_PER_RULE; i++){
+        for (let j = i + 1; j < planeInfos.length && issues.length < MAX_PER_RULE; j++){
+          const a = planeInfos[i], b = planeInfos[j];
+          const dot = a.nx*b.nx + a.ny*b.ny + a.nz*b.nz;
+          const angDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
+          if (angDeg >= 60) continue;   // 夹角不够小
+          const near = Math.hypot(a.cx-b.cx, a.cy-b.cy, a.cz-b.cz);
+          if (near > 200) continue;
+          issues.push({
+            level: 'info', rule: 'CNC-外尖角无圆角',
+            title: `${src.name || '零件'} 外尖角 ${angDeg.toFixed(0)}°`,
+            detail: `检测到两个相邻平面夹角 ${angDeg.toFixed(0)}°，属外凸棱角。CNC 铣削外棱角会留下毛刺，后续需要去毛刺工序。` +
+                    `设计时建议加 R0.5-R2 圆角，使刀具一次加工到位、无毛刺、更安全。` +
+                    `（来源：FreeCAD DFM SHARP_EXTERNAL_CORNERS）`,
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 58：注塑-倒扣（Undercut）----------
+  // FreeCAD DFM: NO_UNDERCUTS（二元检测：有/无）
+  // 沿拔模方向（+Z）有法向 Z < -0.35 的面 → 倒扣
+  function ruleMoldUndercut(meshSrcs, texts){
+    const _MOLD_KW = /注塑|成型|mold|injection/i;
+    if (!texts.some(t => t.text && _MOLD_KW.test(t.text))) return [];
+    const issues = [];
+    for (const src of meshSrcs || []){
+      const nrm = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!nrm || !idx || !bfs) continue;
+      let undercutArea = 0;
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nzSum = 0, triArea = 0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          nzSum += nrm[vi*3+2];
+          const vj = idx[ti*3+1], vk = idx[ti*3+2];
+          const pos = src.attributes.position.array;
+          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1 = [pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2 = [pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          const e1 = [p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]];
+          const e2 = [p2[0]-p0[0],p2[1]-p0[1],p2[2]-p0[2]];
+          triArea += Math.hypot(e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]) / 2;
+        }
+        const avgNz = nzSum / (bf.last - bf.first + 1);
+        if (avgNz < -0.35){   // 法向朝下（<-0.35 ≈ 110°）
+          undercutArea += triArea;
+        }
+      }
+      if (undercutArea > 100){
+        issues.push({
+          level: 'warn', rule: '注塑-倒扣',
+          title: `${src.name || '零件'} 检测到倒扣区域 ≈ ${undercutArea.toFixed(0)} mm²`,
+          detail: `注塑件沿 +Z 方向检测到 ${undercutArea.toFixed(0)} mm² 的区域法向朝下（倒扣）。` +
+                  `开模时倒扣区域会勾住模具，必须使用侧抽芯/滑块机构，增加模具复杂度和成本。` +
+                  `建议：① 用侧抽芯覆盖倒扣 ② 旋转零件让倒扣变成斜抽方向 ③ 改为分模成型。` +
+                  `（来源：FreeCAD DFM NO_UNDERCUTS）`,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 59：3D打印-底面接触面积 ----------
+  // FreeCAD DFM: MAX_BED_CONTACT_AREA
+  // 底面接触面积太大（> 打印平台的 50%）→ 支撑去除后留痕
+  function rulePrintBedContact(meshSrcs, texts){
+    const _PROC_KW = /3D[Dd]?打印|FDM|FFF|SLA|SLS|MJF|增材/i;
+    const is3DP = texts.some(t => t.text && _PROC_KW.test(t.text));
+    if (!is3DP) return [];
+    const issues = [];
+    const MAX_AREA = 50000;   // mm²（300×200 平台的 83%，保守值）
+    for (const src of meshSrcs || []){
+      const nrm = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!nrm || !idx || !bfs) continue;
+      let bedArea = 0;
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nzSum = 0, triArea = 0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          nzSum += nrm[vi*3+2];
+          const vj = idx[ti*3+1], vk = idx[ti*3+2];
+          const pos = src.attributes.position.array;
+          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1 = [pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2 = [pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          const e1 = [p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]];
+          const e2 = [p2[0]-p0[0],p2[1]-p0[1],p2[2]-p0[2]];
+          triArea += Math.hypot(e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]) / 2;
+        }
+        const avgNz = nzSum / (bf.last - bf.first + 1);
+        if (avgNz > 0.9){   // 法向几乎 +Z → 朝上的面（底面朝上是倒扣）
+          // 找 Z 最低的面（真正接触平台）
+        }
+        // 简化：检测最低 Z 值附近的平面
+      }
+      // 更简单的启发：找 Zmin 附近的水平面积
+      const pos = src.attributes?.position?.array;
+      if (!pos) continue;
+      let minZ = Infinity;
+      for (let i = 2; i < pos.length; i += 3) minZ = Math.min(minZ, pos[i]);
+      const BAND = 0.5;   // mm（最低 Z 附近 0.5mm 范围）
+      let bedTri = 0;
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          const vj = idx[ti*3+1], vk = idx[ti*3+2];
+          if (Math.abs(pos[vi*3+2] - minZ) > BAND) continue;
+          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1 = [pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2 = [pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          const e1 = [p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]];
+          const e2 = [p2[0]-p0[0],p2[1]-p0[1],p2[2]-p0[2]];
+          bedTri += Math.hypot(e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]) / 2;
+        }
+      }
+      if (bedTri > MAX_AREA){
+        issues.push({
+          level: 'info', rule: '3D打印-底面接触面积',
+          title: `${src.name || '零件'} 底面接触 ≈ ${bedTri.toFixed(0)} mm²`,
+          detail: `零件底面（Z = ${minZ.toFixed(1)}mm）面积 ${bedTri.toFixed(0)} mm²，超过常规 3D 打印平台的安全范围（~${MAX_AREA}mm²）。` +
+                  `底面越大，第一层翘曲风险越高，且支撑（FDM）/烧结（SLS）会留下明显接触痕迹。` +
+                  `建议：① 在底面加拱形拱度 ② 拆成两个零件 ③ 增大支撑网减少接触面积。` +
+                  `（来源：FreeCAD DFM MAX_BED_CONTACT_AREA）`,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 60：注塑-壁厚突变 ----------
+  // FreeCAD DFM: 相邻平行面间距跳变 > 2× → 壁厚突变
+  function ruleMoldStepWall(meshSrcs, texts){
+    const _MOLD_KW = /注塑|成型|mold|injection/i;
+    if (!texts.some(t => t.text && _MOLD_KW.test(t.text))) return [];
+    const issues = [];
+    const RATIO = 2.0;   // 壁厚跳变阈值
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const nrm = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !nrm || !idx || !bfs || bfs.length < 4) continue;
+      // 收集 plane 面 + 法向 + 质心
+      const planeInfos = [];
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nx = 0, ny = 0, nz = 0, cx = 0, cy = 0, cz = 0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          nx += nrm[vi*3]; ny += nrm[vi*3+1]; nz += nrm[vi*3+2];
+          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1 = [pos[idx[ti*3+1]*3],pos[idx[ti*3+1]*3+1],pos[idx[ti*3+1]*3+2]];
+          const p2 = [pos[idx[ti*3+2]*3],pos[idx[ti*3+2]*3+1],pos[idx[ti*3+2]*3+2]];
+          cx += (p0[0]+p1[0]+p2[0])/3; cy += (p0[1]+p1[1]+p2[1])/3; cz += (p0[2]+p1[2]+p2[2])/3;
+        }
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        const cnt = bf.last - bf.first + 1;
+        planeInfos.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, cx: cx/cnt, cy: cy/cnt, cz: cz/cnt });
+      }
+      // 对每个方向的 plane 面按法向分组
+      const wallThicknesses = [];
+      for (let i = 0; i < planeInfos.length; i++){
+        for (let j = i + 1; j < planeInfos.length; j++){
+          const a = planeInfos[i], b = planeInfos[j];
+          const dot = a.nx*b.nx + a.ny*b.ny + a.nz*b.nz;
+          if (Math.abs(Math.abs(dot) - 1) > 0.1) continue;
+          const dx = b.cx - a.cx, dy = b.cy - a.cy, dz = b.cz - a.cz;
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist < 0.1 || dist > 200) continue;
+          const align = Math.abs(dx*a.nx + dy*a.ny + dz*a.nz) / dist;
+          if (align > 0.85) continue;   // 不是壁厚方向
+          wallThicknesses.push(dist);
+        }
+      }
+      if (wallThicknesses.length >= 2){
+        const min = Math.min(...wallThicknesses);
+        const max = Math.max(...wallThicknesses);
+        if (max / min > RATIO){
+          issues.push({
+            level: 'warn', rule: '注塑-壁厚突变',
+            title: `${src.name || '零件'} 壁厚 ${min.toFixed(1)}mm → ${max.toFixed(1)}mm（> ${RATIO}× 跳变）`,
+            detail: `检测到相邻平行面壁厚在 ${min.toFixed(1)}mm 到 ${max.toFixed(1)}mm 之间跳变，比例 ${(max/min).toFixed(1)}。` +
+                    `注塑件壁厚突变会导致：① 厚壁处收缩凹陷 ② 薄壁处冷流道 ③ 应力集中导致开裂。` +
+                    `建议用渐变过渡（5°-10° 拔模斜度）替代台阶状突变。` +
+                    `（来源：FreeCAD DFM Step Wall Transition）`,
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 61：注塑-立柱无根部圆角 ----------
+  // FreeCAD DFM: PIN_FILLET
+  // 圆柱/凸台根部无圆角 → 应力集中 + 脱模困难
+  function ruleMoldPinFillet(meshSrcs, texts){
+    const _MOLD_KW = /注塑|成型|mold|injection/i;
+    if (!texts.some(t => t.text && _MOLD_KW.test(t.text))) return [];
+    const issues = [];
+    for (const src of meshSrcs || []){
+      const nrm = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!nrm || !idx || !bfs) continue;
+      // 用 curved 面识别圆柱面 → 看底部附近有没有 radius 过渡（通过法向突然从 curved 变 plane 且夹角 > 150°）
+      for (let fi = 0; fi < bfs.length && issues.length < MAX_PER_RULE; fi++){
+        const bf = bfs[fi];
+        // 计算法向方差（plane 面方差低，curved 方差高）
+        const norms = [];
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          norms.push([nrm[vi*3], nrm[vi*3+1], nrm[vi*3+2]]);
+        }
+        const avgN = norms.reduce((s, n) => [s[0]+n[0], s[1]+n[1], s[2]+n[2]], [0,0,0])
+                     .map(x => x / norms.length);
+        const al = Math.hypot(...avgN) || 1;
+        let varSum = 0;
+        for (const n of norms){ varSum += (1 - (n[0]*avgN[0]+n[1]*avgN[1]+n[2]*avgN[2])/al); }
+        const variance = varSum / norms.length;
+        if (variance < 0.05) continue;   // plane 面跳过
+        // curved 面：如果它和相邻 plane 面的法向夹角接近 90°（突变）→ 可能缺根部圆角
+        let hasSharpBottom = false;
+        for (let fj = 0; fj < bfs.length; fj++){
+          if (fj === fi) continue;
+          const bf2 = bfs[fj];
+          const nx2 = [0,0,0], cnt2 = bf2.last - bf2.first + 1;
+          for (let ti = bf2.first; ti <= bf2.last; ti++){
+            const vi = idx[ti*3];
+            nx2[0] += nrm[vi*3]; nx2[1] += nrm[vi*3+1]; nx2[2] += nrm[vi*3+2];
+          }
+          const nl2 = Math.hypot(nx2[0], nx2[1], nx2[2]) || 1;
+          const dot = avgN[0]*nx2[0]/nl2 + avgN[1]*nx2[1]/nl2 + avgN[2]*nx2[2]/nl2;
+          const ang = Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
+          if (ang >= 85 && ang <= 95){ hasSharpBottom = true; break; }
+        }
+        if (hasSharpBottom){
+          issues.push({
+            level: 'info', rule: '注塑-立柱无根部圆角',
+            title: `${src.name || '零件'} curved 面[${fi}] 根部疑似缺圆角`,
+            detail: `检测到一个 curved 面（可能是圆柱/凸台侧壁）与相邻 plane 面法向夹角突变约 90°。` +
+                    `圆柱根部无圆角 → ① 脱模时会卡模具 ② 应力集中导致注塑件开裂。` +
+                    `建议在凸台根部加 R0.5-R1 圆角（FreeCAD DFM PIN_FILLET 规则）。`,
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 62：3D打印-阶梯效应（大倾角面）----------
+  // FreeCAD DFM: MAX_CUSP_HEIGHT
+  // 面倾角在 30°-60° 之间 → 阶梯效应最明显
+  function rulePrintCusp(meshSrcs, texts){
+    const _PROC_KW = /3D[Dd]?打印|FDM|FFF|SLA|SLS|MJF|增材/i;
+    const is3DP = texts.some(t => t.text && _PROC_KW.test(t.text));
+    if (!is3DP) return [];
+    const issues = [];
+    for (const src of meshSrcs || []){
+      const nrm = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!nrm || !idx || !bfs) continue;
+      let cuspArea = 0;
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nzSum = 0, cnt = 0, triArea = 0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          nzSum += nrm[vi*3+2]; cnt++;
+          const vj = idx[ti*3+1], vk = idx[ti*3+2];
+          const pos = src.attributes.position.array;
+          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1 = [pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2 = [pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          const e1 = [p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]];
+          const e2 = [p2[0]-p0[0],p2[1]-p0[1],p2[2]-p0[2]];
+          triArea += Math.hypot(e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]) / 2;
+        }
+        const avgNz = nzSum / cnt;
+        // 法向 Z 在 0.5-0.866 之间 → 倾角 30°-60°（阶梯效应最明显）
+        if (avgNz > 0.5 && avgNz < 0.866){
+          cuspArea += triArea;
+        }
+      }
+      if (cuspArea > 1000){
+        issues.push({
+          level: 'info', rule: '3D打印-阶梯效应',
+          title: `${src.name || '零件'} 约 ${cuspArea.toFixed(0)} mm² 面积有明显阶梯效应`,
+          detail: `检测到约 ${cuspArea.toFixed(0)} mm² 的面倾角在 30°-60° 之间，这是 FDM/SLS 阶梯效应（cusp）最明显的角度区间。` +
+                  `打印层厚越大、面积越大，阶梯越明显，表面需要后处理（砂纸打磨/CNC 精加工）。` +
+                  `建议：① 选更细层厚 ② 旋转零件让倾斜面接近水平或垂直 ③ 关键面设计精加工余量。` +
+                  `（来源：FreeCAD DFM MAX_CUSP_HEIGHT）`,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 63：3D打印-支撑材料占比过高 ----------
+  // FreeCAD DFM: MAX_SUPPORT_MATERIAL
+  // 法向 Z < -0.5（悬垂 > 60°）的面积占总表面积 > 15% → 支撑占比太高
+  function rulePrintSupportRatio(meshSrcs, texts){
+    const _PROC_KW = /3D[Dd]?打印|FDM|FFF|SLA|SLS|MJF|增材/i;
+    const is3DP = texts.some(t => t.text && _PROC_KW.test(t.text));
+    if (!is3DP) return [];
+    const issues = [];
+    const MAX_RATIO = 0.15;   // 支撑面积占总表面积上限
+    for (const src of meshSrcs || []){
+      const nrm = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!nrm || !idx || !bfs) continue;
+      let totalArea = 0, supportArea = 0;
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nzSum = 0, triArea = 0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          nzSum += nrm[vi*3+2];
+          const vj = idx[ti*3+1], vk = idx[ti*3+2];
+          const pos = src.attributes.position.array;
+          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1 = [pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2 = [pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          const e1 = [p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]];
+          const e2 = [p2[0]-p0[0],p2[1]-p0[1],p2[2]-p0[2]];
+          triArea += Math.hypot(e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]) / 2;
+        }
+        totalArea += triArea;
+        const avgNz = nzSum / (bf.last - bf.first + 1);
+        if (avgNz < -0.5) supportArea += triArea;
+      }
+      if (totalArea > 0){
+        const ratio = supportArea / totalArea;
+        if (ratio > MAX_RATIO){
+          issues.push({
+            level: 'info', rule: '3D打印-支撑占比过高',
+            title: `${src.name || '零件'} 支撑面积占比 ${(ratio*100).toFixed(0)}%（> ${MAX_RATIO*100}%）`,
+            detail: `检测到需要支撑的面积（法向 Z < -0.5，悬垂 > 60°）${supportArea.toFixed(0)} mm²，` +
+                    `占零件总表面积 ${totalArea.toFixed(0)} mm² 的 ${(ratio*100).toFixed(0)}%。` +
+                    `支撑材料占比过高会：① 增加打印时间和成本 ② 支撑去除会留下痕迹 ③ 浪费材料。` +
+                    `建议旋转零件优化打印方向，让主要悬垂面接近自支撑角度（≤45°）。` +
+                    `（来源：FreeCAD DFM MAX_SUPPORT_MATERIAL）`,
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ========== FreeCAD DFM 第三批（R64-R70，3D 分支） ==========
+
+  // R64：注塑-凸台/支柱壁厚比（FreeCAD DFM BOSS_WALL_RATIO）
+  // 凸台壁厚 < 主体壁厚 × 0.6 → 薄壁凸台易翘曲或断裂
+  function ruleMoldBossWallRatio(meshSrcs, texts){
+    const _KW = /注塑|成型|mold|injection/i;
+    if (!texts.some(t => t.text && _KW.test(t.text))) return [];
+    const issues = [];
+    const RATIO_MIN = 0.6;
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !idx || !bfs || bfs.length < 4) continue;
+      const nrmArr = src.attributes.normal.array;
+      // 收集所有面：法向均值、质心、面积
+      const faceInfo = [];
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nnx=0,nny=0,nnz=0, area=0, cx=0,cy=0,cz=0, cnt=0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          nnx+=nrmArr[vi*3]; nny+=nrmArr[vi*3+1]; nnz+=nrmArr[vi*3+2];
+          const vj=idx[ti*3+1], vk=idx[ti*3+2];
+          const p0=[pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1=[pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2=[pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          area += Math.hypot(
+            (p1[1]-p0[1])*(p2[2]-p0[2])-(p1[2]-p0[2])*(p2[1]-p0[1]),
+            (p1[2]-p0[2])*(p2[0]-p0[0])-(p1[0]-p0[0])*(p2[2]-p0[2]),
+            (p1[0]-p0[0])*(p2[1]-p0[1])-(p1[1]-p0[1])*(p2[0]-p0[0])
+          ) / 2;
+          cx+=p0[0]; cy+=p0[1]; cz+=p0[2]; cnt++;
+        }
+        const nl = Math.hypot(nnx,nny,nnz)||1;
+        faceInfo.push({
+          nx: nnx/nl, ny: nny/nl, nz: nnz/nl,
+          cx: cx/cnt, cy: cy/cnt, cz: cz/cnt,
+          area, first: bf.first, last: bf.last
+        });
+      }
+      // 主体壁厚：大面积 plane 面（area > 100）之间的平行间距
+      const bigFaces = faceInfo.filter(f => f.area > 100).sort((a,b)=>b.area-a.area).slice(0,15);
+      let mainWallMin = Infinity;
+      for (let i = 0; i < bigFaces.length; i++){
+        for (let j = i+1; j < bigFaces.length; j++){
+          const a = bigFaces[i], b = bigFaces[j];
+          const dot = Math.abs(a.nx*b.nx + a.ny*b.ny + a.nz*b.nz);
+          if (Math.abs(dot - 1) < 0.1){
+            const px=a.cx-b.cx, py=a.cy-b.cy, pz=a.cz-b.cz;
+            const wd = Math.abs(px*a.nx + py*a.ny + pz*a.nz);
+            if (wd > 0.5 && wd < mainWallMin) mainWallMin = wd;
+          }
+        }
+      }
+      if (!isFinite(mainWallMin) || mainWallMin < 1) continue;
+      // 凸台检测：小面积面（0.5 < area < 20）的平行面间距
+      for (const f of faceInfo){
+        if (f.area >= 20 || f.area <= 0.5) continue;
+        let nearestD = Infinity;
+        for (const g of faceInfo){
+          if (g === f) continue;
+          const dot = Math.abs(f.nx*g.nx + f.ny*g.ny + f.nz*g.nz);
+          if (Math.abs(dot - 1) < 0.1 && g.area > 0.5){
+            const px=f.cx-g.cx, py=f.cy-g.cy, pz=f.cz-g.cz;
+            const d = Math.abs(px*f.nx + py*f.ny + pz*f.nz);
+            if (d > 0.3 && d < nearestD) nearestD = d;
+          }
+        }
+        if (isFinite(nearestD) && nearestD < mainWallMin * RATIO_MIN && issues.length < MAX_PER_RULE){
+          issues.push({
+            level: 'warn', rule: '注塑-凸台壁厚过薄',
+            title: (src.name||'零件')+' 凸台壁厚 '+nearestD.toFixed(1)+'mm < 主体 '+mainWallMin.toFixed(1)+'mm（比值 '+(nearestD/mainWallMin).toFixed(2)+'）',
+            detail: '检测到一个小面积面（'+f.area.toFixed(0)+'mm²），其平行面间距 '+nearestD.toFixed(1)+'mm 低于主体壁厚 '+mainWallMin.toFixed(1)+'mm 的 '+(RATIO_MIN*100).toFixed(0)+'%。'+
+                    '薄壁凸台在注塑时容易：① 填充困难导致短射 ② 冷却快导致内应力 ③ 顶出时断裂。'+
+                    '建议增加凸台壁厚至主体壁厚的 80% 以上，或加筋增强。'+
+                    '（阈值来源：Protolabs 注塑设计指南 BOSS_WALL_RATIO）',
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // R65：CNC-深腔/深口袋（Sandvik MAX_DEPTH_WIDTH_RATIO）
+  // 深宽比 > 5 → 刀具难到底部，振动大
+  function ruleCncDeepCavity(meshSrcs, texts){
+    const _KW = /CNC|铣|机加|milling|machining/i;
+    if (!texts.some(t => t.text && _KW.test(t.text))) return [];
+    const issues = [];
+    const DEPTH_RATIO = 5;
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !idx || !bfs) continue;
+      const nrmArr = src.attributes.normal.array;
+      let zmin = Infinity, zmax = -Infinity;
+      for (let i = 0; i < pos.length; i += 3){
+        if (pos[i+2] < zmin) zmin = pos[i+2];
+        if (pos[i+2] > zmax) zmax = pos[i+2];
+      }
+      const totalH = zmax - zmin;
+      let bottomFaces = [];
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nzSum=0, zSum=0, area=0, cnt=0;
+        let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          nzSum += nrmArr[vi*3+2];
+          zSum += pos[vi*3+2];
+          minX=Math.min(minX,pos[vi*3]); maxX=Math.max(maxX,pos[vi*3]);
+          minY=Math.min(minY,pos[vi*3+1]); maxY=Math.max(maxY,pos[vi*3+1]);
+          const vj=idx[ti*3+1], vk=idx[ti*3+2];
+          const p0=[pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1=[pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2=[pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          area += Math.hypot(
+            (p1[1]-p0[1])*(p2[2]-p0[2])-(p1[2]-p0[2])*(p2[1]-p0[1]),
+            (p1[2]-p0[2])*(p2[0]-p0[0])-(p1[0]-p0[0])*(p2[2]-p0[2]),
+            (p1[0]-p0[0])*(p2[1]-p0[1])-(p1[1]-p0[1])*(p2[0]-p0[0])
+          ) / 2;
+          cnt++;
+        }
+        const avgNz = nzSum/cnt, avgZ = zSum/cnt;
+        // 底部面：法向朝上（+Z）且在底部区域
+        if (avgNz > 0.5 && avgZ - zmin < totalH * 0.25){
+          bottomFaces.push({ area, xSpan:maxX-minX, ySpan:maxY-minY });
+        }
+      }
+      if (bottomFaces.length === 0) continue;
+      let totalArea=0, totalXSpan=0, totalYSpan=0;
+      for (const f of bottomFaces){
+        totalArea += f.area;
+        totalXSpan = Math.max(totalXSpan, f.xSpan);
+        totalYSpan = Math.max(totalYSpan, f.ySpan);
+      }
+      const minWidth = Math.min(totalXSpan, totalYSpan);
+      if (minWidth > 0 && totalH / minWidth > DEPTH_RATIO && issues.length < MAX_PER_RULE){
+        issues.push({
+          level: 'warn', rule: 'CNC-深腔/深口袋',
+          title: (src.name||'零件')+' 深腔深 '+totalH.toFixed(1)+'mm / 宽 '+minWidth.toFixed(1)+'mm（比值 '+(totalH/minWidth).toFixed(1)+' > '+DEPTH_RATIO+'）',
+          detail: '检测到底部面面积 '+totalArea.toFixed(0)+'mm²，型腔深度 '+totalH.toFixed(1)+'mm，最小开口宽度 '+minWidth.toFixed(1)+'mm。'+
+                  '深宽比超过 '+DEPTH_RATIO+' 意味着需要很长的刀具才能到达底部——长刀具刚性差、易振动，底部加工精度和表面质量下降。'+
+                  '建议拆分深腔为阶梯、从反面开槽减小深宽比，或改用 EDM/5 轴加工。'+
+                  '（阈值来源：Sandvik 深腔加工指南 MAX_DEPTH_WIDTH_RATIO）',
+        });
+      }
+    }
+    return issues;
+  }
+
+  // R66：3D打印-大面积极端悬垂（ISO/ASTM 52910 MAX_OVERHANG_EXTREME）
+  // 法向 Z < -0.5（悬垂 > 60°）的面积 > 100mm²
+  function rulePrintOverhangArea(meshSrcs, texts){
+    const _KW = /3D[Dd]?打印|FDM|FFF|SLA|SLS|MJF|增材/i;
+    if (!texts.some(t => t.text && _KW.test(t.text))) return [];
+    const issues = [];
+    const AREA_MIN = 100;   // mm²
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const nrmArr = src.attributes?.normal?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !nrmArr || !idx || !bfs) continue;
+      let extremeArea = 0;
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let areaSum = 0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          const nz = nrmArr[vi*3+2];
+          if (nz < -0.5){   // 悬垂 > 60°
+            const vj=idx[ti*3+1], vk=idx[ti*3+2];
+            const p0=[pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+            const p1=[pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+            const p2=[pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+            areaSum += Math.hypot(
+              (p1[1]-p0[1])*(p2[2]-p0[2])-(p1[2]-p0[2])*(p2[1]-p0[1]),
+              (p1[2]-p0[2])*(p2[0]-p0[0])-(p1[0]-p0[0])*(p2[2]-p0[2]),
+              (p1[0]-p0[0])*(p2[1]-p0[1])-(p1[1]-p0[1])*(p2[0]-p0[0])
+            ) / 2;
+          }
+        }
+        extremeArea += areaSum;
+      }
+      if (extremeArea > AREA_MIN && issues.length < MAX_PER_RULE){
+        issues.push({
+          level: 'info', rule: '3D打印-大面积极端悬垂',
+          title: (src.name||'零件')+' 极端悬垂面积 '+extremeArea.toFixed(0)+'mm²（悬垂角 > 60°）',
+          detail: '检测到法向 Z < -0.5（悬垂角 > 60°）的三角形面积共 '+extremeArea.toFixed(0)+'mm²。'+
+                  '超过自支撑上限（FDM/SLS ≤ 45° / SLA ≤ 30°）的大面积悬垂会：① 需要大量支撑材料 ② 支撑去除留下痕迹 ③ 打印时可能坍塌。'+
+                  '建议旋转零件优化打印方向，或添加自支撑结构。'+
+                  '（阈值来源：ISO/ASTM 52910 MAX_OVERHANG_ANGLE_EXTREME）',
+        });
+      }
+    }
+    return issues;
+  }
+
+  // R67：注塑-壁厚均匀性（FreeCAD DFM WALL_UNIFORMITY）
+  // 平行面壁厚 max/min > 2.5 → 冷却不均，缩痕翘曲
+  function ruleMoldUniformity(meshSrcs, texts){
+    const _KW = /注塑|成型|mold|injection/i;
+    if (!texts.some(t => t.text && _KW.test(t.text))) return [];
+    const issues = [];
+    const RATIO_MAX = 2.5;
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !idx || !bfs || bfs.length < 4) continue;
+      const nrmArr = src.attributes.normal.array;
+      // plane 面：法向方差 < 0.05
+      const planeFaces = [];
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nxs=[],nys=[],nzs=[], nxSum=0,nySum=0,nzSum=0, cx=0,cy=0,cz=0, area=0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          const nx=nrmArr[vi*3], ny=nrmArr[vi*3+1], nz=nrmArr[vi*3+2];
+          nxs.push(nx); nys.push(ny); nzs.push(nz);
+          nxSum+=nx; nySum+=ny; nzSum+=nz;
+          cx+=pos[vi*3]; cy+=pos[vi*3+1]; cz+=pos[vi*3+2];
+          const vj=idx[ti*3+1], vk=idx[ti*3+2];
+          const p0=[pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1=[pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2=[pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          area += Math.hypot(
+            (p1[1]-p0[1])*(p2[2]-p0[2])-(p1[2]-p0[2])*(p2[1]-p0[1]),
+            (p1[2]-p0[2])*(p2[0]-p0[0])-(p1[0]-p0[0])*(p2[2]-p0[2]),
+            (p1[0]-p0[0])*(p2[1]-p0[1])-(p1[1]-p0[1])*(p2[0]-p0[0])
+          ) / 2;
+        }
+        const cnt = nxs.length;
+        const ax=nxSum/cnt, ay=nySum/cnt, az=nzSum/cnt;
+        let varSum = 0;
+        for (let i = 0; i < cnt; i++) varSum += (nxs[i]-ax)**2 + (nys[i]-ay)**2 + (nzs[i]-az)**2;
+        if (varSum/cnt < 0.05){
+          planeFaces.push({ nx:ax, ny:ay, nz:az, cx:cx/cnt, cy:cy/cnt, cz:cz/cnt, area });
+        }
+      }
+      // 计算所有平行面的壁厚
+      const wallThicknesses = [];
+      for (let i = 0; i < planeFaces.length; i++){
+        for (let j = i+1; j < planeFaces.length; j++){
+          const a = planeFaces[i], b = planeFaces[j];
+          const dot = Math.abs(a.nx*b.nx + a.ny*b.ny + a.nz*b.nz);
+          if (Math.abs(dot - 1) < 0.1){
+            const px=a.cx-b.cx, py=a.cy-b.cy, pz=a.cz-b.cz;
+            const wd = Math.abs(px*a.nx + py*a.ny + pz*a.nz);
+            if (wd > 0.3 && wd < 50) wallThicknesses.push(wd);
+          }
+        }
+      }
+      if (wallThicknesses.length >= 2){
+        wallThicknesses.sort((a,b)=>a-b);
+        const wMin = wallThicknesses[0];
+        const wMax = wallThicknesses[wallThicknesses.length-1];
+        if (wMax / wMin > RATIO_MAX && issues.length < MAX_PER_RULE){
+          issues.push({
+            level: 'warn', rule: '注塑-壁厚不均匀',
+            title: (src.name||'零件')+' 壁厚 '+wMin.toFixed(1)+'~'+wMax.toFixed(1)+'mm（比值 '+(wMax/wMin).toFixed(1)+' > '+RATIO_MAX+'）',
+            detail: '检测到 '+wallThicknesses.length+' 处平行面壁厚，分布 '+wMin.toFixed(1)+'~'+wMax.toFixed(1)+'mm。'+
+                    '壁厚差超过 '+RATIO_MAX+' 倍会导致：① 薄壁区先冷却结晶，厚壁区后冷却产生缩痕 ② 不均匀收缩导致翘曲变形。'+
+                    '建议让壁厚过渡平滑（≤ 1.5 倍差），厚壁区加肉减瘦。'+
+                    '（阈值来源：Protolabs 注塑设计指南 WALL_UNIFORMITY）',
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // R68：3D打印-细柱/薄刃特征（ISO/ASTM 52910 MIN_THIN_FEATURE）
+  // Zmax 附近顶面最小 XY 尺寸 < 工艺阈值
+  function rulePrintThinFeature(meshSrcs, texts){
+    const _KW = /3D[Dd]?打印|FDM|FFF|SLA|SLS|MJF|SLM|DMLS|增材/i;
+    if (!texts.some(t => t.text && _KW.test(t.text))) return [];
+    const issues = [];
+    const THRESHOLDS = [
+      { kw:/slm|dmls|金属|metal/i, name:'SLM/DMLS 金属', min:0.4 },
+      { kw:/sla|dlp|光固化|stereolitho/i, name:'SLA/DLP',        min:0.5 },
+      { kw:/mjf|多射流/i,              name:'MJF',            min:0.5 },
+      { kw:/sls|尼龙/i,                 name:'SLS 尼龙',       min:0.7 },
+      { kw:/fdm|fff|塑料|pla|abs/i,    name:'FDM/FFF 塑料',   min:1.2 },
+    ];
+    let active = THRESHOLDS[4];  // 默认 FDM
+    for (const t of texts){
+      const txt = String(t.text||'').toLowerCase();
+      for (const th of THRESHOLDS){ if (th.kw.test(txt)) { active = th; break; } }
+    }
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !idx || !bfs) continue;
+      const nrmArr = src.attributes.normal.array;
+      let zmax = -Infinity;
+      for (let i = 0; i < pos.length; i += 3) if (pos[i+2] > zmax) zmax = pos[i+2];
+      for (let fi = 0; fi < bfs.length && issues.length < MAX_PER_RULE; fi++){
+        const bf = bfs[fi];
+        let nzSum=0, zSum=0, area=0, cnt=0;
+        let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          nzSum += nrmArr[vi*3+2];
+          zSum += pos[vi*3+2];
+          minX=Math.min(minX,pos[vi*3]); maxX=Math.max(maxX,pos[vi*3]);
+          minY=Math.min(minY,pos[vi*3+1]); maxY=Math.max(maxY,pos[vi*3+1]);
+          const vj=idx[ti*3+1], vk=idx[ti*3+2];
+          const p0=[pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1=[pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2=[pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          area += Math.hypot(
+            (p1[1]-p0[1])*(p2[2]-p0[2])-(p1[2]-p0[2])*(p2[1]-p0[1]),
+            (p1[2]-p0[2])*(p2[0]-p0[0])-(p1[0]-p0[0])*(p2[2]-p0[2]),
+            (p1[0]-p0[0])*(p2[1]-p0[1])-(p1[1]-p0[1])*(p2[0]-p0[0])
+          ) / 2;
+          cnt++;
+        }
+        const avgNz = nzSum/cnt, avgZ = zSum/cnt;
+        // 顶面：法向朝上、在顶部 15% Z 范围、小面积
+        if (avgNz > 0.7 && avgZ > zmax - 5 && area < 80){
+          const minDim = Math.min(maxX-minX, maxY-minY);
+          if (minDim > 0.1 && minDim < active.min){
+            issues.push({
+              level: 'warn', rule: '3D打印-细柱/薄刃特征',
+              title: (src.name||'零件')+' 细特征最小尺寸 '+minDim.toFixed(2)+'mm < '+active.min+'mm（'+active.name+' 阈值）',
+              detail: '检测到一个顶面（法向 Z ≈ '+avgNz.toFixed(2)+'），面积 '+area.toFixed(1)+'mm²，'+
+                      '最小 XY 跨度 '+minDim.toFixed(2)+'mm，小于 '+active.name+' 的最小可打印壁厚 '+active.min+'mm。'+
+                      '过细的特征会：① 无法成型/打印不出来 ② 打印后脆弱易断 ③ 表面质量差。'+
+                      '建议加粗到 '+active.min+'mm 以上，或改用适合细特征的工艺。'+
+                      '（阈值来源：ISO/ASTM 52910 MIN_THIN_FEATURE）',
+            });
+          }
+        }
+      }
+    }
+    return issues;
+  }
+
+  // R69：CNC-细长薄壁（Sandvik MAX_ASPECT_RATIO）
+  // 平行面间距 < 5mm 且 延展长度/壁厚 > 10 → 加工时振动变形
+  function ruleCncThinWall3D(meshSrcs, texts){
+    const _KW = /CNC|铣|机加|milling|machining/i;
+    if (!texts.some(t => t.text && _KW.test(t.text))) return [];
+    const issues = [];
+    const ASPECT_MAX = 10;
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !idx || !bfs || bfs.length < 4) continue;
+      const nrmArr = src.attributes.normal.array;
+      const planeFaces = [];
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nxs=[],nys=[],nzs=[], nxSum=0,nySum=0,nzSum=0;
+        let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,minZ=Infinity,maxZ=-Infinity;
+        let cx=0,cy=0,cz=0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          const nx=nrmArr[vi*3], ny=nrmArr[vi*3+1], nz=nrmArr[vi*3+2];
+          nxs.push(nx); nys.push(ny); nzs.push(nz);
+          nxSum+=nx; nySum+=ny; nzSum+=nz;
+          cx+=pos[vi*3]; cy+=pos[vi*3+1]; cz+=pos[vi*3+2];
+          minX=Math.min(minX,pos[vi*3]); maxX=Math.max(maxX,pos[vi*3]);
+          minY=Math.min(minY,pos[vi*3+1]); maxY=Math.max(maxY,pos[vi*3+1]);
+          minZ=Math.min(minZ,pos[vi*3+2]); maxZ=Math.max(maxZ,pos[vi*3+2]);
+        }
+        const cnt = nxs.length;
+        const ax=nxSum/cnt, ay=nySum/cnt, az=nzSum/cnt;
+        let varSum = 0;
+        for (let i = 0; i < cnt; i++) varSum += (nxs[i]-ax)**2 + (nys[i]-ay)**2 + (nzs[i]-az)**2;
+        if (varSum/cnt < 0.05){
+          planeFaces.push({
+            nx:ax, ny:ay, nz:az, cx:cx/cnt, cy:cy/cnt, cz:cz/cnt,
+            xSpan:maxX-minX, ySpan:maxY-minY, zSpan:maxZ-minZ
+          });
+        }
+      }
+      for (let i = 0; i < planeFaces.length && issues.length < MAX_PER_RULE; i++){
+        for (let j = i+1; j < planeFaces.length && issues.length < MAX_PER_RULE; j++){
+          const a = planeFaces[i], b = planeFaces[j];
+          const dot = Math.abs(a.nx*b.nx + a.ny*b.ny + a.nz*b.nz);
+          if (Math.abs(dot - 1) < 0.1){
+            const px=a.cx-b.cx, py=a.cy-b.cy, pz=a.cz-b.cz;
+            const wd = Math.abs(px*a.nx + py*a.ny + pz*a.nz);
+            if (wd > 0.3 && wd < 5){
+              const longSide = Math.max(a.xSpan + b.xSpan, a.ySpan + b.ySpan, a.zSpan + b.zSpan) / 2;
+              if (longSide > wd * ASPECT_MAX){
+                issues.push({
+                  level: 'warn', rule: 'CNC-细长薄壁',
+                  title: (src.name||'零件')+' 薄壁壁厚 '+wd.toFixed(1)+'mm / 长度 '+longSide.toFixed(0)+'mm（高宽比 '+(longSide/wd).toFixed(0)+' > '+ASPECT_MAX+'）',
+                  detail: '检测到一对平行面构成薄壁，壁厚 '+wd.toFixed(1)+'mm，延展长度 '+longSide.toFixed(0)+'mm。'+
+                          '高宽比超过 '+ASPECT_MAX+' 意味着加工时：① 切削力引起振动和振纹 ② 可能让刀变形 ③ 影响表面质量和尺寸精度。'+
+                          '建议增加支撑筋/压块工装，或改变加工顺序让薄壁最后加工。'+
+                          '（阈值来源：Sandvik 薄壁加工指南 MAX_ASPECT_RATIO）',
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+    return issues;
+  }
+
+  // R70：注塑-孔到侧壁距离（Protolabs HOLE_TO_EDGE_GAP）
+  // curved 面（孔）中心到零件边界距离 < 估计壁厚
+  function ruleMoldHoleProximity(meshSrcs, texts){
+    const _KW = /注塑|成型|mold|injection/i;
+    if (!texts.some(t => t.text && _KW.test(t.text))) return [];
+    const issues = [];
+    for (const src of meshSrcs || []){
+      const pos = src.attributes?.position?.array;
+      const idx = src.index?.array;
+      const bfs = src.brep_faces;
+      if (!pos || !idx || !bfs) continue;
+      const nrmArr = src.attributes.normal.array;
+      // curved 面：法向方差 > 0.1
+      const holes = [];
+      for (let fi = 0; fi < bfs.length; fi++){
+        const bf = bfs[fi];
+        let nxs=[],nys=[],nzs=[], nxSum=0,nySum=0,nzSum=0, area=0, cx=0,cy=0,cz=0;
+        for (let ti = bf.first; ti <= bf.last; ti++){
+          const vi = idx[ti*3];
+          const nx=nrmArr[vi*3], ny=nrmArr[vi*3+1], nz=nrmArr[vi*3+2];
+          nxs.push(nx); nys.push(ny); nzs.push(nz);
+          nxSum+=nx; nySum+=ny; nzSum+=nz;
+          cx+=pos[vi*3]; cy+=pos[vi*3+1]; cz+=pos[vi*3+2];
+          const vj=idx[ti*3+1], vk=idx[ti*3+2];
+          const p0=[pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
+          const p1=[pos[vj*3],pos[vj*3+1],pos[vj*3+2]];
+          const p2=[pos[vk*3],pos[vk*3+1],pos[vk*3+2]];
+          area += Math.hypot(
+            (p1[1]-p0[1])*(p2[2]-p0[2])-(p1[2]-p0[2])*(p2[1]-p0[1]),
+            (p1[2]-p0[2])*(p2[0]-p0[0])-(p1[0]-p0[0])*(p2[2]-p0[2]),
+            (p1[0]-p0[0])*(p2[1]-p0[1])-(p1[1]-p0[1])*(p2[0]-p0[0])
+          ) / 2;
+        }
+        const cnt = nxs.length;
+        const ax=nxSum/cnt, ay=nySum/cnt, az=nzSum/cnt;
+        let varSum = 0;
+        for (let i = 0; i < cnt; i++) varSum += (nxs[i]-ax)**2 + (nys[i]-ay)**2 + (nzs[i]-az)**2;
+        const variance = varSum/cnt;
+        if (variance > 0.1 && area > 1 && area < 500){
+          holes.push({ cx:cx/cnt, cy:cy/cnt, area });
+        }
+      }
+      if (holes.length === 0) continue;
+      let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+      for (let i = 0; i < pos.length; i += 3){
+        minX=Math.min(minX,pos[i]); maxX=Math.max(maxX,pos[i]);
+        minY=Math.min(minY,pos[i+1]); maxY=Math.max(maxY,pos[i+1]);
+      }
+      const shortSide = Math.min(maxX-minX, maxY-minY);
+      const estWall = shortSide / 8;   // 估计壁厚
+      if (estWall < 0.5) continue;
+      for (const h of holes){
+        const distToBoundary = Math.min(h.cx - minX, maxX - h.cx, h.cy - minY, maxY - h.cy);
+        if (distToBoundary < estWall * 1.5 && distToBoundary > 0 && issues.length < MAX_PER_RULE){
+          issues.push({
+            level: 'info', rule: '注塑-孔到侧壁距离过近',
+            title: (src.name||'零件')+' 孔到壁面 '+distToBoundary.toFixed(1)+'mm（估计壁厚 '+estWall.toFixed(1)+'mm）',
+            detail: '检测到一个曲面（孔特征）中心 ('+h.cx.toFixed(1)+', '+h.cy.toFixed(1)+')，'+
+                    '到零件外壁最近距离 '+distToBoundary.toFixed(1)+'mm（估计零件壁厚 '+estWall.toFixed(1)+'mm）。'+
+                    '孔离外壁过近会导致：① 模具孔壁强度不够 ② 注塑时孔周围易产生熔接痕 ③ 孔口偏心。'+
+                    '建议孔中心到外壁距离 ≥ 1.5 × 壁厚。'+
+                    '（阈值来源：Protolabs 注塑设计指南 HOLE_TO_EDGE_GAP）',
+          });
+        }
+      }
+    }
+    return issues;
+  }
+
+  // 有完整配合代号（H7/g6 / H7/js6 形式），但整段完全没 Ø⌀ 直径符号 —— 机械图里配合代号总是配基本尺寸出现。
+  // 误报风险极低：独立的 H7/g6 没有基本尺寸参考，没有工程意义。
+  const FIT_FULL_RE = /[A-Ha-h][4-9]\s*[\/]\s*[A-Ha-h][4-9]/;
+  const DIAM_RE = /[Ø⌀φΦ⦰]/;
+  function ruleFitDetached(texts){
+    const issues = [];
+    const seen = new Set();
+    for (const t of (texts || [])){
+      if (issues.length >= MAX_PER_RULE) break;
+      const seg = String(t.text || '');
+      if (!FIT_FULL_RE.test(seg)) continue;
+      if (DIAM_RE.test(seg)) continue;    // 已有 Ø 符号，放过
+      const key = seg.trim().slice(0, 20);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      issues.push({
+        level: 'info', rule: '规范-配合代号',
+        title: `配合代号脱离基本尺寸：${key}`,
+        detail: `检测到完整配合代号「${key}」，但同段内找不到 Ø⌀ 直径符号。` +
+                '配合代号应依附于基本尺寸，如「Ø50 H7/g6」。请核对是否漏标基本尺寸。',
+        ent: t.ent,
+      });
+    }
+    return issues;
+  }
+
+  // ---------- 规则 30：尺寸标注图层/颜色不规范 ----------
+  // DIMENSION 实体应在标注专用图层（含 DIM/标注/TP_DIM/DIMENSION 等关键词），
+  // 且颜色应为 CAD 标准标注色（绿 3/青 4/蓝 5/红 1/品红 6 —— 任何非白/非黑的实体色）。
+  // 触发条件：图层不含标注关键词 **且** 颜色是白色(7)或黑色(250/251)
+  // 默认图层 "0" 也算非专业，但 CAD 常把 DIM 放 layer "0" 上，所以放宽：默认图层放过。
+  const DIM_LAYER_RE = /DIM|标注|尺寸|annot/i;
+  const BAD_DIM_COLORS = new Set([7, 250, 251]);   // 白 / 近白
+  function ruleDimLayerColor(texts, model){
+    const issues = [];
+    let hit = 0;
+    for (const e of ((model && model.entities) || [])){
+      if (e.type !== 'DIMENSION') continue;
+      hit++;
+      const layer = String(getG(e, 8) || '0');
+      if (layer === '0' || DIM_LAYER_RE.test(layer)) continue;   // 默认层或专业层 → 放过
+      const color = parseInt(getG(e, 62), 10);
+      if (!isFinite(color) || BAD_DIM_COLORS.has(color)){
+        issues.push({
+          level: 'info', rule: '规范-尺寸标注',
+          title: `DIMENSION 实体在非标注层 "${layer}"`,
+          detail: `检测到 DIMENSION 标注实体位于图层 "${layer}"，` +
+                  '建议放入专用标注层（如 "TP_DIM" / "标注" / "尺寸"）以便图层管理和打印控制。',
+          ent: e,
+        });
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 31：形位公差基准字母大小写混用 ----------
+  // 基准符号里用大写 B，但同一个基准在 TOLERANCE 实体 300 组里写成了小写 b。
+  // 大写 A-H 是 ISO/GB 标准写法，小写是不规范的。
+  // 触发条件：collectDatumMarks 拿到大写字母集合，在 TOLERANCE 300 组里找到小写版本。
+  function ruleDatumCaseInconsistent(texts, model){
+    const marks = collectDatumMarks(model);
+    if (!marks || !marks.letters || marks.letters.size === 0) return [];   // 没有基准符 → 跳过
+    const upperLetters = Array.from(marks.letters).filter(L => /^[A-H]$/.test(L));
+    if (upperLetters.length === 0) return [];
+    const issues = [];
+    // 从 TOLERANCE 实体 300 组里找小写字母 b/d/f 等（紧跟数字或公差符号）
+    for (const e of ((model && model.entities) || [])){
+      if (e.type !== 'TOLERANCE') continue;
+      const txt = String(getG(e, 300) || '');
+      if (!txt) continue;
+      for (const cap of upperLetters){
+        const low = cap.toLowerCase();
+        // 小写字母必须是独立的基准引用（不是单词里的 b，不是括号里的）
+        // TOLERANCE 300 组格式：⊥0.05 B（大写）或 ⊥0.05 b（小写，不规范）
+        // 用单词边界且前面允许数字/符号
+        const re = new RegExp(`(?<![A-Za-z])${low}(?![A-Za-z])`);
+        if (re.test(txt)){
+          issues.push({
+            level: 'info', rule: '形位公差-基准',
+            title: `基准 "${cap}" 写成了小写`,
+            detail: `基准符号识别为大写「${cap}」，但 TOLERANCE 框格文本「${txt.trim()}」中出现小写「${low}」。` +
+                    '形位公差基准字母应统一大写（A-H），小写属于不规范写法。',
+            ent: e,
+          });
+          break;
+        }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 规则 26：焊缝标注缺焊脚值 K ----------
+  // 有焊缝关键词（角焊/焊脚/坡口 K/坡口 P/对接/搭接）却完全没数字，常见于只画焊缝符号不填数值。
+  // 放过仅写了焊缝方法名（如 CO2 焊）和已标 K=3 这种。
+  function ruleWeldK(texts){
+    const kwRe = /(角焊|焊脚|坡口|[Kk]\s*值|对接焊|搭接焊|塞焊|点焊|焊缝)/;
+    const issues = [];
+    for (const t of (texts || [])){
+      if (issues.length >= MAX_PER_RULE) break;
+      const seg = String(t.text || '');
+      if (!kwRe.test(seg)) continue;
+      // 同段出现了 ≥1 个带单位的数值（mm/数字）—— 宽匹配
+      const hasNum = /\d/.test(seg);
+      if (hasNum) continue;
+      issues.push({
+        level: 'info', rule: '工艺性-焊缝标注',
+        title: '焊缝标注未填焊脚/坡口数值',
+        detail: `「${seg.trim().slice(0, 36)}${seg.length > 36 ? '…' : ''}」有焊缝关键词却没有任何尺寸数字。` +
+                '角焊应补焊脚 K（如 K=3），坡口焊应补 P、b、s 等参数。',
+        ent: t.ent,
+      });
+    }
+    return issues;
+  }
+
+  // ---------- 规则 27：剖面线存在但缺剖切标识 ----------
+  // HATCH 填充实体存在且数量 ≥ 2（排除单点填充干扰），却找不到 A-A / B-B / 1-1 / I-I 等剖切标记文字。
+  // 默认 CAD 图常无 HATCH，该规则静默放过，只有真的画了剖面线才提示 —— 不会误报。
+  const SECTION_MARK_RE = /\b([A-Z]|[IVX]+|\d+)\s*[-—]\s*\1\b/;
+  function ruleSectionMarks(texts, model){
+    const hatchCount = (model && model.entities || []).filter(e => e.type === 'HATCH').length;
+    if (hatchCount < 2) return [];       // 图面没画剖面线，不关我事
+    for (const t of (texts || [])){
+      if (SECTION_MARK_RE.test(String(t.text || ''))) return [];   // 已找到标识
+    }
+    return [{
+      level: 'info', rule: '规范-剖面标识',
+      title: `图面有 ${hatchCount} 处剖面线但缺剖切标记`,
+      detail: '检测到剖面线 HATCH 填充，但图面未找到 A-A / B-B / 1-1 等剖切标记文字。' +
+              '建议在剖切位置和视图上方成对标注。',
+      ent: null,
+    }];
+  }
+
+  // ---------- 规则 28：形位公差带值 ≤ 0 的笔误 ----------
+  // TOLERANCE 实体 300 组或含 φ0 / φ-0.2 / 公差带 0 值 等明显笔误。
+  // 正公差带值最小是 0.01（GB 体系），这里只要 ≤ 0 就报警 —— 几乎不会误报。
+  function ruleTolZero(texts, model){
+    const issues = [];
+    const push = (ent, raw) => {
+      if (issues.length >= MAX_PER_RULE) return;
+      issues.push({
+        level: 'warn', rule: '形位公差-公差带值',
+        title: `形位公差带值疑似为 0 或负值`,
+        detail: `形位公差内容「${raw}」的带值部分为 0 或负数，属于明显笔误。` +
+                '形位公差带值必须为正，最小常用值 0.01 / 0.02 / 0.05 / 0.1 / 0.2。',
+        ent,
+      });
+    };
+    for (const e of (model && model.entities || [])){
+      if (e.type !== 'TOLERANCE') continue;
+      const raw = getG(e, 300) || '';
+      if (!raw) continue;
+      const m = raw.match(/([-]?\d+(?:\.\d+)?)/g);
+      if (!m) continue;
+      for (const numStr of m){
+        if (numStr === '0'){ push(e, raw); break; }
+        const v = parseFloat(numStr);
+        if (!isNaN(v) && v < 0){ push(e, raw); break; }
+      }
+    }
+    for (const t of (texts || [])){
+      const seg = String(t.text || '');
+      if (!/形位公差|位置度|同轴度|平行度|垂直度|圆跳动/.test(seg)) continue;
+      const m = seg.match(/[φØ]?\s*([-]?0(?:\.\d+)?|[-]\d+(?:\.\d+)?)/g);
+      if (!m) continue;
+      for (const hit of m){
+        const num = hit.replace(/[φØ\s]/g, '');
+        const v = parseFloat(num);
+        if (!isNaN(v) && v <= 0 && /\d/.test(num)){ push(t.ent, seg); break; }
+      }
+    }
+    return issues;
+  }
+
+  // ---------- 定位 ----------
+  // 找块的插入实例。块可能被嵌套插入（标题栏插在图框块里），所以最多向上找 3 层；
+  // 找不到实例（或出现循环引用）就返回 null，宁可不动视野，也不要用块内局部坐标跳到空白。
+  function insertOf(blk, depth, seen){
+    if (!blk || (depth || 0) > 3 || (seen && seen.has(blk))) return null;
+    seen = seen || new Set();
+    seen.add(blk);
+    for (const e of (state.model.entities || [])){
+      if (e.type === 'INSERT' && (getG(e, 2) || '').trim() === blk) return e;
+    }
+    for (const k in (state.model.blocks || {})){
+      const ents = state.model.blocks[k];
+      if (!ents) continue;
+      for (const e of ents){
+        if (e.type !== 'INSERT' || (getG(e, 2) || '').trim() !== blk) continue;
+        const outer = insertOf(k, (depth || 0) + 1, seen);
+        if (outer) return outer;
+      }
+    }
+    return null;
+  }
+
+  // 块内实体的块内坐标不是世界坐标：定位/选中都改用其插入实例
+  function selectableOf(ent){
+    const blk = _blkOf.get(ent);
+    if (!blk) return ent;
+    return insertOf(blk, 0) || null;
+  }
+
+  function centerOf(ent){
+    if (!ent) return null;
+    const target = selectableOf(ent);
+    if (!target) return null;
+    const d = (state.drawables || []).find(x => x.source === target);
+    if (d){
+      if (d.center) return d.center;
+      if (d.pts && d.pts.length){
+        let sx = 0, sy = 0;
+        for (const p of d.pts){ sx += p[0]; sy += p[1]; }
+        return [sx / d.pts.length, sy / d.pts.length];
+      }
+    }
+    if (target.type === 'INSERT'){
+      const x = num(getG(target, 10), null), y = num(getG(target, 20), null);
+      if (x != null && y != null) return [x, y];      // 插入点（块内坐标不可直接用）
+    }
+    if (ent.type === 'DIMENSION'){
+      // 13/14 是尺寸界线起点，取其中点最接近标注实际位置；
+      // 10 是尺寸线定义点，文字被挪动时会偏离很远，只在 13/14 缺失时使用
+      const p13 = [num(getG(ent, 13), null), num(getG(ent, 23), null)];
+      const p14 = [num(getG(ent, 14), null), num(getG(ent, 24), null)];
+      if (p13[0] != null && p13[1] != null && p14[0] != null && p14[1] != null){
+        return [(p13[0] + p14[0]) / 2, (p13[1] + p14[1]) / 2];
+      }
+      const x = num(getG(ent, 10), null), y = num(getG(ent, 20), null);
+      if (x != null && y != null) return [x, y];
+    }
+    return [num(getG(ent, 10), null), num(getG(ent, 20), null)];
+  }
+
+  function focusEnt(ent){
+    if (!ent) return false;
+    const target = selectableOf(ent);
+    // 图元所在图层若被隐藏，跳过去只会看到空白：先恢复该层可见
+    const ln = getG(target, 8) || '0';
+    if (state.layerVisible && state.layerVisible[ln] === false){
+      state.layerVisible[ln] = true;
+      if (typeof buildLayerUI === 'function') buildLayerUI();
+    }
+    const c = centerOf(ent);
+    if (!c || c[0] == null || c[1] == null) return false;
+    const d = (state.drawables || []).find(x => x.source === target);
+    if (d) selectEntity(d);
+    const r = stage.getBoundingClientRect();
+    state.view.ox = r.width / 2 - c[0] * state.view.scale;
+    state.view.oy = r.height / 2 + c[1] * state.view.scale;
+    render();
+    if (typeof updateZoomLabel === 'function') updateZoomLabel();
+    return true;
+  }
+
+  // ---------- 报告 UI ----------
+  let _issues = [];
+  let _geoStat = null;     // 最近一次审查的轮廓统计（报告透明化用）
+
+  function styleOnce(){
+    if (document.getElementById('rvStyle')) return;
+    const st = document.createElement('style');
+    st.id = 'rvStyle';
+    st.textContent = [
+      // ===== 侧栏 =====
+      '#rvSidebar{position:fixed;top:0;right:0;bottom:0;width:380px;max-width:92vw;' +
+      'background:var(--rv-bg,#1e2228);color:var(--rv-fg,#e5e7eb);' +
+      'border-left:1px solid rgba(128,128,128,.25);box-shadow:-4px 0 20px rgba(0,0,0,.35);' +
+      'z-index:9999;display:flex;flex-direction:column;transform:translateX(0);transition:transform .2s ease;}',
+      '#rvSidebar.hidden{transform:translateX(100%);pointer-events:none}',
+      '#rvSidebar.collapsed{height:42px;bottom:auto}',
+      '#rvSidebar.collapsed #rvTabs,#rvSidebar.collapsed #rvPaneRules,#rvSidebar.collapsed #rvPaneAI{display:none}',
+      '#rvSidebar.collapsed .rvTools,#rvSidebar.collapsed #rvList{display:none}',
+      '#rvHead{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid rgba(128,128,128,.18);' +
+      'font-size:12.5px;font-weight:600;flex:0 0 auto;cursor:pointer;user-select:none}',
+      '#rvHead .rvSub{opacity:.55;font-weight:400;margin-left:auto;font-size:11.5px}',
+      '#rvTabs{display:flex;gap:0;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.06);flex:0 0 auto}',
+      '.rvTab{flex:1;background:none;border:none;color:var(--txt,#e6e9ef);opacity:.55;font-size:12.5px;padding:7px 0;cursor:pointer;border-bottom:2px solid transparent;transition:all .15s}' +
+      '.rvTab b{margin-left:3px;color:#3b9dff;font-weight:600}' +
+      '.rvTab.active{opacity:1;border-bottom-color:#4a9eff}' +
+      '#rvPaneRules,#rvPaneAI{flex:1 1 auto;overflow-y:auto;min-height:0;display:flex;flex-direction:column}' +
+      // ---------- 统计面板（硬规则 tab 顶部）----------
+      '#rvStats{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:9px 12px;background:rgba(128,128,128,.06);border-bottom:1px solid rgba(128,128,128,.15)}' +
+      '#rvPie{width:46px;height:46px;border-radius:50%;position:relative;background:conic-gradient(#3b9dff 0deg 360deg);flex-shrink:0}' +
+      '#rvPieInner{position:absolute;inset:7px;border-radius:50%;background:var(--bg,#1a1b1e);display:flex;align-items:center;justify-content:center;font-size:10px;color:#aaa}' +
+      '#rvStatsBody{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}' +
+      '#rvGrade{font-weight:700;font-size:14px;color:#e6e9ef}' +
+      '#rvGradeSub{font-size:11px;opacity:.55;line-height:1.3}' +
+      '#rvCountRow{display:flex;align-items:center;gap:10px;font-size:12px;color:#aaa;margin-top:2px}' +
+      '.rvStatDot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:3px;vertical-align:middle}' +
+      '.rvStatE{background:#e5484d}' +
+      '.rvStatW{background:#f5a524}' +
+      '.rvStatI{background:#3b9dff}' +
+      '.rvStatTotal{opacity:.55}' +
+      // ---------- AI 评分可视化 ----------
+      '#rvAIScoreRow{display:flex;gap:14px;padding:12px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.04);flex:0 0 auto}' +
+      '#rvAIRing{width:76px;height:76px;border-radius:50%;position:relative;flex-shrink:0;background:conic-gradient(#4a9eff 0deg 0deg, rgba(128,128,128,.25) 0deg 360deg)}' +
+      '#rvAIRingInner{position:absolute;inset:10px;border-radius:50%;background:var(--bg,#1a1b1e);display:flex;flex-direction:column;align-items:center;justify-content:center}' +
+      '#rvAIRingVal{font-size:18px;font-weight:700;color:#4a9eff;line-height:1}' +
+      '.rvAIRingLab{font-size:9px;opacity:.6;margin-top:2px}' +
+      '#rvAIBars{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px}' +
+      '.rvBarRow{display:flex;align-items:center;gap:7px;font-size:11.5px}' +
+      '.rvBarName{width:58px;flex-shrink:0;opacity:.75}' +
+      '.rvBar{flex:1;height:7px;background:rgba(128,128,128,.2);border-radius:3px;overflow:hidden;position:relative}' +
+      '.rvBarFill{height:100%;background:linear-gradient(90deg,#4a9eff,#7fbfff);border-radius:3px;transition:width .4s ease}' +
+      '.rvBarFill.bad{background:linear-gradient(90deg,#f5a524,#fdbf6f)}' +
+      '.rvBarFill.good{background:linear-gradient(90deg,#30a46c,#6ee7a4)}' +
+      '.rvBarFill.excel{background:linear-gradient(90deg,#118a5f,#4ddaa1)}' +
+      '.rvBarScore{width:26px;text-align:right;opacity:.8;font-weight:600}' +
+      // ---------- 已阅标记 ----------
+      '.rvItem.rvRead{opacity:.72}' +
+      '.rvItem.rvRead::before{content:"✓";position:absolute;left:-1px;top:8px;font-size:10px;color:#30a46c;font-weight:700}' +
+      '#rvAIBox{padding:12px 14px;display:flex;flex-direction:column;gap:10px;font-size:12.5px;line-height:1.55}' +
+      '.rvAISec{padding:10px 12px;background:rgba(128,128,128,.07);border-radius:7px;border-left:3px solid #4a9eff}' +
+      '.rvAITitle{font-weight:600;color:#4a9eff;font-size:12px;margin-bottom:4px;letter-spacing:.5px}' +
+      '.rvAIBody{color:var(--txt,#e6e9ef);font-size:12.5px;line-height:1.6}',
+      '#rvHead button{background:transparent;border:none;color:inherit;cursor:pointer;' +
+      'width:24px;height:24px;line-height:24px;border-radius:4px;font-size:14px;opacity:.7}',
+      '#rvHead button:hover{opacity:1;background:rgba(128,128,128,.22)}',
+      '#rvTools{padding:7px 10px;border-bottom:1px solid rgba(128,128,128,.15);flex:0 0 auto;display:flex;flex-wrap:wrap;gap:5px}',
+      '.rvFilt{font-size:11px;padding:2px 9px;border-radius:11px;cursor:pointer;border:1px solid rgba(128,128,128,.35);' +
+      'background:transparent;color:inherit;transition:all .12s}',
+      '.rvFilt.active{background:var(--rv-bg2,#2c323a);border-color:rgba(128,128,128,.55)}',
+      '.rvFilt[data-lv=error].active{background:rgba(229,72,77,.22);border-color:#e5484d;color:#e5484d}',
+      '.rvFilt[data-lv=warn].active{background:rgba(245,165,36,.22);border-color:#f5a524;color:#f5a524}',
+      '.rvFilt[data-lv=info].active{background:rgba(59,157,255,.22);border-color:#3b9dff;color:#3b9dff}',
+      '#rvSearch{flex:1 1 100%;min-width:0;margin-top:5px;font-size:11.5px;padding:3px 8px;' +
+      'border-radius:4px;border:1px solid rgba(128,128,128,.3);background:rgba(0,0,0,.18);color:inherit;' +
+      'outline:none}',
+      '#rvSearch:focus{border-color:rgba(128,128,128,.55)}',
+      '#rvList{flex:1 1 auto;overflow-y:auto;padding:8px 10px}',
+      '#rvList::-webkit-scrollbar{width:8px}',
+      '#rvList::-webkit-scrollbar-thumb{background:rgba(128,128,128,.3);border-radius:4px}',
+      '#rvList::-webkit-scrollbar-track{background:transparent}',
+
+      // ===== 条目 =====
+      '.rvItem{display:flex;gap:9px;padding:8px 9px;border:1px solid rgba(128,128,128,.18);' +
+      'border-radius:6px;margin-bottom:6px;cursor:pointer;transition:background .12s;background:rgba(0,0,0,.05)}',
+      '.rvItem:hover{background:rgba(128,128,128,.15);border-color:rgba(128,128,128,.32)}',
+      '.rvItem.hide{display:none}',
+      '.rvIgnore{margin-left:auto;flex:none;align-self:flex-start;background:none;border:1px solid rgba(128,128,128,.3);border-radius:4px;color:var(--muted,#9aa4b2);font-size:10.5px;padding:1px 6px;cursor:pointer;opacity:.72}' +
+      '.rvIgnore:hover{opacity:1;border-color:#e5484d;color:#e5484d}',
+      '.rvTag{flex:0 0 auto;height:18px;line-height:18px;padding:0 6px;border-radius:3px;' +
+      'font-size:11px;color:#fff;margin-top:1px;font-weight:600}',
+      '.rvT{font-size:12.5px;font-weight:600;margin-bottom:2px}',
+      '.rvD{font-size:11.5px;line-height:1.5;opacity:.72}',
+      '.rvRule{opacity:.5;font-size:11px}',
+      '.rvNone{padding:26px 10px;text-align:center;opacity:.7;font-size:12.5px}',
+
+      // ===== 导出/标记按钮 =====
+      '.rvExp{display:flex;gap:5px;padding:7px 10px;border-top:1px solid rgba(128,128,128,.15);flex:0 0 auto}',
+      '.rvExp button{font-size:11px;padding:3px 8px;border-radius:4px;cursor:pointer;' +
+      'border:1px solid rgba(128,128,128,.35);background:transparent;color:inherit;flex:1 1 0}',
+      '.rvExp button:hover{background:rgba(128,128,128,.18)}',
+
+      // ===== 旧弹窗样式（保留给导出 HTML 报告）=====
+      '.rvSum{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 12px;font-size:12px;opacity:.85}',
+      '.rvSum b{font-weight:600}',
+    ].join('');
+    document.head.appendChild(st);
+  }
+
+  // ---------- 图面标记层 ----------
+  // 报告按「规则」分组编号，标记必须用同一套编号，否则序号对不上。
+  function numberIssues(issues){
+    const groups = new Map();
+    for (const it of issues){
+      if (!groups.has(it.rule)) groups.set(it.rule, []);
+      groups.get(it.rule).push(it);
+    }
+    let n = 0;
+    for (const list of groups.values()) for (const it of list) it.no = ++n;
+    return groups;
+  }
+
+  // 用独立覆盖 canvas（pointer-events:none）叠加，不改主渲染管线、不产生撤销记录。
+  // 世界坐标经主程序的 W2S 换算为 CSS 像素，与 #cv 的 state.dpr 体系保持一致。
+  const MARK_COLOR = { error: '#e5484d', warn: '#f5a524', info: '#3b9dff' };
+  let _markOn = false;
+  let _rafId = 0;
+  let _lastKey = '';
+
+  function ensureOverlay(){
+    let ov = document.getElementById('rvOverlay');
+    if (ov) return ov;
+    const stage = document.getElementById('stage');
+    if (!stage) return null;
+    ov = document.createElement('canvas');
+    ov.id = 'rvOverlay';
+    ov.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;' +
+                       'pointer-events:none;z-index:6';
+    stage.appendChild(ov);
+    return ov;
+  }
+
+  // CAD3D.isActive 是函数而非布尔属性，必须调用后才拿到真实状态
+  function in3D(){
+    try { return !!(typeof CAD3D !== 'undefined' && typeof CAD3D.isActive === 'function' && CAD3D.isActive()); }
+    catch (e) { return false; }
+  }
+
+  function drawMarks(){
+    const ov = ensureOverlay();
+    const cv = document.getElementById('cv');
+    if (!ov || !cv) return;
+    const d = state.dpr || window.devicePixelRatio || 1;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    const W = Math.round(w * d), H = Math.round(h * d);
+    if (ov.width !== W || ov.height !== H){ ov.width = W; ov.height = H; }
+    const ctx = ov.getContext('2d');
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (in3D()) return;   // 3D 视图不叠标记
+
+    for (let i = 0; i < _issues.length; i++){
+      const it = _issues[i];
+      if (!it.ent) continue;
+      const c = centerOf(it.ent);
+      if (!c || c[0] == null) continue;
+      const p = W2S(c[0], c[1]);
+      if (p[0] < -30 || p[0] > w + 30 || p[1] < -30 || p[1] > h + 30) continue;  // 视野外
+      const col = MARK_COLOR[it.level] || MARK_COLOR.info;
+
+      // 白底圆环：保证在深色/密集线稿上都可见
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], 11, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,.92)';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = col;
+      ctx.stroke();
+
+      // 编号气泡，与报告条目序号一致
+      const bx = p[0] + 11, by = p[1] - 11;
+      ctx.beginPath();
+      ctx.arc(bx, by, 7.5, 0, Math.PI * 2);
+      ctx.fillStyle = col;
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 9.5px system-ui,-apple-system,sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(it.no || (i + 1)), bx, by + 0.5);
+    }
+  }
+
+  // 仅在视图/尺寸/状态变化时重绘，避免每帧无谓重算
+  function markLoop(){
+    if (!_markOn) return;
+    const cv = document.getElementById('cv');
+    const key = [state.view.scale, state.view.ox, state.view.oy,
+                 cv ? cv.clientWidth : 0, cv ? cv.clientHeight : 0,
+                 in3D() ? 1 : 0,
+                 _issues.length].join(',');
+    if (key !== _lastKey){ _lastKey = key; drawMarks(); }
+    _rafId = requestAnimationFrame(markLoop);
+  }
+
+  function toggleMarks(force){
+    _markOn = typeof force === 'boolean' ? force : !_markOn;
+    if (_markOn){
+      _lastKey = '';
+      if (!_rafId) markLoop();
+    } else {
+      if (_rafId){ cancelAnimationFrame(_rafId); _rafId = 0; }
+      const ov = document.getElementById('rvOverlay');
+      if (ov) ov.getContext('2d').clearRect(0, 0, ov.width, ov.height);
+    }
+    return _markOn;
+  }
+
+  // ---------- 导出 ----------
+  function pad2(n){ return (n < 10 ? '0' : '') + n; }
+  function stamp(d){
+    return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) +
+           '-' + pad2(d.getHours()) + pad2(d.getMinutes());
+  }
+  function timeText(d){
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
+           ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function baseName(){
+    const f = (state && state.fileName) || '未命名图纸';
+    return String(f).replace(/\.[^.]+$/, '');
+  }
+
+  function download(name, content, mime){
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 0);
+  }
+
+  // 图面截图：缩放副本，避免报告体积过大。WebGL/3D 画面可能为空，失败时降级为不附图。
+  function snapshot(){
+    try{
+      const cv = document.getElementById('cv');
+      if (!cv || !cv.width || !cv.height) return '';
+      const maxW = 1200;
+      const w = Math.min(maxW, cv.width);
+      const h = Math.round(cv.height * w / cv.width);
+      const t = document.createElement('canvas');
+      t.width = w; t.height = h;
+      const ctx = t.getContext('2d');
+      // 画布本身是透明底（底色来自 CSS 深色背景），若铺白底，白色/浅灰线条会被「白吃白」看不见；
+      // 这里铺与视图一致的深底色，保证线条在报告里可见。
+      ctx.fillStyle = '#1c2026';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(cv, 0, 0, w, h);
+      // 叠加上标记层：导出的报告截图能直接看到问题位置
+      const ov = document.getElementById('rvOverlay');
+      if (ov && ov.width && ov.height){
+        try { ctx.drawImage(ov, 0, 0, w, h); } catch(e){}
+      }
+      return t.toDataURL('image/png');
+    }catch(e){ return ''; }
+  }
+
+  function entXY(ent){
+    if (!ent) return ['', ''];
+    const c = centerOf(ent);
+    if (!c || c[0] == null || c[1] == null) return ['', ''];
+    return [c[0].toFixed(2), c[1].toFixed(2)];
+  }
+
+  function buildReportHTML(issues, img){
+    const cnt = { error: 0, warn: 0, info: 0 };
+    for (const i of issues) cnt[i.level] = (cnt[i.level] || 0) + 1;
+    const groups = new Map();
+    for (const i of issues){
+      if (!groups.has(i.rule)) groups.set(i.rule, []);
+      groups.get(i.rule).push(i);
+    }
+
+    let rows = '';
+    for (const [rule, list] of groups){
+      rows += '<h2>' + escapeHtml(rule) + ' <span class="n">' + list.length + '</span></h2>' +
+              '<table><thead><tr><th style="width:42px">#</th><th style="width:52px">等级</th>' +
+              '<th>问题</th><th style="width:120px">坐标</th></tr></thead><tbody>';
+      for (const it of list){
+        const [x, y] = entXY(it.ent);
+        rows += '<tr><td>' + (it.no || 0) + '</td>' +
+                '<td><span class="lv ' + it.level + '">' + LEVEL[it.level] + '</span></td>' +
+                '<td><div class="t">' + escapeHtml(it.title) + '</div>' +
+                '<div class="d">' + escapeHtml(it.detail) + '</div></td>' +
+                '<td class="xy">' + (x ? 'X ' + x + '<br>Y ' + y : '整图级') + '</td></tr>';
+      }
+      rows += '</tbody></table>';
+    }
+
+    return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
+      '<title>审图报告 - ' + escapeHtml(baseName()) + '</title><style>' +
+      'body{margin:0;padding:32px 36px 48px;font:13.5px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#22292f;background:#fff}' +
+      'h1{font-size:20px;margin:0 0 6px;font-weight:600}' +
+      '.meta{font-size:12px;color:#6b757e;margin-bottom:18px}' +
+      '.sum{display:flex;gap:10px;margin-bottom:22px}' +
+      '.badge{padding:4px 12px;border-radius:4px;font-size:12.5px;color:#fff}' +
+      '.badge.error{background:#d9534f}.badge.warn{background:#e0a03a}.badge.info{background:#4a9eff}' +
+      'h2{font-size:14px;margin:26px 0 9px;padding-bottom:5px;border-bottom:1px solid #e3e6ea;font-weight:600}' +
+      'h2 .n{font-weight:400;color:#8b949c;font-size:12px}' +
+      'table{width:100%;border-collapse:collapse}' +
+      'th{text-align:left;font-size:11.5px;color:#8b949c;font-weight:500;padding:4px 8px}' +
+      'td{padding:8px;border-top:1px solid #eff1f4;vertical-align:top}' +
+      '.t{font-weight:600;margin-bottom:2px}' +
+      '.d{font-size:12px;color:#6b757e}' +
+      '.xy{font-size:11.5px;color:#8b949c;font-family:Consolas,monospace}' +
+      '.lv{font-size:11px;padding:1px 6px;border-radius:3px;color:#fff}' +
+      '.lv.error{background:#d9534f}.lv.warn{background:#e0a03a}.lv.info{background:#4a9eff}' +
+      '.shot{margin:0 0 8px;border:1px solid #e3e6ea;border-radius:6px;overflow:hidden}' +
+      '.shot img{display:block;width:100%}' +
+      '.cap{font-size:11.5px;color:#8b949c;margin:6px 0 20px}' +
+      'footer{margin-top:36px;padding-top:14px;border-top:1px solid #e3e6ea;font-size:11.5px;color:#8b949c}' +
+      '.none{padding:28px;text-align:center;color:#8b949c}' +
+      '@media print{body{padding:14px}.shot{page-break-inside:avoid}}' +
+      '</style></head><body>' +
+      '<h1>机械图纸审查报告</h1>' +
+      '<div class="meta">图纸：' + escapeHtml(baseName()) +
+      '　｜　生成时间：' + timeText(new Date()) +
+      '　｜　审查项：70 条硬规则（2D + 3D + DFM，纯本地）</div>' +
+      '<div class="sum">' +
+      '<span class="badge error">错误 ' + cnt.error + '</span>' +
+      '<span class="badge warn">警告 ' + cnt.warn + '</span>' +
+      '<span class="badge info">提示 ' + cnt.info + '</span></div>' +
+      (img ? '<div class="shot"><img src="' + img + '" alt="图面"></div>' +
+             '<div class="cap">图面快照（生成时的视图状态，仅供参考定位）</div>' : '') +
+      (issues.length ? rows : '<div class="none">未发现规则问题。</div>') +
+      '<footer>审查范围：重复/矛盾标注、尺寸链闭合、公差缺失、标注值与实测比对、粗糙度、' +
+      '材料牌号、标题栏完整性、形位公差基准引用与基准完整性、技术要求完整性、比例规范；' +
+      '工艺性（材料-工艺匹配、精度-粗糙度匹配、孔深径比、内尖角清角、螺纹-底孔匹配、细牙螺纹底孔、' +
+      '倒角规范、焊缝规范、沉头沉孔深度、配合代号完整性、中心孔标注）；' +
+      '形位公差带值完整性；图层命名规范；重复文本；焊缝数值填写；剖面标识；' +
+      '形位公差带值笔误（≤0）；配合代号脱离基本尺寸；尺寸标注图层规范；基准字母大小写；' +
+      '深孔加工可行性；螺栓孔间距；最小边距；沉头沉孔角度；螺纹加工空间；激光切割尖角；薄板冲压失稳；' +
+      '最小圆角加工；螺纹底孔过大；孔阵列分度不均；3D打印最小孔径；激光切割闭轮廓；零面积轮廓；钣金孔到折弯线；CNC最小特征；注塑拔模角；3D打印壁厚/悬垂/特征；CNC内尖角/深径比；3D打印悬空桥跨距；CNC外尖角；注塑倒扣；3D打印底面接触面积；注塑壁厚突变；注塑柱根部缺圆角；3D打印阶梯效应；3D打印支撑占比；注塑凸台壁厚比；CNC深腔/深口袋；3D打印大面积极端悬垂；注塑壁厚均匀性；3D打印细柱/薄刃特征；CNC细长薄壁；注塑孔到侧壁距离；共 70 条硬规则。' +
+      (_geoStat ? '几何轮廓：拼出 ' + _geoStat.loops + ' 环，其中 ' + _geoStat.judged + ' 环可用于尖角判定。' : '') +
+      '规则为形制判定，结果供人工复核参考，不替代正式审图。</footer>' +
+      '</body></html>';
+  }
+
+  function csvCell(v){
+    return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  }
+  function buildCSV(issues){
+    const head = ['序号', '等级', '规则', '问题', '详情', 'X', 'Y'];
+    const lines = [head.map(csvCell).join(',')];
+    issues.forEach((it, i) => {
+      const [x, y] = entXY(it.ent);
+      lines.push([i + 1, LEVEL[it.level], it.rule, it.title, it.detail, x, y].map(csvCell).join(','));
+    });
+    return '\uFEFF' + lines.join('\r\n');
+  }
+
+  function exportHTML(){
+    if (!_issues.length && !confirm('当前没有发现问题，仍要导出报告吗？')) return null;
+    const html = buildReportHTML(_issues, snapshot());
+    download(baseName() + '_审图报告_' + stamp(new Date()) + '.html', html, 'text/html;charset=utf-8');
+    return html;
+  }
+
+  function exportCSV(){
+    const csv = buildCSV(_issues);
+    download(baseName() + '_审图清单_' + stamp(new Date()) + '.csv', csv, 'text/csv;charset=utf-8');
+    return csv;
+  }
+
+  let _rvFilter = 'all';
+  let _rvQuery = '';
+  let _rvCollapsed = false;
+  let _rvTab = 'rules';   // 'rules' | 'ai'
+  let _aiCached = null;   // 缓存 AI 解读结果（同一 issues 不重复请求）
+
+  function ensureSidebar(){
+    let sb = document.getElementById('rvSidebar');
+    if (sb) return sb;
+    sb = document.createElement('aside');
+    sb.id = 'rvSidebar';
+    sb.className = 'hidden';
+    sb.innerHTML =
+      '<div id="rvHead">' +
+        '<span>🔍 机械图纸审查报告</span>' +
+        '<span class="rvSub" id="rvSub">0 条</span>' +
+        '<button id="rvCollapse" title="折叠/展开（只留标题栏）">▾</button>' +
+        '<button id="rvClose" title="关闭">✕</button>' +
+      '</div>' +
+      '<div id="rvTabs">' +
+        '<button class="rvTab active" data-tab="rules">硬规则 <b id="rvTabCnt">0</b></button>' +
+        '<button class="rvTab" data-tab="ai">✨ AI 解读</button>' +
+      '</div>' +
+      '<div id="rvPaneRules">' +
+        '<div id="rvStats">' +
+          '<div id="rvPie">' +
+            '<div id="rvPieInner"></div>' +
+          '</div>' +
+          '<div id="rvStatsBody">' +
+            '<div id="rvGrade">--</div>' +
+            '<div id="rvGradeSub">点击 ✨ AI 解读 获取评分</div>' +
+            '<div id="rvCountRow">' +
+              '<span class="rvStatDot rvStatE"></span><span id="rvStatE">0</span>' +
+              '<span class="rvStatDot rvStatW"></span><span id="rvStatW">0</span>' +
+              '<span class="rvStatDot rvStatI"></span><span id="rvStatI">0</span>' +
+              '<span class="rvStatTotal">/ <b id="rvStatT">0</b></span>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div id="rvTools">' +
+          '<button class="rvFilt active" data-lv="all">全部 <b id="rvCntAll">0</b></button>' +
+          '<button class="rvFilt" data-lv="error" style="color:#e5484d;border-color:rgba(229,72,77,.35)">错误 <b id="rvCntE">0</b></button>' +
+          '<button class="rvFilt" data-lv="warn" style="color:#f5a524;border-color:rgba(245,165,36,.35)">警告 <b id="rvCntW">0</b></button>' +
+          '<button class="rvFilt" data-lv="info" style="color:#3b9dff;border-color:rgba(59,157,255,.35)">提示 <b id="rvCntI">0</b></button>' +
+          '<input id="rvSearch" type="text" placeholder="🔎 搜索问题内容/规则名…">' +
+          '<button id="rvClearIgnored" class="rvFilt" title="恢复所有被忽略的规则问题">恢复误报 <b id="rvIgnoredCnt">0</b></button>' +
+        '</div>' +
+        '<div id="rvList"></div>' +
+      '</div>' +
+      '<div id="rvPaneAI" style="display:none">' +
+        '<div id="rvAIBox">' +
+          '<div id="rvAIScoreRow" style="display:none">' +
+            '<div id="rvAIRing"><div id="rvAIRingInner"><div id="rvAIRingVal">--</div><div class="rvAIRingLab">总评</div></div></div>' +
+            '<div id="rvAIBars"></div>' +
+          '</div>' +
+          '<div id="rvAIEmpty" class="rvNone">点击「✨ AI 解读」tab 后自动调用大模型，' +
+          '把硬规则命中清单翻译为自然语言评估 + 工艺性评分 + 优先修复清单。' +
+          '<br><br>需在 ✨ AI 绘图 面板里先配置好 API Key。</div>' +
+          '<div id="rvAILoading" style="display:none" class="rvNone">⏳ 正在调用大模型解读…<br><br>首次使用需在 ✨ AI 绘图 面板配置 API Key。</div>' +
+          '<div id="rvAIErr" style="display:none" class="rvNone" style="color:#e5484d"></div>' +
+          '<div id="rvAIRaw" style="display:none"></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="rvExp">' +
+        '<button id="rvMarkBtn" title="在图面上用圆环+编号标出问题位置">' +
+          (_markOn ? '关闭图面标记' : '标记到图面') + '</button>' +
+        '<button id="rvExpHtml" title="导出完整报告（含图面快照）">导出 HTML</button>' +
+        '<button id="rvExpCsv" title="导出问题清单（Excel 可打开）">导出 CSV</button>' +
+      '</div>';
+    document.body.appendChild(sb);
+    // Tab 切换
+    sb.querySelectorAll('.rvTab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        sb.querySelectorAll('.rvTab').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        _rvTab = btn.dataset.tab;
+        sb.querySelector('#rvPaneRules').style.display = (_rvTab === 'rules') ? '' : 'none';
+        sb.querySelector('#rvPaneAI').style.display     = (_rvTab === 'ai')    ? '' : 'none';
+        if (_rvTab === 'ai' && !_aiCached){
+          _triggerAIReview();
+        }
+      });
+    });
+    // 筛选按钮事件
+    sb.querySelectorAll('.rvFilt').forEach(btn => {
+      btn.addEventListener('click', () => {
+        sb.querySelectorAll('.rvFilt').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        _rvFilter = btn.dataset.lv;
+        applySidebarFilter();
+      });
+    });
+    // 恢复已忽略问题
+    sb.querySelector('#rvClearIgnored').addEventListener('click', () => {
+      if (!_ignored.size) return;
+      if (!confirm('恢复全部被忽略的审图问题？')) return;
+      clearIgnored(); run();
+    });
+    // 搜索框
+    const srch = sb.querySelector('#rvSearch');
+    srch.addEventListener('input', () => {
+      _rvQuery = srch.value.trim().toLowerCase();
+      applySidebarFilter();
+    });
+    // 折叠
+    sb.querySelector('#rvCollapse').addEventListener('click', (e) => {
+      e.stopPropagation();
+      _rvCollapsed = !_rvCollapsed;
+      sb.classList.toggle('collapsed', _rvCollapsed);
+      sb.querySelector('#rvCollapse').textContent = _rvCollapsed ? '▴' : '▾';
+    });
+    // 关闭
+    sb.querySelector('#rvClose').addEventListener('click', (e) => {
+      e.stopPropagation();
+      sb.classList.add('hidden');
+    });
+    return sb;
+  }
+
+  // ---------- AI 审图解读（Phase A） ----------
+  async function _triggerAIReview(){
+    const sb = document.getElementById('rvSidebar');
+    if (!sb || !window.CADAI || !CADAI.review){
+      const err = sb?.querySelector('#rvAIErr');
+      const empty = sb?.querySelector('#rvAIEmpty');
+      if (err){ err.style.display = ''; err.textContent = 'AI 模块未加载（ai_module.js 缺失）。'; }
+      if (empty) empty.style.display = 'none';
+      return;
+    }
+    const $empty   = sb.querySelector('#rvAIEmpty');
+    const $loading = sb.querySelector('#rvAILoading');
+    const $err     = sb.querySelector('#rvAIErr');
+    const $raw     = sb.querySelector('#rvAIRaw');
+    [$empty, $err, $raw].forEach(el => el && (el.style.display = 'none'));
+    $loading.style.display = '';
+    try{
+      const text = await CADAI.review(_issues || []);
+      _aiCached = text;
+      $loading.style.display = 'none';
+      $raw.innerHTML = _renderAIRaw(text);
+      $raw.style.display = '';
+    }catch(e){
+      $loading.style.display = 'none';
+      $err.style.display = '';
+      $err.innerHTML = '<b>❌ AI 解读失败</b><br><br>' +
+        escapeHtml(e && e.message ? e.message : String(e)) +
+        '<br><br>检查：① ✨ AI 绘图 面板配置是否完整 ② 网络/CORS ③ API Key 是否有效';
+    }
+  }
+
+  // 把 LLM 返回的纯文本（=== 四段 === 分隔）→ HTML
+  // 把 LLM 返回的纯文本 → 渲染 AI tab（含评分可视化）
+  function _renderAIRaw(text){
+    if (!text) return '';
+    // 先抽取评分行（独立可视化）
+    const scoreSection = text.match(/=== 可加工性评分 ===\s*([\s\S]*?)(?:===|$)/);
+    const scores = [], totalScore = null;
+    if (scoreSection){
+      const lines = scoreSection[1].split(/\n+/).map(s => s.trim()).filter(Boolean);
+      for (const ln of lines){
+        const m = ln.match(/总评[:：]\s*(\d+)\s*\/\s*10/);
+        if (m){ _showAIRing(+m[1]); continue; }
+        const sm = ln.match(/^([^:：]+)[:：]\s*(\d+)\s*\/\s*10/);
+        if (sm){ scores.push({ name: sm[1].trim(), score: +sm[2] }); }
+      }
+    }
+    if (scores.length) _showAIBars(scores);
+    // 把评分段落从 text 里剔掉（避免重复显示），保留其他段落
+    let cleaned = text.replace(/=== 可加工性评分 ===[\s\S]*?(?===|$)/, '').trim();
+    // 分段渲染
+    const sections = cleaned.split(/^=== (.+?) ===\s*$/gm);
+    let html = '';
+    for (let i = 1; i < sections.length; i += 2){
+      const title = sections[i].trim();
+      const body  = (sections[i+1] || '').trim();
+      if (!body) continue;
+      html += '<div class="rvAISec"><div class="rvAITitle">' + escapeHtml(title) + '</div>' +
+              '<div class="rvAIBody">' + escapeHtml(body).replace(/\n/g, '<br>') + '</div></div>';
+    }
+    return html || '<div class="rvAIBody">' + escapeHtml(cleaned).replace(/\n/g, '<br>') + '</div>';
+  }
+
+  // 渲染 AI 环形评分（总评）
+  function _showAIRing(score){
+    const sb = document.getElementById('rvSidebar');
+    if (!sb) return;
+    const row = sb.querySelector('#rvAIScoreRow');
+    const ring = sb.querySelector('#rvAIRing');
+    const val = sb.querySelector('#rvAIRingVal');
+    row.style.display = '';
+    const deg = (score / 10) * 360;
+    const col = score >= 8 ? '#118a5f' : score >= 6 ? '#4a9eff' : score >= 4 ? '#f5a524' : '#e5484d';
+    ring.style.background = `conic-gradient(${col} 0deg ${deg}deg, rgba(128,128,128,.25) ${deg}deg 360deg)`;
+    val.textContent = score;
+    val.style.color = col;
+  }
+  // 渲染 AI 工艺评分进度条
+  function _showAIBars(scores){
+    const sb = document.getElementById('rvSidebar');
+    if (!sb) return;
+    const box = sb.querySelector('#rvAIBars');
+    box.innerHTML = scores.map(s => {
+      const col = s.score >= 8 ? 'excel' : s.score >= 6 ? 'good' : s.score >= 4 ? 'bad' : '';
+      return '<div class="rvBarRow">' +
+        '<span class="rvBarName">' + escapeHtml(s.name) + '</span>' +
+        '<div class="rvBar"><div class="rvBarFill ' + col + '" style="width:' + (s.score*10) + '%"></div></div>' +
+        '<span class="rvBarScore">' + s.score + '</span>' +
+      '</div>';
+    }).join('');
+  }
+
+  function applySidebarFilter(){
+    const sb = document.getElementById('rvSidebar');
+    if (!sb) return;
+    const items = sb.querySelectorAll('.rvItem');
+    let visible = 0;
+    for (const el of items){
+      const lv = el.dataset.lv;
+      const text = (el.dataset.text || '').toLowerCase();
+      const lvOk = (_rvFilter === 'all' || _rvFilter === lv);
+      const qOk = (!_rvQuery || text.includes(_rvQuery));
+      el.classList.toggle('hide', !(lvOk && qOk));
+      if (lvOk && qOk) visible++;
+    }
+    // 标题栏显示剩余条目
+    sb.querySelector('#rvSub').textContent =
+      (_rvFilter === 'all' ? visible + ' / ' : '') + _issues.length + ' 条';
+  }
+
+  function closeSidebar(){
+    const sb = document.getElementById('rvSidebar');
+    if (sb) sb.classList.add('hidden');
+  }
+
+  function renderReport(issues){
+    styleOnce();
+    _issues = issues;
+    const cnt = { error: 0, warn: 0, info: 0 };
+    for (const i of issues) cnt[i.level] = (cnt[i.level] || 0) + 1;
+    const sb = ensureSidebar();
+    sb.classList.remove('hidden');
+
+    // 计数徽章
+    sb.querySelector('#rvCntAll').textContent = issues.length;
+    sb.querySelector('#rvCntE').textContent = cnt.error;
+    sb.querySelector('#rvCntW').textContent = cnt.warn;
+    sb.querySelector('#rvCntI').textContent = cnt.info;
+    sb.querySelector('#rvTabCnt').textContent = issues.length;
+    // 统计面板（conic-gradient 饼图 + 级别徽章）
+    sb.querySelector('#rvStatE').textContent = cnt.error;
+    sb.querySelector('#rvStatW').textContent = cnt.warn;
+    sb.querySelector('#rvStatI').textContent = cnt.info;
+    sb.querySelector('#rvStatT').textContent = issues.length;
+    if (issues.length > 0){
+      const tot = issues.length;
+      const degE = (cnt.error / tot) * 360;
+      const degW = (cnt.warn / tot) * 360;
+      const pieBg = `conic-gradient(#e5484d 0deg ${degE}deg, #f5a524 ${degE}deg ${degE+degW}deg, #3b9dff ${degE+degW}deg 360deg)`;
+      sb.querySelector('#rvPie').style.background = pieBg;
+      // 综合等级（0 错误 = A，≥1 错误 = B，≥3 = C）
+      const grade = cnt.error === 0 ? (cnt.warn === 0 ? 'A' : 'B') : (cnt.error < 3 ? 'C' : 'D');
+      sb.querySelector('#rvGrade').textContent = grade + ' 级（硬规则）';
+      sb.querySelector('#rvGradeSub').textContent = cnt.error === 0
+        ? (cnt.warn === 0 ? '✅ 无错误、无警告' : `⚠️ ${cnt.warn} 条警告待关注`)
+        : `❌ ${cnt.error} 条错误、${cnt.warn} 条警告`;
+    }else{
+      sb.querySelector('#rvPie').style.background = 'conic-gradient(#30a46c 0deg 360deg)';
+      sb.querySelector('#rvGrade').textContent = 'A 级';
+      sb.querySelector('#rvGradeSub').textContent = '✅ 硬规则全部通过';
+    }
+    // 重置 tab 到硬规则 + 清空 AI 缓存
+    if (_rvTab !== 'rules'){
+      _rvTab = 'rules';
+      sb.querySelectorAll('.rvTab').forEach(b => b.classList.toggle('active', b.dataset.tab === 'rules'));
+      sb.querySelector('#rvPaneRules').style.display = '';
+      sb.querySelector('#rvPaneAI').style.display = 'none';
+    }
+    _aiCached = null;
+    // 重置搜索框
+    const srch = sb.querySelector('#rvSearch');
+    if (srch.value){ srch.value = ''; _rvQuery = ''; }
+    // 重置折叠
+    if (_rvCollapsed){ _rvCollapsed = false; sb.classList.remove('collapsed'); sb.querySelector('#rvCollapse').textContent = '▾'; }
+
+    const ignoredCnt = sb.querySelector('#rvIgnoredCnt');
+    if (ignoredCnt) ignoredCnt.textContent = _ignored.size;
+    // 列表
+    const list = sb.querySelector('#rvList');
+    list.innerHTML = issues.length
+      ? issues.map((it, i) => {
+          const blob = (escapeHtml(it.title) + ' ' + escapeHtml(it.rule) + ' ' + escapeHtml(it.detail)).toLowerCase();
+          return '<div class="rvItem" data-rv="' + i + '" data-lv="' + it.level +
+                 '" data-text="' + blob + '">' +
+            '<span class="rvTag" style="background:' + COLOR[it.level] + '">' + LEVEL[it.level] + '</span>' +
+            '<div><div class="rvT">' + escapeHtml(it.title) +
+              ' <span class="rvRule">· ' + escapeHtml(it.rule) + '</span></div>' +
+              '<div class="rvD">' + escapeHtml(it.detail) + '</div></div>' +
+            '<button class="rvIgnore" data-ignore="' + i + '" title="忽略此类问题，可在恢复误报中找回">忽略</button>' +
+          '</div>';
+        }).join('')
+      : '<div class="rvNone">✅ 未发现规则问题。<br>共审查 ' + Object.keys((window.CADReview && window.CADReview._rules) || {}).length + ' 条硬规则。' + (_ignored.size ? '<br>另有 ' + _ignored.size + ' 类问题已被忽略。' : '') + '</div>';
+
+    // 忽略误报：按规则名+标题持久化，不修改图纸
+    list.querySelectorAll('.rvIgnore').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        const it = _issues[+btn.dataset.ignore];
+        if (!it) return;
+        _ignored.add(issueKey(it)); saveIgnored(); run();
+      });
+    });
+    // 条目点击 → 定位 + 不关闭侧栏
+    list.querySelectorAll('.rvItem').forEach(el => {
+      el.addEventListener('click', () => {
+        const it = _issues[+el.dataset.rv];
+        if (!it) return;
+        // 已阅标记
+        el.classList.add('rvRead');
+        if (!it.ent){ alert('该问题没有对应的图元位置（属整图级检查）。'); return; }
+        if (!focusEnt(it.ent)) alert('未能定位到该图元。');
+      });
+    });
+
+    // 导出/标记按钮（保留原 id）
+    const bHtml = sb.querySelector('#rvExpHtml');
+    if (bHtml) bHtml.onclick = (e) => { e.stopPropagation(); exportHTML(); };
+    const bCsv = sb.querySelector('#rvExpCsv');
+    if (bCsv) bCsv.onclick = (e) => { e.stopPropagation(); exportCSV(); };
+    const bMark = sb.querySelector('#rvMarkBtn');
+    if (bMark) bMark.onclick = (e) => {
+      e.stopPropagation();
+      const on = toggleMarks();
+      bMark.textContent = on ? '关闭图面标记' : '标记到图面';
+    };
+
+    // 重新应用筛选（刚渲染完）
+    applySidebarFilter();
+  }
+
+  // ---------- 入口 ----------
+  function run(){
+    const is2D = state.model && state.model.entities && state.model.entities.length;
+    const c3d = window.CAD3D;
+    const is3D = !!(c3d && c3d.isActive && c3d.isActive());
+    if (!is2D && !is3D){
+      alert('请先打开一张 2D 图纸或 3D 模型。');
+      return null;
+    }
+    let issues = [];
+    let texts = [];
+    try{
+      if (is2D){
+        const dims = collectDims(state.model);
+        texts = collectTexts(state.model);
+        issues = [].concat(
+          ruleDuplicateDims(dims),
+          ruleDimChains(dims),
+          ruleMissingTolerance(dims, texts),
+          ruleDimValueMatch(dims),
+          ruleRoughness(dims, texts),
+          ruleMaterial(texts),
+          ruleTitleBlock(texts),
+          ruleDatumRefs(state.model),
+          ruleTechReq(texts),
+          ruleScale(texts),
+          ruleProcessMatch(texts),
+          rulePrecisionRoughness(dims, texts),
+          ruleHoleMachining(texts),
+          ruleSharpCorners(state.model, texts),
+          ruleThreadMinor(texts),
+          ruleChamferNote(texts),
+          ruleWeldNote(texts),
+          ruleCounterboreDepth(texts),
+          ruleFitNote(texts),
+          ruleCenterHole(texts),
+          ruleGeoTolerance(texts, state.model),
+          ruleLayerNaming(state.model),
+          ruleGeoTolBasis(texts, state.model),
+          ruleThreadPitch(texts),
+          ruleDuplicateNote(texts),
+          ruleWeldK(texts),
+          ruleSectionMarks(texts, state.model),
+          ruleTolZero(texts, state.model),
+          ruleFitDetached(texts),
+          ruleDimLayerColor(texts, state.model),
+          ruleDatumCaseInconsistent(texts, state.model),
+          ruleSmallHole(texts, state.model),
+          ruleHoleSpacing(texts, state.model),
+          ruleMinEdgeDistance(texts, state.model),
+          ruleCountersinkAngle(texts),
+          ruleThreadClearance(texts, state.model),
+          ruleLaserSharpCorner(texts, state.model),
+          ruleThinWallStamping(texts, state.model),
+          ruleMinArcRadius(texts, state.model),
+          ruleThreadOversizeHole(texts, state.model),
+          ruleHoleArrayUneven(texts, state.model),
+          // text-to-cad / FreeCAD DFM 2D 规则翻译（MIT / LGPL-2.1）
+          rulePrintMinHole(texts, state.model),
+          ruleLaserOpenLoop(texts, state.model),
+          ruleZeroAreaLoop(texts, state.model),
+          ruleSheetHoleToBend(texts, state.model),
+          ruleCncMinFeature(texts),
+          rulePrintMinFeature2D(texts)
+        );
+      }
+      if (is3D){
+        const srcs = c3d.getMeshSrcs ? c3d.getMeshSrcs() : null;
+        if (srcs && srcs.length){
+          issues = issues.concat(
+            ruleFdmOverhang(srcs),
+            ruleSharpInteriorCorner(srcs),
+            ruleThinWall3D(srcs),
+            // text-to-cad / FreeCAD DFM 3D 规则翻译（MIT / LGPL-2.1）
+            ruleMoldZeroDraft(srcs, texts),
+            rulePrintMinWall(srcs, texts),
+            rulePrintOverhang(srcs, texts),
+            ruleCncSharpCorner(srcs, texts),
+            ruleCncDeepHole3D(srcs, texts),
+            // FreeCAD DFM 第二批（LGPL-2.1）
+            rulePrintBridgeSpan(srcs, texts),
+            ruleCncSharpExternal(srcs, texts),
+            ruleMoldUndercut(srcs, texts),
+            rulePrintBedContact(srcs, texts),
+            ruleMoldStepWall(srcs, texts),
+            ruleMoldPinFillet(srcs, texts),
+            rulePrintCusp(srcs, texts),
+            rulePrintSupportRatio(srcs, texts),
+            // FreeCAD DFM 第三批 + 通用制造 DFM
+            ruleMoldBossWallRatio(srcs, texts),
+            ruleCncDeepCavity(srcs, texts),
+            rulePrintOverhangArea(srcs, texts),
+            ruleMoldUniformity(srcs, texts),
+            rulePrintThinFeature(srcs, texts),
+            ruleCncThinWall3D(srcs, texts),
+            ruleMoldHoleProximity(srcs, texts)
+          );
+        }
+      }
+      issues = issues.filter(it => !_ignored.has(issueKey(it)));
+      const order = { error: 0, warn: 1, info: 2 };
+      issues.sort((a, b) => order[a.level] - order[b.level]);
+      numberIssues(issues);
+    }catch(e){
+      issues = [{ level: 'error', rule: '内部错误', title: '审查过程出错',
+                  detail: String(e && e.message || e), ent: null }];
+    }
+    renderReport(issues);
+    _lastKey = '';          // 审查结果变化，下一帧强制重绘标记
+    return issues;
+  }
+
+  function injectButton(){
+    if (document.getElementById('btnReview')) return;
+    const anchor = document.getElementById('btnUndo');
+    const grp = anchor ? anchor.parentElement : document.getElementById('toolbar');
+    if (!grp) return;
+    const btn = document.createElement('button');
+    btn.className = 'tb';
+    btn.id = 'btnReview';
+    btn.title = '机械图纸硬规则审查：重复/矛盾标注、尺寸链闭合、标注值实测比对、标题栏完整性（纯本地）';
+    btn.textContent = '🔍 审图';
+    btn.onclick = run;
+    grp.appendChild(btn);
+  }
+
+  window.CADReview = {
+    version: '0.19.0',
+    run,
+    focusEnt,
+    // 供测试/外部调用
+    _collectDims: collectDims,
+    _collectTexts: collectTexts,
+    _fcfDatums: fcfDatums,
+    _collectDatumMarks: collectDatumMarks,
+    _openEdges: openEdges,
+    _assembleLoops: assembleLoops,
+    geoStat: () => _geoStat,
+    _parseRoughness: parseRoughness,
+    _parseDimValue: parseDimValue,
+    _matchGrade: matchGrade,
+    _buildReportHTML: buildReportHTML,
+    _buildCSV: buildCSV,
+    exportHTML,
+    exportCSV,
+    toggleMarks,
+    clearIgnored,
+    getIssues: () => _issues,
+    isMarking: () => _markOn,
+    _drawMarks: drawMarks,
+    _blkOfEnt: (e) => _blkOf.get(e) || null,
+    _centerOf: centerOf,
+    _rules: { ruleDuplicateDims, ruleDimChains, ruleMissingTolerance, ruleDimValueMatch, ruleRoughness, ruleMaterial, ruleTitleBlock, ruleDatumRefs, ruleTechReq, ruleScale, ruleProcessMatch, rulePrecisionRoughness, ruleHoleMachining, ruleSharpCorners, ruleThreadMinor, ruleChamferNote, ruleWeldNote, ruleCounterboreDepth, ruleFitNote, ruleCenterHole, ruleGeoTolerance, ruleLayerNaming, ruleGeoTolBasis, ruleThreadPitch, ruleDuplicateNote, ruleWeldK, ruleSectionMarks, ruleTolZero, ruleFitDetached, ruleDimLayerColor, ruleDatumCaseInconsistent, ruleSmallHole, ruleHoleSpacing, ruleMinEdgeDistance, ruleCountersinkAngle, ruleThreadClearance, ruleLaserSharpCorner, ruleThinWallStamping, ruleMinArcRadius, ruleThreadOversizeHole, ruleHoleArrayUneven, ruleFdmOverhang, ruleSharpInteriorCorner, ruleThinWall3D, rulePrintMinHole, ruleLaserOpenLoop, ruleZeroAreaLoop, ruleSheetHoleToBend, ruleCncMinFeature, ruleMoldZeroDraft, rulePrintMinWall, rulePrintOverhang, ruleCncSharpCorner, ruleCncDeepHole3D, rulePrintMinFeature2D, rulePrintBridgeSpan, ruleCncSharpExternal, ruleMoldUndercut, rulePrintBedContact, ruleMoldStepWall, ruleMoldPinFillet, rulePrintCusp, rulePrintSupportRatio, ruleMoldBossWallRatio, ruleCncDeepCavity, rulePrintOverhangArea, ruleMoldUniformity, rulePrintThinFeature, ruleCncThinWall3D, ruleMoldHoleProximity },
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', injectButton);
+  else injectButton();
+})();

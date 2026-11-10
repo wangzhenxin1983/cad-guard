@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-page-node-id="lt5H9IgJnrFxPY17BaZk8W">
+<head data-page-node-id="xIErlJB0HosXfgP2aFaVeh">
+<meta charset="UTF-8" data-page-node-id="wf7gPsUqwtOHaONsHksAHK">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" data-page-node-id="VMYtleSdGsTSBa4BWk4ZOA">
+<meta name="cad-viewer-version" content="1.3.0" data-page-node-id="v130version">
+<meta name="cad-viewer-build" content="__BUILD_TIME__" data-page-node-id="v130build">
+<title>CAD 全能编辑器（2D+3D）V1.3.0</title>
+<style>
+  :root{
+    --bg:#1a1d23; --panel:#22272e; --panel2:#2b313a; --line:#3a414c;
+    --txt:#e6e9ef; --muted:#9aa4b2; --accent:#4a9eff; --accent2:#ff9d3c;
+    --danger:#ff5d5d; --ok:#3ddc84;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif; font-size:13px;}
+  #app{display:flex; flex-direction:column; height:100%;}
+  /* 顶部工具栏 */
+  #toolbar{display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:6px 8px;
+    background:var(--panel); border-bottom:1px solid var(--line);}
+  #toolbar .grp{display:flex; gap:4px; align-items:center; padding-right:8px; margin-right:4px; border-right:1px solid var(--line);}
+  #toolbar .grp:last-child{border-right:none;}
+  button.tb{background:var(--panel2); color:var(--txt); border:1px solid var(--line); border-radius:6px;
+    padding:6px 10px; cursor:pointer; font-size:13px; white-space:nowrap; transition:.15s;}
+  button.tb:hover{border-color:var(--accent); color:#fff;}
+  button.tb.active{background:var(--accent); border-color:var(--accent); color:#06243f; font-weight:600;}
+  button.tb.warn:hover{border-color:var(--danger); color:var(--danger);}
+  #fileInput{display:none;}
+  /* 主体 */
+  #main{flex:1; display:flex; min-height:0;}
+  #sidebar{width:248px; background:var(--panel); border-right:1px solid var(--line);
+    display:flex; flex-direction:column; overflow:hidden;}
+  #sidebar .sec{padding:8px 10px; border-bottom:1px solid var(--line);}
+  #sidebar h3{margin:0 0 6px; font-size:12px; color:var(--muted); letter-spacing:.5px; text-transform:uppercase; display:flex; align-items:center; gap:4px; cursor:pointer; user-select:none;}
+  #sidebar h3 .arr{font-size:10px; width:10px; flex:none;}
+  #sidebar h3 .sp{flex:1;}
+  #sidebar h3 .miniB{background:none; border:none; color:inherit; font-size:11px; line-height:1; padding:1px 2px; cursor:pointer; opacity:.7;}
+  #sidebar h3 .miniB:hover{opacity:1;}
+  #layerList{overflow:auto; flex:1;}
+  .layerRow{display:flex; align-items:center; gap:6px; padding:4px 6px; border-radius:5px; cursor:pointer;}
+  .layerRow:hover{background:var(--panel2);}
+  .layerRow .sw{width:14px; height:14px; border-radius:3px; border:1px solid #0006; flex:none;}
+  .layerRow .nm{flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .layerRow .off{opacity:.4; text-decoration:line-through;}
+  .layerRow .vis{width:18px; text-align:center; flex:none;}
+  #layerSel{padding:2px 4px; background:var(--panel2,#0d1520); color:inherit; border:1px solid #2a3947; border-radius:4px;}
+  .palWrap{max-width:540px}
+  .palRow{display:flex; gap:4px; margin-bottom:10px; flex-wrap:wrap}
+  .palGrid{display:grid; grid-template-columns:repeat(24,1fr); gap:3px}
+  .pcell{width:16px; height:16px; border:1px solid #556; border-radius:2px; cursor:pointer; box-sizing:border-box}
+  .pcell:hover{outline:2px solid #fff}
+  .pcell.cur{outline:2px solid #4a9eff}
+  /* 属性面板 */
+  #props{font-size:12px;}
+  #props .empty{color:var(--muted); padding:4px 0;}
+  #props .row{display:flex; align-items:center; gap:6px; margin:5px 0;}
+  #props label{width:56px; color:var(--muted); flex:none;}
+  #props input,#props select{background:var(--panel2); color:var(--txt); border:1px solid var(--line);
+    border-radius:5px; padding:4px 6px; flex:1; min-width:0; font-size:12px;}
+  #props .meta{color:var(--muted); font-size:11px; line-height:1.5;}
+  /* 画布 */
+  #stage{flex:1; position:relative; min-width:0; background:
+    repeating-conic-gradient(#20242b 0% 25%, #1c2026 0% 50%) 50% / 24px 24px;}
+  #cv{display:block; width:100%; height:100%; touch-action:none; cursor:crosshair;}
+  #hint{position:absolute; left:10px; top:10px; background:#000a; border:1px solid var(--line);
+    border-radius:6px; padding:6px 10px; color:var(--muted); font-size:12px; max-width:60%; pointer-events:none;}
+  #status{display:flex; gap:16px; padding:4px 10px; background:var(--panel); border-top:1px solid var(--line);
+    color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden;}
+  #status b{color:var(--txt); font-weight:600;}
+  /* 模态 */
+  .modal{position:fixed; inset:0; background:#000a; display:none; align-items:center; justify-content:center; z-index:50;}
+  .modal.show{display:flex;}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:18px 20px; max-width:420px;}
+  .card h2{margin:0 0 10px; font-size:16px;}
+  .card p{line-height:1.6; color:var(--muted);}
+  .card .code{background:#000; border:1px solid var(--line); border-radius:6px; padding:8px 10px; color:#9fe6a0;
+    font-family:ui-monospace,Consolas,monospace; font-size:12px; margin:8px 0;}
+  .card button{margin-top:12px; background:var(--accent); color:#06243f; border:none; border-radius:6px;
+    padding:8px 16px; font-weight:600; cursor:pointer;}
+  @media (max-width:720px){
+    #sidebar{position:absolute; z-index:20; width:200px; height:100%; transform:translateX(-100%); transition:.2s;}
+    #sidebar.open{transform:none; box-shadow:4px 0 16px #000a;}
+    #menuBtn{display:inline-block !important;}
+  }
+  #menuBtn{display:none;}
+</style>
+</head>
+<body data-page-node-id="mAKlslrurl303EykjtoAJw">
+<div id="app" data-page-node-id="5SPjN7f6lnidWhTsXVeAMi">
+  <div id="toolbar" data-page-node-id="zOTemxkyizSD92z4Ary7jw">
+    <button class="tb" id="menuBtn" data-page-node-id="AfRseMPaiVROZ5CIc1ggig">☰</button>
+    <div class="grp" data-page-node-id="qssx2J5eKBeN86qXqlhIc7">
+      <button class="tb" id="btnOpen" data-page-node-id="pafljHNNCG1CeEAOYCCM05">📂 打开</button>
+      <button class="tb" id="btnSave" data-page-node-id="RSqtREf4WaTpxpMWvrUJEy">💾 另存DXF</button>
+      <button class="tb" id="btn3D" title="切换到当前 3D 模型；没有模型时显示 3D 欢迎页">🧊 3D 视图</button>
+    </div>
+    <div class="grp" data-page-node-id="89BX7TGR7qAzp2c2UkshAY">
+      <button class="tb" id="btnFit" data-page-node-id="BozF6ejRkrJSUv9cTqfRBl">⤢ 适应</button>
+      <button class="tb" id="btnZin" data-page-node-id="7Tp9KzV0URaLUbg0QHaxyp">＋</button>
+      <button class="tb" id="btnZout" data-page-node-id="Defs4CBMPTNZqZVsAVpCxw">－</button>
+      <button class="tb" id="btnHome" data-page-node-id="aI9CXhAsdOGiKOXekYIita">⟳</button>
+    </div>
+    <div class="grp" data-page-node-id="ZlHmnFhUTNvNRfzOjllYcP">
+      <button class="tb active" id="tSelect" data-tool="select" data-page-node-id="6yE8ow01SULdyC4kuXn3TI">↖ 选择</button>
+      <button class="tb" id="tPan" data-tool="pan" data-page-node-id="aoEpjbYd0j4AFApF7m8QSD">✋ 平移</button>
+    </div>
+    <div class="grp" data-page-node-id="i1xZ9AGCHrX2C1AOdDqZaD">
+      <button class="tb" id="tLine" data-tool="addLine" data-page-node-id="dN6H5WqIQxmGU0yaSJB4LX">／ 线</button>
+      <button class="tb" id="tRect" data-tool="addRect" data-page-node-id="JUQktTtwR289nIyzaqdmKS">▭ 矩形</button>
+      <button class="tb" id="tCircle" data-tool="addCircle" data-page-node-id="wwUxKPVPWCj9LtwTcRwQ4u">◯ 圆</button>
+      <button class="tb" id="tArc" data-tool="addArc" data-page-node-id="N7mHVneGX4xDO0DQGTLRCc">⌒ 圆弧</button>
+      <button class="tb" id="tPoly" data-tool="addPoly" data-page-node-id="xMuuzMBsBpj8UWxQ3SggCZ">⛓ 多段线</button>
+      <button class="tb" id="tText" data-tool="addText" data-page-node-id="i8vOMjCHc4pVvGIyL5HvsC">T 文字</button>
+      <button class="tb active" id="btnSnap" title="对象捕捉：端点(绿□) / 中点(青△) / 交点(绿X) / 最近点(橙⊙)">🧲 捕捉</button>
+      <select id="layerSel" class="tb" style="max-width:110px" title="绘图图层：新绘制的实体归入该层"></select>
+      <button class="tb" id="btnAddLayer" title="新建图层并设为当前层">＋层</button>
+    </div>
+    <div class="grp" data-page-node-id="xQxUwEKlaiaVRr9lTW082Y">
+      <button class="tb" id="tDim" data-tool="addDim" data-page-node-id="eHXUQ1OeoGVX4zRiQfgvjJ">📏 对齐</button>
+      <button class="tb" id="tDimH" data-tool="addDimH" data-page-node-id="AYHzqqq5cDOBHofJNnVAX2">▤ 水平</button>
+      <button class="tb" id="tDimV" data-tool="addDimV" data-page-node-id="XJuczLUXtXTHtydPcmdXUW">▥ 垂直</button>
+      <button class="tb" id="tDimR" data-tool="addDimR" data-page-node-id="XeAbug53M6Cbp5bXvTrZtz">↙ 半径</button>
+      <button class="tb" id="tDimDia" data-tool="addDimDia" data-page-node-id="YRPgwtSjlXCf1VNLpX3xCh">⌀ 直径</button>
+      <button class="tb" id="tDimAng" data-tool="addDimAng" data-page-node-id="BONh0hGuV5utMSwo7jYkPj">∠ 角度</button>
+      <button class="tb" id="tLeader" data-tool="addLeader" data-page-node-id="865q1khyaXGcbEnZRkbnp8">➶ 引线</button>
+    </div>
+    <div class="grp" data-page-node-id="QDQpHkOlofEF1XLHZJPPEr">
+      <button class="tb" id="btnBrush" title="格式刷：点源对象拾取格式，再点目标对象应用（可连续）">🖌 格式刷</button>
+      <button class="tb" id="btnOffset" title="偏移：点源对象 → 移动鼠标定偏移侧与距离（或键入距离后 Enter）→ 点击生成等距副本（可连续）">⇉ 偏移</button>
+      <button class="tb" id="btnRotate" title="旋转：选中对象 → 点基点 → 移动鼠标预览角度（或键入角度后 Enter）→ 应用（正=逆时针）">↻ 旋转</button>
+      <button class="tb" id="btnArray" title="列阵：把选中对象按 行数×列数×行距×列距 批量复制（对话框内键盘输入）">▦ 列阵</button>
+      <button class="tb" id="btnDup" data-page-node-id="W0VqG5lKj1MbJ2S8WLM6gA">⧉ 复制</button>
+      <button class="tb" id="btnPaste" title="粘贴：进入放置模式，移动鼠标到目标位置后左键点击落点">📋 粘贴</button>
+      <button class="tb" id="btnUndo" data-page-node-id="OYG5mX1QWjbGwBO6uoVtp4">↶ 撤销</button>
+      <button class="tb" id="btnRedo" data-page-node-id="LwqWtWJYo4XYaOBrBMHIGW">↷ 重做</button>
+      <button class="tb warn" id="btnDel" data-page-node-id="9QaK45DQR2WlLj6uIE8Q3M">🗑 删除</button>
+      <button class="tb" id="btnHelp" data-page-node-id="2ge9L7l1p6SFBy8iDyClK2">？ 帮助</button>
+    </div>
+    <input type="file" id="fileInput" accept=".dxf,.dwg,.step,.stp,.iges,.igs,.stl,.obj,.gltf,.glb,.ply,.dae,.3mf,.fbx" data-page-node-id="89OTxQafoWn9pJHBTRKVXL">
+  </div>
+
+  <div id="main" data-page-node-id="59u5P3P34VudIJvnNbwVyn">
+    <div id="sidebar" data-page-node-id="PZH50kBdZlDm0JyUp6KPoV">
+      <div class="sec" data-page-node-id="BJpCf1iQbHKZGpJ7FwEKie">
+        <h3 id="hLayers" title="点击折叠/展开图层面板" data-page-node-id="t3bX8SApJaZX2e8QfllJUp"><span class="arr">▾</span>图层<span class="sp"></span><button class="miniB" id="btnLayersAllOn" title="显示全部图层">👁</button><button class="miniB" id="btnLayersAllOff" title="隐藏全部图层">🚫</button></h3>
+        <div id="layerList" data-page-node-id="CvxfB1aedmDdvCuLlHdhuk"></div>
+      </div>
+      <div class="sec" id="props" data-page-node-id="yO4YarQciNDGuTpZhIvZlp">
+        <h3 id="hProps" title="点击折叠/展开属性面板" data-page-node-id="DFKRBHdi9YhY2sSlQ9qG5n"><span class="arr">▾</span>属性</h3>
+        <div class="empty" id="propEmpty" data-page-node-id="rh8QqtbJa6HiEPUgCwcCmb">未选择对象</div>
+        <div id="propBody" style="display:none" data-page-node-id="uVcs0RLr2jDAQ4BMKnPPad">
+          <div class="row" data-page-node-id="PxF4sCglT3X403gsN2MBMB"><label data-page-node-id="8uGqSlAaBEwki8zDq3KDiW">类型</label><input id="pType" readonly data-page-node-id="ETJUnMnQqwvBWvhDj08Hjh"></div>
+          <div class="row" data-page-node-id="prvjZDDCwISrlqb7ABV0Ww"><label data-page-node-id="jDQSDAeLYUvuMptz3F4ENS">图层</label><select id="pLayer" data-page-node-id="L12mMP5Z9u1lLJ8VNLUpOx"></select></div>
+          <div class="row" data-page-node-id="c3EmSALEd0WDhMCs5qdAjs"><label data-page-node-id="uT4juLpWyPtpSGyV93KIbF">线型</label><select id="pLtype" data-page-node-id="vH9zHzkU0pQLP1PSCoQxNa"></select></div>
+          <div class="row" data-page-node-id="WUSqhkqbftFmjohkq9b6h9"><label data-page-node-id="bzuJO347LDyeKHUgt77IZU">颜色</label><input id="pColor" type="number" min="0" max="256" step="1" data-page-node-id="m4MjbpcL0bRs1KbkQdIVpY"></div>
+          <div class="meta" id="pMeta" data-page-node-id="Miczj4l3EjD5XqxfDZ9yJE"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="stage" data-page-node-id="21S29iCBNARcC1L8cAPWv9">
+      <canvas id="cv" data-page-node-id="f1YBYmZBdeVYte7RjhP3T0"></canvas>
+      <div id="hint" data-page-node-id="nw05h5fDDLVCDVVG1mMBJs">打开一个 DXF / DWG 文件开始 · V2 支持绘图/修改/标注 · 滚轮缩放 · 拖拽平移 · 点击选择</div>
+    </div>
+  </div>
+
+  <div id="status" data-page-node-id="EShiU23sXShyawgooNQr9C">
+    <span data-page-node-id="egNh9EkGnG1CeNscAbXAlq">坐标 <b id="stXY" data-page-node-id="mHQpKPLQzuG8GJOwgaDZ0m">- , -</b></span>
+    <span data-page-node-id="R1UmC7kDo2zqD2UJBJEBxU">缩放 <b id="stZoom" data-page-node-id="09XIT6Hr16mCnsUAnjSF5Y">100%</b></span>
+    <span data-page-node-id="XQYmhlnS84cldAfMnjxhO8">实体 <b id="stCount" data-page-node-id="lvGroIzBavWAppe29ED7q4">0</b></span>
+    <span data-page-node-id="zumwo6HeDn1MAlJANDudw7">文件 <b id="stFile" data-page-node-id="1HahFUt6JPUxmVERRTOOfJ">无</b></span>
+    <span>版本 <b id="stVersion">v1.3.0</b></span>
+  </div>
+</div>
+
+<div class="modal" id="modal" data-page-node-id="6f7lkD41gzL93ORbPaavoN">
+  <div class="card" data-page-node-id="f28dJEeONgfUNqNjLAmu9j">
+    <h2 id="mTitle" data-page-node-id="6PKp92bAEBCFsXnq9KHlnr">提示</h2>
+    <div id="mBody" data-page-node-id="fJCk3PnebZaHymab40eYxC"></div>
+    <button id="mClose" data-page-node-id="VuP4zsigwVKqRbUFYpkmuo">知道了</button>
+  </div>
+</div>
+
+<script src="cad2d_module.js"></script>
+<script src="deps/package/build/three.min.js"></script>
+<script src="deps/package/examples/js/controls/OrbitControls.js"></script>
+<script src="deps/package/examples/js/libs/fflate.min.js"></script>
+<script src="deps/package/examples/js/loaders/TGALoader.js"></script>
+<script src="deps/package/examples/js/loaders/STLLoader.js"></script>
+<script src="deps/package/examples/js/loaders/OBJLoader.js"></script>
+<script src="deps/package/examples/js/loaders/GLTFLoader.js"></script>
+<script src="deps/package/examples/js/loaders/PLYLoader.js"></script>
+<script src="deps/package/examples/js/loaders/ColladaLoader.js"></script>
+<script src="deps/package/examples/js/loaders/3MFLoader.js"></script>
+<script src="deps/package/examples/js/loaders/FBXLoader.js"></script>
+<script src="deps/package/examples/js/controls/TransformControls.js"></script>
+<script src="deps/package/examples/js/exporters/GLTFExporter.js"></script>
+<script src="deps/package/dist/occt-import-js.js"></script>
+<script src="deps/occt_wasm_base64.js"></script>
+<script src="c3d_module.js"></script>
+<script src="ai_module.js"></script>
+<script src="review_module.js"></script>
+</body>
+</html>

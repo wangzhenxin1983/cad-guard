@@ -1,0 +1,992 @@
+// CAD3D 模块 —— 合并版 3D 视图 V1.3.0（自包含，注入全屏覆盖层，不触碰 2D 管线）
+// V1.1.0 新增：
+//   ① 多格式打开：STEP/STP · IGES/IGS · STL · OBJ · GLTF/GLB · PLY · DAE · 3MF · FBX
+//   ② 基本编辑：点选高亮 / 变换手柄(移动M·旋转R·缩放S) / 复制 / 删除 / 重置变换 /
+//      改色 / Ctrl+Z 撤销 / 导出 GLB
+// V1.2.0 新增：
+//   ③ AI 建模接入：CAD3D.ai.add(srcs) 把 AI 生成的几何 src 加入现有场景（不清空、可撤销）
+// 依赖全局（由单文件构建按序内联）：
+//   THREE / THREE.OrbitControls / THREE.TransformControls / THREE.GLTFExporter
+//   THREE.STLLoader / THREE.OBJLoader / THREE.GLTFLoader / THREE.PLYLoader
+//   THREE.ColladaLoader / THREE.ThreeMFLoader / THREE.FBXLoader / THREE.TGALoader
+//   fflate / occtimportjs / OCCT_WASM_BASE64
+// 约束：file:// 双击直开，无 fetch / 无 ES module / 无 Worker；仅 FileReader + 全局 THREE。
+'use strict';
+(function(){
+  if (window.CAD3D) return;   // 防重复注入
+  const MODULE_VERSION = window.CAD_APP_VERSION || '1.3.0';
+  const EXT_RE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx)$/i;
+  const EXT_3D_TEXT = '（3D 支持 .step/.stp/.iges/.igs/.stl/.obj/.gltf/.glb/.ply/.dae/.3mf/.fbx）';
+  const EDGE_THRESH = 25;         // 边线二面角阈值(度)
+  const EDGE_AUTO_OFF = 200000;   // 超过此三角面数自动关边线
+  const FILE_WARN = 50 * 1024 * 1024;
+  const FILE_HARD = 250 * 1024 * 1024;
+  const FORMAT_LIMIT = { step: 200, stp: 200, iges: 200, igs: 200, stl: 120, obj: 120, gltf: 150, glb: 150, ply: 150, dae: 150, '3mf': 150, fbx: 150 };
+  const MB = 1024 * 1024;
+  const SEL_EMISSIVE = 0x2f5cc4;  // 选中高亮（emissive 提亮）
+  let renderer=null, scene=null, camera=null, controls=null, gridHelper=null;
+  let modelGroup=null, occt=null, curMeshes=[], curSrcs=null;
+  let wireMode=false, edgesOn=true, gridOn=true, glReady=false, panMode=false;
+  let tcontrols=null, gmode='translate', selIdx=-1, lastFmt='';
+  let totalTriCount=0, loadSeq=0, activeFileSize=0;
+  let measureMode=false, measurePts=[], measureGroup=null;
+  const undoStack = [];
+  const raycaster = new THREE.Raycaster();
+  let ui = {};
+
+  // ---------- 覆盖层 DOM ----------
+  function buildUI(){
+    const ov = document.createElement('div');
+    ov.id = 'c3dOverlay';
+    ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:9999;background:#1e2430;'
+      + 'font-family:"Segoe UI","Microsoft YaHei",sans-serif;color:#d8e0ec;font-size:13px;'
+      + 'flex-direction:column;';
+    ov.innerHTML =
+      '<div id="c3dToolbar" style="height:42px;background:#272e3d;border-bottom:1px solid #3a4557;display:flex;align-items:center;gap:8px;padding:0 12px;user-select:none;overflow-x:auto;overflow-y:hidden;flex:none">'
+      +  '<span style="font-weight:600"><b style="color:#3d8bfd">CAD</b> 3D 模式 <span style="color:#8b96a8;font-weight:400;font-size:11px">V' + MODULE_VERSION + '</span></span>'
+      +  '<button class="c3d-btn" data-act="fit">⤢ 适应视图</button>'
+      +  '<select id="c3dViewSel" class="c3d-btn" title="标准视图"><option value="iso">等轴测</option><option value="front">前视</option><option value="back">后视</option><option value="left">左视</option><option value="right">右视</option><option value="top">俯视</option></select>'
+      +  '<button class="c3d-btn" data-act="png" title="将当前 3D 视图保存为 PNG">⬇ 截图</button>'
+      +  '<button class="c3d-btn" data-act="measure" title="两点距离测量：点击模型表面两点（单位 mm）">📏 测量</button>'
+      +  '<button class="c3d-btn" data-act="clearMeasure" title="清除所有测量标记">🧹 清测量</button>'
+      +  '<button class="c3d-btn" data-act="pan" title="平移模式：激活后左键拖动=平移（右键被手势软件劫持时的替代）">✥ 平移模式</button>'
+      +  '<button class="c3d-btn on" data-act="edges">边线</button>'
+      +  '<button class="c3d-btn on" data-act="grid">网格</button>'
+      +  '<button class="c3d-btn" data-act="wire">线框</button>'
+      +  '<button class="c3d-btn" data-act="list">模型列表</button>'
+      +  '<span class="c3d-sep"></span>'
+      +  '<button class="c3d-btn ed" data-act="gmove" title="移动选中模型（快捷键 M）">✥ 移动</button>'
+      +  '<button class="c3d-btn ed" data-act="grot" title="旋转选中模型（快捷键 R）">⟳ 旋转</button>'
+      +  '<button class="c3d-btn ed" data-act="gscl" title="缩放选中模型（快捷键 S）">⤡ 缩放</button>'
+      +  '<button class="c3d-btn ed" data-act="dup" title="原地克隆选中模型（带微偏移）">⧉ 复制</button>'
+      +  '<button class="c3d-btn ed" data-act="del" title="删除选中模型（Delete）">✕ 删除</button>'
+      +  '<button class="c3d-btn ed" data-act="reset" title="恢复加载时的位置/姿态">↺ 重置</button>'
+      +  '<label class="c3d-btn ed" id="c3dColorLbl" title="修改选中模型颜色">🎨 <input type="color" id="c3dColor" value="#9aa4b2"></label>'
+      +  '<button class="c3d-btn ed" data-act="export" title="将当前场景（含全部编辑）导出为 .glb 下载">⬇ 导出 GLB</button>'
+      +  '<span class="c3d-sep"></span>'
+      +  '<span id="c3dFile" style="margin-left:auto;color:#8b96a8;font-size:12px;max-width:22%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>'
+      +  '<button class="c3d-btn" data-act="back" style="border-color:#ff9f43;color:#ff9f43">✕ 返回 2D</button>'
+      + '</div>'
+      + '<div id="c3dMain" style="position:relative;flex:1;overflow:hidden">'
+      +  '<canvas id="c3dGl" style="display:block;outline:none"></canvas>'
+      +  '<div id="c3dWelcome" style="display:none;position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;z-index:40;pointer-events:none">'
+      +   '<div style="background:rgba(39,46,61,.96);border:1px solid #3a4557;border-radius:12px;padding:22px 32px;max-width:460px;text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.35)">'
+      +    '<div style="font-size:17px;font-weight:600;margin-bottom:8px"><b style="color:#3d8bfd">CAD</b> 3D 模式 <span style="color:#8b96a8;font-weight:400;font-size:12px">V' + MODULE_VERSION + '</span></div>'
+      +    '<div style="color:#8b96a8;font-size:12px;line-height:2">支持格式：STEP/STP · IGES/IGS · STL · OBJ · GLTF/GLB · PLY · DAE · 3MF · FBX<br>'
+      +    '点选模型后可 移动(M) / 旋转(R) / 缩放(S) / 改色 / 复制 / 删除 / 重置，Ctrl+Z 撤销<br>支持两点距离测量、标准视图和 PNG 截图；编辑完成可「⬇ 导出 GLB」保存</div>'
+      +   '</div>'
+      +  '</div>'
+      +  '<div id="c3dPanel" style="display:none;position:absolute;top:10px;right:10px;width:250px;max-height:calc(100% - 22px);background:rgba(39,46,61,.94);border:1px solid #3a4557;border-radius:8px;flex-direction:column;backdrop-filter:blur(4px)">'
+      +   '<div id="c3dPanelHd" style="padding:8px 12px;border-bottom:1px solid #3a4557;font-weight:600;display:flex;justify-content:space-between;align-items:center;cursor:pointer"><span>模型结构</span><span id="c3dCnt" style="color:#8b96a8;font-weight:400;font-size:11px"></span></div>'
+      +   '<div id="c3dList" style="overflow-y:auto;padding:4px 0"></div>'
+      +  '</div>'
+      +  '<div id="c3dLoading" style="display:none;position:absolute;inset:0;background:rgba(20,25,34,.72);flex-direction:column;gap:14px;align-items:center;justify-content:center;z-index:50">'
+      +   '<div style="width:34px;height:34px;border:3px solid #3a4557;border-top-color:#3d8bfd;border-radius:50%;animation:c3dsp 1s linear infinite"></div>'
+      +   '<div id="c3dLoadText" style="font-size:13px">正在解析…</div>'
+      +   '<button id="c3dCancelLoad" class="c3d-btn" style="display:none">取消加载</button>'
+      +  '</div>'
+      +  '<div id="c3dToast" style="position:absolute;top:54px;left:50%;transform:translateX(-50%);z-index:60;background:#2f3849;border:1px solid #3a4557;border-radius:7px;padding:9px 18px;font-size:12.5px;display:none;max-width:70%"></div>'
+      + '</div>'
+      + '<div style="height:24px;background:#272e3d;border-top:1px solid #3a4557;display:flex;align-items:center;gap:18px;padding:0 12px;font-size:11.5px;color:#8b96a8;user-select:none;white-space:nowrap;overflow:hidden">'
+      +  '<span>模型数 <b id="c3dStM" style="color:#d8e0ec;font-weight:500">-</b></span>'
+      +  '<span>三角面 <b id="c3dStT" style="color:#d8e0ec;font-weight:500">-</b></span>'
+      +  '<span>尺寸 <b id="c3dStS" style="color:#d8e0ec;font-weight:500">-</b></span>'
+      +  '<span>解析耗时 <b id="c3dStTime" style="color:#d8e0ec;font-weight:500">-</b></span>'
+      +  '<span style="margin-left:auto">左键旋转 · 右键/中键平移 · 滚轮缩放 · F 适应视图 · 点选模型可编辑（M/R/S 移动/旋转/缩放 · Ctrl+Z 撤销）</span>'
+      + '</div>'
+      + '<style>'
+      + '.c3d-btn{background:#2f3849;border:1px solid #3a4557;color:#d8e0ec;padding:4px 11px;border-radius:5px;cursor:pointer;font-size:12px;white-space:nowrap;font-family:inherit}'
+      + '.c3d-btn:hover{border-color:#3d8bfd;color:#fff}'
+      + '.c3d-btn.on{background:#3d8bfd;border-color:#3d8bfd;color:#fff}'
+      + '.c3d-btn.dis{opacity:.4;pointer-events:none}'
+      + '.c3d-sep{width:1px;height:22px;background:#3a4557;flex:none;margin:0 2px}'
+      + '#c3dColor{width:20px;height:15px;padding:0;border:none;background:none;cursor:pointer;vertical-align:-2px}'
+      + '@keyframes c3dsp{to{transform:rotate(360deg)}}' +
+      '#c3dToolbar::-webkit-scrollbar{height:5px}' +
+      '#c3dToolbar::-webkit-scrollbar-thumb{background:#4b5568;border-radius:3px}'
+      + '</style>';
+    document.body.appendChild(ov);
+    ui = {
+      ov, canvas: ov.querySelector('#c3dGl'), main: ov.querySelector('#c3dMain'),
+      panel: ov.querySelector('#c3dPanel'), list: ov.querySelector('#c3dList'),
+      cnt: ov.querySelector('#c3dCnt'), loading: ov.querySelector('#c3dLoading'),
+      loadText: ov.querySelector('#c3dLoadText'), cancel: ov.querySelector('#c3dCancelLoad'),
+      toast: ov.querySelector('#c3dToast'),
+      file: ov.querySelector('#c3dFile'), welcome: ov.querySelector('#c3dWelcome'), viewSel: ov.querySelector('#c3dViewSel'),
+      color: ov.querySelector('#c3dColor'), colorLbl: ov.querySelector('#c3dColorLbl'),
+      stM: ov.querySelector('#c3dStM'), stT: ov.querySelector('#c3dStT'),
+      stS: ov.querySelector('#c3dStS'), stTime: ov.querySelector('#c3dStTime'),
+    };
+    ov.querySelectorAll('.c3d-btn').forEach(b => b.onclick = () => act(b.dataset.act));
+    ui.color.addEventListener('input', () => { if (selIdx >= 0) setSelColor(ui.color.value); });
+    ov.addEventListener('contextmenu', e => e.preventDefault());
+    ov.querySelector('#c3dPanelHd').onclick = () => ui.panel.style.display = 'none';
+    // 覆盖层上的拖放（2D stage 被盖住，需自接）
+    ['dragover','drop'].forEach(ev => ov.addEventListener(ev, e => {
+      e.preventDefault();
+      if (ev === 'drop' && e.dataTransfer.files[0]) open(e.dataTransfer.files[0]);
+    }));
+    window.addEventListener('keydown', e => {
+      if (!isActive()) return;
+      const k = e.key;
+      if ((k === 'f' || k === 'F') && !e.ctrlKey && !e.metaKey) fitView();
+      else if (k === 'm' || k === 'M') setGizmoMode('translate');
+      else if (k === 'r' || k === 'R') setGizmoMode('rotate');
+      else if (k === 's' || k === 'S') setGizmoMode('scale');
+      else if (k === 'Escape') setSelect(null);
+      else if (k === 'Delete' && selIdx >= 0) deleteSelected();
+      else if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z') && !e.shiftKey){ e.preventDefault(); doUndo(); }
+    });
+    window.addEventListener('resize', () => { if (isActive() && glReady) onResize(); });
+    ui.cancel.addEventListener('click', cancelLoad);
+    ui.viewSel.addEventListener('change', () => setView(ui.viewSel.value));
+    ui.canvas.addEventListener('webglcontextlost', e => {
+      e.preventDefault(); glReady = false;
+      toast('显卡上下文已丢失，正在等待浏览器恢复…', true);
+    });
+    ui.canvas.addEventListener('webglcontextrestored', () => {
+      glReady = true;
+      toast('显卡上下文已恢复');
+      onResize(); animate();
+    });
+    bindPick();
+  }
+
+  function act(a){
+    if (a === 'back'){ hide(); return; }
+    if (a === 'fit'){ fitView(); return; }
+    if (a === 'png'){ screenshotPNG(); return; }
+    if (a === 'measure'){ measureMode = !measureMode; measurePts = []; btn('measure', measureMode); toast(measureMode ? '测量模式：点击模型表面两个点' : '已退出测量模式'); return; }
+    if (a === 'clearMeasure'){ clearMeasurements(); toast('已清除测量标记'); return; }
+    if (a === 'pan'){ panMode = !panMode; btn('pan', panMode);
+      if (glReady) controls.mouseButtons.LEFT = panMode ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE; return; }
+    if (a === 'edges'){ edgesOn = !edgesOn; btn('edges', edgesOn);
+      curMeshes.forEach(m => { if (m.edge) m.edge.visible = edgesOn && m.visible && !wireMode; }); return; }
+    if (a === 'grid'){ gridOn = !gridOn; btn('grid', gridOn);
+      if (gridHelper) gridHelper.visible = gridOn && !!modelGroup; return; }
+    if (a === 'wire'){ wireMode = !wireMode; btn('wire', wireMode);
+      curMeshes.forEach(m => {
+        if (Array.isArray(m.mesh.material)) return;
+        m.mesh.material.wireframe = wireMode;
+        if (m.edge) m.edge.visible = edgesOn && m.visible && !wireMode;
+      }); return; }
+    if (a === 'list'){ ui.panel.style.display = ui.panel.style.display === 'flex' ? 'none' : 'flex'; return; }
+    if (a === 'gmove'){ setGizmoMode('translate'); return; }
+    if (a === 'grot'){ setGizmoMode('rotate'); return; }
+    if (a === 'gscl'){ setGizmoMode('scale'); return; }
+    if (a === 'dup'){ duplicateSelected(); return; }
+    if (a === 'del'){ deleteSelected(); return; }
+    if (a === 'reset'){ resetSelected(); return; }
+    if (a === 'export'){ doExportUI(); return; }
+  }
+  function btn(name, on){
+    const b = ui.ov.querySelector('.c3d-btn[data-act="' + name + '"]');
+    if (b) b.classList.toggle('on', on);
+  }
+
+  // ---------- GL ----------
+  function initGL(){
+    if (glReady) return;
+    renderer = new THREE.WebGLRenderer({ canvas: ui.canvas, antialias: true });
+    applyRenderQuality();
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1e2430);
+    camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1e7);
+    camera.position.set(120, 90, 140);
+    controls = new THREE.OrbitControls(camera, ui.canvas);
+    controls.enableDamping = true; controls.dampingFactor = 0.08;
+    // 平移多通道（部分电脑右键被浏览器手势/触屏手势层劫持）：
+    // 右键平移（默认）+ 中键平移（AutoCAD 惯例，滚轮已负责缩放）+ 方向键平移 + 工具栏「平移模式」左键平移
+    controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+    controls.keyPanSpeed = 20;
+    if (controls.listenToKeyEvents) controls.listenToKeyEvents(window);
+    controls.enabled = false;   // hide() 时关闸，防止方向键泄漏到 2D 模式
+    scene.add(new THREE.HemisphereLight(0xcfe0f5, 0x3a4557, 0.85));
+    const d1 = new THREE.DirectionalLight(0xffffff, 0.75); d1.position.set(1, 1.6, 1.2); scene.add(d1);
+    const d2 = new THREE.DirectionalLight(0xbfd4ff, 0.30); d2.position.set(-1.2, -0.6, -1); scene.add(d2);
+    gridHelper = new THREE.GridHelper(400, 20, 0x3a4557, 0x2c3444);
+    gridHelper.visible = false;
+    scene.add(gridHelper);
+    measureGroup = new THREE.Group();
+    measureGroup.name = '__CAD3D_MEASURE__';
+    scene.add(measureGroup);
+    // 变换手柄（移动/旋转/缩放）；拖动期间关掉 OrbitControls 防冲突
+    if (typeof THREE.TransformControls === 'function'){
+      tcontrols = new THREE.TransformControls(camera, ui.canvas);
+      tcontrols.addEventListener('dragging-changed', e => {
+        if (glReady && controls) controls.enabled = !e.value;
+      });
+      let transBefore = null;
+      tcontrols.addEventListener('mouseDown', () => {
+        const o = tcontrols.object; if (!o) return;
+        transBefore = { obj: o, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() };
+      });
+      tcontrols.addEventListener('mouseUp', () => {
+        if (!transBefore) return;
+        const o = transBefore.obj;
+        const changed = !o.position.equals(transBefore.p)
+          || !o.quaternion.equals(transBefore.q) || !o.scale.equals(transBefore.s);
+        if (changed){
+          const b = transBefore;
+          pushUndo('变换', () => { o.position.copy(b.p); o.quaternion.copy(b.q); o.scale.copy(b.s); });
+        }
+        transBefore = null;
+      });
+      scene.add(tcontrols);
+    }
+    glReady = true;
+    onResize();
+    animate();
+  }
+  function applyRenderQuality(){
+    if (!renderer) return;
+    const cap = totalTriCount > 500000 ? 1 : (totalTriCount > 200000 ? 1.25 : 2);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap));
+  }
+  function onResize(){
+    const w = ui.main.clientWidth, h = ui.main.clientHeight;
+    if (w < 2 || h < 2 || !renderer || !camera) return;
+    applyRenderQuality();
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+  }
+  function animate(){
+    if (!glReady) return;
+    requestAnimationFrame(animate);
+    controls.update();
+    renderer.render(scene, camera);
+  }
+
+  // ---------- occt 懒初始化 ----------
+  async function ensureOcct(){
+    if (occt) return occt;
+    setLoading(true, '正在初始化 CAD 内核（首次约 1~2 秒）…');
+    await new Promise(r => setTimeout(r, 30));
+    const bin = Uint8Array.from(atob(OCCT_WASM_BASE64), c => c.charCodeAt(0));
+    occt = await occtimportjs({ wasmBinary: bin.buffer });
+    setLoading(false);
+    return occt;
+  }
+
+  // ---------- 多格式解析 ----------
+  function extOf(name){
+    const m = /\.([a-z0-9]+)$/i.exec(name || '');
+    return m ? m[1].toLowerCase() : '';
+  }
+  function decodeText(ab){ return new TextDecoder('utf-8').decode(ab); }
+  // BufferGeometry → occt 风格 src（统一走 buildModel）
+  function geoSrc(g, name){
+    return {
+      name: name || '',
+      attributes: {
+        position: { array: g.attributes.position.array },
+        normal: g.attributes.normal ? { array: g.attributes.normal.array } : null,
+      },
+      index: g.index ? { array: g.index.array } : null,
+    };
+  }
+  // Group/Scene → 扁平化出 Mesh src 列表（世界变换烘焙进顶点，保留自带材质/颜色）
+  function groupSrcs(root, fname){
+    root.updateMatrixWorld(true);
+    const srcs = [];
+    root.traverse(o => {
+      if (!o.isMesh || !o.geometry || !o.geometry.attributes || !o.geometry.attributes.position) return;
+      let g = o.geometry.clone();
+      g.applyMatrix4(o.matrixWorld);          // 烘焙祖先变换，铺平进 buildModel 体系
+      const src = geoSrc(g, o.name || fname);
+      const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (mat){
+        if (mat.color) src.hex = mat.color.getHex();
+        if (mat.isMeshStandardMaterial || mat.isMeshPhongMaterial
+          || mat.isMeshLambertMaterial || mat.isMeshBasicMaterial) src.mat = mat;  // 自带材质优先保留
+      }
+      srcs.push(src);
+    });
+    return srcs.length ? srcs : null;
+  }
+  // .gltf（JSON）引用外部资源时给清晰错误（单文件版无法读取同目录文件）
+  function checkGltfExternal(ab){
+    let json = null;
+    try { json = JSON.parse(decodeText(ab)); } catch(_e){ return; }
+    if (!json) return;
+    const bad = [];
+    ['buffers', 'images'].forEach(k => (json[k] || []).forEach(it => {
+      if (it && it.uri && !/^data:/i.test(it.uri)) bad.push(it.uri);
+    }));
+    if (bad.length) throw new Error('单文件版仅支持内嵌资源的 glTF/GLB（该文件引用了外部资源：' + bad[0] + '），请导出为自包含 GLB 后再打开');
+  }
+  function parseGltf(name, ab){
+    return new Promise((resolve, reject) => {
+      checkGltfExternal(ab);
+      new THREE.GLTFLoader().parse(ab, '', gltf => {
+        const root = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+        resolve(root ? groupSrcs(root, name) : null);
+      }, err => reject(err instanceof Error ? err : new Error(String(err))));
+    });
+  }
+  async function parseFile(name, ab){
+    const e = extOf(name);
+    lastFmt = e;
+    if (e === 'step' || e === 'stp' || e === 'iges' || e === 'igs'){
+      const kernel = await ensureOcct();
+      const buf = new Uint8Array(ab);
+      const r = (e === 'iges' || e === 'igs') && typeof kernel.ReadIgesFile === 'function'
+        ? kernel.ReadIgesFile(buf, null)
+        : kernel.ReadStepFile(buf, null);
+      return (r && r.success && r.meshes && r.meshes.length) ? r.meshes : null;
+    }
+    if (e === 'stl'){
+      const g = new THREE.STLLoader().parse(ab);
+      return [geoSrc(g, name)];
+    }
+    if (e === 'ply'){
+      const g = new THREE.PLYLoader().parse(ab);
+      return [geoSrc(g, name)];
+    }
+    if (e === 'obj'){
+      return groupSrcs(new THREE.OBJLoader().parse(decodeText(ab)), name);
+    }
+    if (e === 'gltf' || e === 'glb'){
+      return await parseGltf(name, ab);
+    }
+    if (e === 'dae'){
+      const r = new THREE.ColladaLoader().parse(decodeText(ab), '');
+      return (r && r.scene) ? groupSrcs(r.scene, name) : null;
+    }
+    if (e === '3mf' || e === 'fbx'){
+      if (typeof fflate === 'undefined') throw new Error('内部依赖缺失（fflate），请使用单文件构建版');
+      const g = e === '3mf'
+        ? new THREE.ThreeMFLoader().parse(ab)
+        : new THREE.FBXLoader().parse(ab, '');
+      return g ? groupSrcs(g, name) : null;
+    }
+    throw new Error('不支持的格式：.' + e);
+  }
+
+  // ---------- 打开 / 解析 ----------
+  async function open(file){
+    if (!file) return;
+    if (!ui.ov) buildUI();
+    if (!EXT_RE.test(file.name)){ toast('不支持的格式：' + file.name + EXT_3D_TEXT, true); return; }
+    const ext = extOf(file.name);
+    const size = Number(file.size) || 0;
+    const hardLimit = Math.min(FILE_HARD, (FORMAT_LIMIT[ext] || 150) * MB);
+    if (size > hardLimit){
+      toast('文件过大（' + (size / MB).toFixed(1) + ' MB），当前格式上限为 ' + (hardLimit / MB).toFixed(0) + ' MB。请简化模型后再打开。', true);
+      return;
+    }
+    if (size > FILE_WARN && !window.confirm('文件较大（' + (size / MB).toFixed(1) + ' MB），解析可能占用较多内存。是否继续加载？')) return;
+    const seq = ++loadSeq;
+    activeFileSize = size;
+    show();
+    try{
+      setLoading(true, '正在读取文件（' + (size / MB).toFixed(1) + ' MB）…');
+      const ab = await file.arrayBuffer();
+      if (seq !== loadSeq) return;
+      setLoading(true, '正在解析 ' + file.name + '（大模型需数秒）…');
+      const t0 = performance.now();
+      const srcs = await parseFile(file.name, ab);
+      if (seq !== loadSeq) return;
+      const ms = Math.round(performance.now() - t0);
+      setLoading(false);
+      if (!srcs || !srcs.length){ toast('解析失败：文件中没有可显示的几何数据', true); return; }
+      buildModel(srcs, file.name, ms);
+    }catch(e){
+      if (seq !== loadSeq) return;
+      setLoading(false);
+      console.error(e);
+      toast('解析出错：' + (e && e.message ? e.message : e), true);
+    }
+  }
+  function cancelLoad(){
+    loadSeq++;
+    activeFileSize = 0;
+    setLoading(false);
+    toast('已取消当前加载');
+  }
+
+  function buildModel(srcs, fname, ms){
+    clearModel();
+    curSrcs = srcs;   // 保留原始 src（含 brep_faces）供 DFM 分析用
+    modelGroup = new THREE.Group();
+    scene.add(modelGroup);
+    curMeshes = [];
+    let totalTris = 0;
+    const bb = new THREE.Box3();
+    const edgeMat = new THREE.LineBasicMaterial({ color: 0x14181f });
+    for (const src of srcs){
+      const posAttr = src.attributes.position;
+      if (!posAttr || !posAttr.array || posAttr.array.length < 9) continue;
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(posAttr.array, 3));
+      if (src.attributes.normal && src.attributes.normal.array){
+        geom.setAttribute('normal', new THREE.Float32BufferAttribute(src.attributes.normal.array, 3));
+      } else geom.computeVertexNormals();
+      if (src.index && src.index.array) geom.setIndex(new THREE.Uint32BufferAttribute(src.index.array, 1));
+      let col = 0x8c9bab;
+      if (src.hex !== undefined) col = src.hex;
+      else if (src.color && src.color.length >= 3){
+        const c = new THREE.Color(src.color[0], src.color[1], src.color[2]);
+        c.convertSRGBToLinear();
+        col = c.getHex();
+      }
+      const tris = (src.index ? src.index.array.length : posAttr.array.length / 3) / 3;
+      totalTris += tris;
+      const mat = src.mat ? src.mat
+        : new THREE.MeshPhongMaterial({ color: col, shininess: 45, specular: 0x222831 });
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.name = src.name || ('模型 ' + (curMeshes.length + 1));   // V1.2.0：实体名写入 mesh，GLB 导出可保留
+      modelGroup.add(mesh);
+      let edge = null;
+      if (totalTris <= EDGE_AUTO_OFF){
+        edge = new THREE.LineSegments(new THREE.EdgesGeometry(geom, EDGE_THRESH), edgeMat);
+        mesh.add(edge);   // 边线作为网格子节点，编辑变换时自动跟随
+      }
+      geom.computeBoundingBox();
+      bb.union(geom.boundingBox);
+      curMeshes.push({
+        mesh, edge,
+        name: src.name || ('模型 ' + (curMeshes.length + 1)),
+        tris, visible: true,
+        color: (src.mat && src.mat.color) ? src.mat.color.getHex() : col,
+        initP: mesh.position.clone(), initQ: mesh.quaternion.clone(), initS: mesh.scale.clone(),
+      });
+    }
+    totalTriCount = totalTris;
+    applyRenderQuality();
+    if (gridHelper){
+      const sz = bb.getSize(new THREE.Vector3());
+      const diag = sz.length() || 100;
+      gridHelper.scale.set(diag / 400, 1, diag / 400);
+      gridHelper.position.set((bb.min.x + bb.max.x) / 2, bb.min.y, (bb.min.z + bb.max.z) / 2);
+      gridHelper.visible = gridOn;
+    }
+    fitView();
+    buildMeshList();
+    ui.panel.style.display = 'flex';
+    ui.welcome.style.display = 'none';
+    updateStats();
+    ui.stTime.textContent = ms + ' ms';
+    ui.file.textContent = fname;
+    const sz = bb.getSize(new THREE.Vector3());
+    if (totalTris > EDGE_AUTO_OFF && edgesOn){ edgesOn = false; btn('edges', false);
+      toast('模型较大（' + fmtInt(totalTris) + ' 面），已自动关闭边线以保证流畅'); }
+    toast('✓ 已加载：' + curMeshes.length + ' 个模型 · ' + fmtInt(totalTris) + ' 三角面 · ' + ms + ' ms · 尺寸 '
+      + sz.x.toFixed(1) + ' × ' + sz.y.toFixed(1) + ' × ' + sz.z.toFixed(1));
+  }
+
+  function buildMeshList(){
+    ui.list.innerHTML = '';
+    ui.cnt.textContent = curMeshes.length + ' 项';
+    curMeshes.forEach((m, i) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:5px 12px;cursor:pointer';
+      row.onmouseenter = () => row.style.background = '#2f3849';
+      row.onmouseleave = () => row.style.background = (i === selIdx) ? '#31405c' : 'none';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true;
+      cb.onclick = e => e.stopPropagation();
+      cb.onchange = () => { m.visible = cb.checked; m.mesh.visible = cb.checked;
+        if (m.edge) m.edge.visible = cb.checked && edgesOn && !wireMode; };
+      const sw = document.createElement('span');
+      sw.style.cssText = 'width:11px;height:11px;border-radius:2px;border:1px solid #3a4557;flex:none;background:#' + m.color.toString(16).padStart(6, '0');
+      const nm = document.createElement('span');
+      nm.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px';
+      nm.textContent = m.name; nm.title = m.name;
+      const tc = document.createElement('span');
+      tc.style.cssText = 'color:#8b96a8;font-size:11px;flex:none';
+      tc.textContent = fmtInt(m.tris);
+      row.append(cb, sw, nm, tc);
+      row.onclick = () => { if (m.visible) setSelect(i); };
+      row.ondblclick = () => { if (m.visible) focusBox(new THREE.Box3().setFromObject(m.mesh)); };
+      m._row = row;
+      ui.list.appendChild(row);
+    });
+    renderListSel();
+  }
+  function renderListSel(){
+    curMeshes.forEach((m, i) => {
+      if (m._row) m._row.style.background = (i === selIdx) ? '#31405c' : 'none';
+    });
+  }
+
+  function disposeMaterial(material){
+    if (!material) return;
+    const mats = Array.isArray(material) ? material : [material];
+    for (const mat of mats){
+      for (const key of Object.keys(mat)){
+        const value = mat[key];
+        if (value && value.isTexture) value.dispose();
+      }
+      mat.dispose();
+    }
+  }
+  function disposeObject3D(root){
+    if (!root) return;
+    root.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) disposeMaterial(o.material);
+    });
+  }
+  function clearModel(){
+    if (tcontrols) tcontrols.detach();
+    clearMeasurements();
+    if (modelGroup){
+      disposeObject3D(modelGroup);
+      scene.remove(modelGroup); modelGroup = null;
+    }
+    curMeshes = []; curSrcs = null; selIdx = -1; undoStack.length = 0;
+    totalTriCount = 0; activeFileSize = 0;
+    applyRenderQuality();
+    ui.list.innerHTML = '';
+  }
+
+  function updateStats(){
+    ui.stM.textContent = curMeshes.length;
+    ui.stT.textContent = fmtInt(curMeshes.reduce((s, m) => s + m.tris, 0));
+    if (modelGroup){
+      const sz = new THREE.Box3().setFromObject(modelGroup).getSize(new THREE.Vector3());
+      ui.stS.textContent = sz.x.toFixed(1) + ' × ' + sz.y.toFixed(1) + ' × ' + sz.z.toFixed(1) + ' mm';
+    } else ui.stS.textContent = '-';
+  }
+
+  // ---------- 选择 / 编辑 ----------
+  function selEntry(){ return (selIdx >= 0 && curMeshes[selIdx]) ? curMeshes[selIdx] : null; }
+  function setSelect(i){
+    const prev = curMeshes[selIdx];
+    if (prev && prev.mesh.material && prev.mesh.material.emissive) prev.mesh.material.emissive.setHex(0x000000);
+    selIdx = (typeof i === 'number' && i >= 0 && i < curMeshes.length && curMeshes[i].visible) ? i : -1;
+    const cur = curMeshes[selIdx];
+    if (cur){
+      if (cur.mesh.material && cur.mesh.material.emissive) cur.mesh.material.emissive.setHex(SEL_EMISSIVE);
+      if (tcontrols){ tcontrols.attach(cur.mesh); tcontrols.setMode(gmode); }
+    } else if (tcontrols){
+      tcontrols.detach();
+    }
+    renderListSel();
+    updateEditUI();
+  }
+  function setGizmoMode(mode){
+    if (!selEntry()) return;
+    gmode = mode;
+    if (tcontrols){ tcontrols.attach(curMeshes[selIdx].mesh); tcontrols.setMode(mode); }
+    updateEditUI();
+  }
+  function updateEditUI(){
+    const has = !!selEntry();
+    ui.ov.querySelectorAll('.c3d-btn.ed').forEach(b => b.classList.toggle('dis', !has));
+    ['gmove','grot','gscl'].forEach(a => {
+      const b = ui.ov.querySelector('.c3d-btn[data-act="' + a + '"]');
+      if (b) b.classList.toggle('on', has && (
+        (a === 'gmove' && gmode === 'translate') ||
+        (a === 'grot' && gmode === 'rotate') ||
+        (a === 'gscl' && gmode === 'scale')));
+    });
+    const m = curMeshes[selIdx];
+    if (ui.color && m && m.mesh.material && m.mesh.material.color){
+      ui.color.value = '#' + m.mesh.material.color.getHexString();
+    }
+  }
+  // 点选：canvas 指针按下/抬起位移小于阈值视为点击（避开旋转拖动与 gizmo 拖动）
+  function bindPick(){
+    let pdX = 0, pdY = 0, pdOK = false;
+    ui.canvas.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      pdX = e.clientX; pdY = e.clientY; pdOK = true;
+    });
+    ui.canvas.addEventListener('pointerup', e => {
+      if (e.button !== 0 || !pdOK) return;
+      pdOK = false;
+      if (tcontrols && (tcontrols.dragging || tcontrols.axis)) return;  // 正在操作 gizmo
+      if (Math.abs(e.clientX - pdX) > 6 || Math.abs(e.clientY - pdY) > 6) return;
+      pick(e);
+    });
+  }
+  function pick(e){
+    if (!curMeshes.length) return;
+    const r = ui.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((e.clientX - r.left) / r.width) * 2 - 1,
+      -((e.clientY - r.top) / r.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
+    const hits = raycaster.intersectObjects(targets, false);
+    if (measureMode){ measurePick(hits[0] ? hits[0].point : null); return; }
+    if (hits.length){
+      const idx = curMeshes.findIndex(m => m.mesh === hits[0].object);
+      setSelect(idx);
+      toast('已选中：' + curMeshes[idx].name);
+    } else {
+      setSelect(null);
+    }
+  }
+  function measurementScale(){
+    if (!modelGroup) return 1;
+    const diag = new THREE.Box3().setFromObject(modelGroup).getSize(new THREE.Vector3()).length();
+    return Math.max(diag, 1);
+  }
+  function clearMeasurements(){
+    measurePts = [];
+    if (!measureGroup) return;
+    while (measureGroup.children.length){
+      const o = measureGroup.children.pop();
+      if (o.geometry) o.geometry.dispose();
+      if (o.material){ if (o.material.map) o.material.map.dispose(); o.material.dispose(); }
+    }
+  }
+  function measureLabel(text, pos, size){
+    const canvas = document.createElement('canvas');
+    canvas.width = 512; canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgba(20,25,34,.88)'; ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 4; ctx.strokeRect(2, 2, 508, 124);
+    ctx.fillStyle = '#ffe3a3'; ctx.font = 'bold 48px Microsoft YaHei, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, 256, 66);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+    sprite.position.copy(pos);
+    sprite.scale.set(size * 0.55, size * 0.14, 1);
+    return sprite;
+  }
+  function measurePick(point){
+    if (!point){ toast('请点击模型表面进行测量', true); return; }
+    if (!measureGroup) return;
+    const diag = measurementScale();
+    const r = Math.max(diag * 0.004, 0.05);
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd166 }));
+    dot.position.copy(point);
+    measureGroup.add(dot);
+    if (!measurePts.length){
+      measurePts.push(point.clone());
+      toast('已选第 1 点，请点击第 2 点');
+      return;
+    }
+    const p1 = measurePts[0], p2 = point.clone();
+    const dist = p1.distanceTo(p2);
+    const geom = new THREE.BufferGeometry().setFromPoints([p1, p2]);
+    measureGroup.add(new THREE.Line(geom, new THREE.LineBasicMaterial({ color: 0xffd166, depthTest: false })));
+    const mid = p1.clone().add(p2).multiplyScalar(0.5);
+    measureGroup.add(measureLabel(dist.toFixed(2) + ' mm', mid, diag));
+    measurePts = [];
+    toast('✓ 测量距离：' + dist.toFixed(2) + ' mm');
+  }
+  function setSelColor(v){
+    const m = selEntry(); if (!m) return;
+    const mat = m.mesh.material;
+    if (!mat || !mat.color) return;
+    mat.color.set(v);
+    m.color = mat.color.getHex();
+    buildMeshList();
+  }
+  function duplicateSelected(){
+    const m = selEntry(); if (!m) return;
+    const src = m.mesh;
+    const c = src.clone(true);
+    if (src.material.clone) c.material = src.material.clone();
+    const diag = new THREE.Box3().setFromObject(modelGroup).getSize(new THREE.Vector3()).length() || 100;
+    c.position.x += diag * 0.06;   // 原地克隆 + 微偏移
+    c.position.y += diag * 0.03;
+    (src.parent || modelGroup).add(c);
+    const nm = {
+      mesh: c,
+      edge: c.children.find(o => o.isLineSegments) || null,
+      name: m.name + ' 副本', tris: m.tris, visible: true,
+      color: (c.material && c.material.color) ? c.material.color.getHex() : m.color,
+      initP: c.position.clone(), initQ: c.quaternion.clone(), initS: c.scale.clone(),
+    };
+    curMeshes.push(nm);
+    buildMeshList();
+    updateStats();
+    setSelect(curMeshes.length - 1);
+    pushUndo('复制', () => {
+      setSelect(null);
+      const i = curMeshes.indexOf(nm);
+      if (i >= 0) curMeshes.splice(i, 1);
+      if (c.parent) c.parent.remove(c);
+      buildMeshList();
+      updateStats();
+    });
+  }
+  function deleteSelected(){
+    const m = selEntry(); if (!m) return;
+    const idx = selIdx;
+    const parent = m.mesh.parent || modelGroup;
+    if (tcontrols) tcontrols.detach();
+    parent.remove(m.mesh);
+    curMeshes.splice(idx, 1);
+    selIdx = -1;
+    buildMeshList();
+    updateStats();
+    updateEditUI();
+    pushUndo('删除', () => {
+      parent.add(m.mesh);
+      curMeshes.splice(Math.min(idx, curMeshes.length), 0, m);
+      buildMeshList();
+      updateStats();
+    });
+  }
+  function resetSelected(){
+    const m = selEntry(); if (!m) return;
+    const o = m.mesh;
+    const before = { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() };
+    o.position.copy(m.initP); o.quaternion.copy(m.initQ); o.scale.copy(m.initS);
+    pushUndo('重置变换', () => { o.position.copy(before.p); o.quaternion.copy(before.q); o.scale.copy(before.s); });
+  }
+  function pushUndo(label, fn){
+    undoStack.push({ label, fn });
+    if (undoStack.length > 60) undoStack.shift();
+  }
+  function doUndo(){
+    const a = undoStack.pop();
+    if (!a){ toast('没有可撤销的操作'); return; }
+    a.fn();
+    toast('已撤销：' + a.label);
+  }
+
+  // ---------- AI 生成物加入场景（V1.2.0）----------
+  // srcs：与 buildModel 输入同构的 src 数组（{name, attributes:{position,normal}, index, hex}）。
+  // 与 open()/buildModel() 不同：不清空现有模型，逐个追加为 AI_GEN_* 实体，
+  // 走同一套 curMeshes / 模型列表 / 撤销 / 统计 / 适应视图 体系。
+  function addAIObjects(srcs, opts){
+    opts = opts || {};
+    if (!Array.isArray(srcs) || !srcs.length) return 0;
+    show();                                  // 确保覆盖层与 WebGL 已初始化（懒加载时序）
+    if (!glReady) return 0;
+    if (!modelGroup){
+      modelGroup = new THREE.Group();
+      scene.add(modelGroup);
+    }
+    ui.welcome.style.display = 'none';
+    ui.panel.style.display = 'flex';
+    const color = (typeof opts.hex === 'number') ? opts.hex : 0x4a9eff;
+    const edgeMat = new THREE.LineBasicMaterial({ color: 0x14181f });
+    const added = [];
+    let triTotal = curMeshes.reduce((s, m) => s + m.tris, 0);
+    for (const src of srcs){
+      const posAttr = src.attributes && src.attributes.position;
+      if (!posAttr || !posAttr.array || posAttr.array.length < 9) continue;
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(posAttr.array, 3));
+      if (src.attributes.normal && src.attributes.normal.array){
+        geom.setAttribute('normal', new THREE.Float32BufferAttribute(src.attributes.normal.array, 3));
+      } else geom.computeVertexNormals();
+      if (src.index && src.index.array) geom.setIndex(new THREE.Uint32BufferAttribute(src.index.array, 1));
+      const mat = new THREE.MeshPhongMaterial({ color, shininess: 45, specular: 0x222831 });
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.name = src.name || ('AI_GEN_' + (curMeshes.length + added.length + 1));   // V1.2.0：AI_GEN_* 写入 mesh，GLB 导出可保留
+      modelGroup.add(mesh);
+      const tris = (src.index ? src.index.array.length : posAttr.array.length / 3) / 3;
+      triTotal += tris;
+      let edge = null;
+      if (triTotal <= EDGE_AUTO_OFF){
+        edge = new THREE.LineSegments(new THREE.EdgesGeometry(geom, EDGE_THRESH), edgeMat);
+        mesh.add(edge);
+      }
+      const entry = {
+        mesh, edge,
+        name: src.name || ('AI_GEN_' + (curMeshes.length + added.length + 1)),
+        tris, visible: true, color,
+        initP: mesh.position.clone(), initQ: mesh.quaternion.clone(), initS: mesh.scale.clone(),
+      };
+      curMeshes.push(entry);
+      added.push(entry);
+    }
+    if (!added.length) return 0;
+    // 网格地面适配总包围盒
+    const bb = new THREE.Box3().setFromObject(modelGroup);
+    if (gridHelper){
+      const sz = bb.getSize(new THREE.Vector3());
+      const diag = sz.length() || 100;
+      gridHelper.scale.set(diag / 400, 1, diag / 400);
+      gridHelper.position.set((bb.min.x + bb.max.x) / 2, bb.min.y, (bb.min.z + bb.max.z) / 2);
+      gridHelper.visible = gridOn;
+    }
+    buildMeshList();
+    updateStats();
+    fitView();
+    setSelect(curMeshes.length - 1);
+    toast('✓ AI 生成 ' + added.length + ' 个实体（AI_GEN_*），已加入场景');
+    pushUndo('AI生成', () => {
+      setSelect(null);
+      added.forEach(m => {
+        const i = curMeshes.indexOf(m);
+        if (i >= 0) curMeshes.splice(i, 1);
+        if (m.mesh.parent) m.mesh.parent.remove(m.mesh);
+      });
+      buildMeshList();
+      updateStats();
+    });
+    return added.length;
+  }
+
+  // ---------- 导出 GLB ----------
+  function exportGLB(){
+    if (!curMeshes.length) return Promise.reject(new Error('没有可导出的模型'));
+    if (typeof THREE.GLTFExporter !== 'function') return Promise.reject(new Error('内部依赖缺失（GLTFExporter）'));
+    const exporter = new THREE.GLTFExporter();
+    const saved = [];   // 导出时临时隐藏边线（GLTFExporter 只导出可见对象）
+    curMeshes.forEach(m => { if (m.edge){ saved.push([m.edge, m.edge.visible]); m.edge.visible = false; } });
+    const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
+    return new Promise((resolve, reject) => {
+      try{
+        exporter.parse(targets.length ? targets : [new THREE.Object3D()], result => {
+          saved.forEach(p => { p[0].visible = p[1]; });
+          if (result instanceof ArrayBuffer) resolve(result);
+          else reject(new Error('导出结果不是二进制 GLB'));
+        }, { binary: true });
+      }catch(err){
+        saved.forEach(p => { p[0].visible = p[1]; });
+        reject(err);
+      }
+    });
+  }
+  function baseName(n){
+    return (String(n || '').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g, '_')) || 'model';
+  }
+  function screenshotPNG(){
+    if (!glReady || !renderer || !scene || !camera) { toast('3D 视图尚未就绪', true); return; }
+    renderer.render(scene, camera);
+    const url = renderer.domElement.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = baseName(ui.file.textContent || 'model') + '.png';
+    document.body.appendChild(a); a.click(); a.remove();
+    toast('✓ 已保存 3D 截图');
+  }
+  function doExportUI(){
+    if (!curMeshes.length){ toast('没有可导出的模型', true); return; }
+    toast('正在导出 GLB…');
+    exportGLB().then(buf => {
+      const blob = new Blob([buf], { type: 'model/gltf-binary' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = baseName(ui.file.textContent || 'model') + '.glb';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      toast('✓ 已导出 ' + a.download + '（' + fmtInt(buf.byteLength) + ' 字节）');
+    }).catch(err => {
+      console.error(err);
+      toast('导出失败：' + (err && err.message ? err.message : err), true);
+    });
+  }
+
+  // ---------- 视图 ----------
+  function fitView(){ if (modelGroup) focusBox(new THREE.Box3().setFromObject(modelGroup)); }
+  function setView(kind){
+    if (!modelGroup || !camera || !controls) return;
+    const bb = new THREE.Box3().setFromObject(modelGroup);
+    if (bb.isEmpty()) return;
+    const c = bb.getCenter(new THREE.Vector3());
+    const sz = bb.getSize(new THREE.Vector3());
+    const diag = Math.max(sz.length(), 1e-3);
+    const dirs = {
+      iso: [1, 0.62, 1], front: [0, 0, 1], back: [0, 0, -1],
+      left: [-1, 0, 0], right: [1, 0, 0], top: [0, 1, 0.001],
+    };
+    const normalizedKind = dirs[kind] ? kind : 'iso';
+    if (ui.viewSel && ui.viewSel.value !== normalizedKind) ui.viewSel.value = normalizedKind;
+    const d = new THREE.Vector3(...dirs[normalizedKind]).normalize();
+    kind = normalizedKind;
+    camera.up.set(0, 1, 0);
+    if (kind === 'top') camera.up.set(0, 0, -1);
+    camera.position.copy(c).addScaledVector(d, diag * 1.9);
+    camera.near = Math.max(diag / 1000, 0.01);
+    camera.far = diag * 100;
+    camera.updateProjectionMatrix();
+    controls.target.copy(c);
+    controls.update();
+  }
+  function focusBox(bb){
+    if (bb.isEmpty()) return;
+    const c = bb.getCenter(new THREE.Vector3());
+    const sz = bb.getSize(new THREE.Vector3());
+    const diag = Math.max(sz.length(), 1e-3);
+    const dist = diag * 1.9;
+    const dir = new THREE.Vector3(1, 0.62, 1).normalize();
+    camera.position.copy(c).addScaledVector(dir, dist);
+    camera.near = Math.max(diag / 1000, 0.01);
+    camera.far = diag * 100;
+    camera.updateProjectionMatrix();
+    controls.target.copy(c);
+    controls.update();
+  }
+
+  // ---------- 显示切换 ----------
+  function show(){
+    if (!ui.ov) buildUI();
+    ui.ov.style.display = 'flex';
+    if (!curMeshes.length && ui.welcome) ui.welcome.style.display = 'flex';
+    initGL();
+    if (glReady) controls.enabled = true;
+    requestAnimationFrame(onResize);
+  }
+  function hide(){ if (ui.ov){ ui.ov.style.display = 'none'; if (glReady) controls.enabled = false; } }
+  function isActive(){ return !!ui.ov && ui.ov.style.display !== 'none'; }
+
+  // ---------- 杂项 ----------
+  let toastTimer = null;
+  function toast(msg, isErr){
+    ui.toast.textContent = msg;
+    ui.toast.style.display = 'block';
+    ui.toast.style.borderColor = isErr ? '#ff5f6d' : '#3a4557';
+    ui.toast.style.color = isErr ? '#ffd3d6' : '#d8e0ec';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => ui.toast.style.display = 'none', isErr ? 6000 : 3200);
+  }
+  function setLoading(on, text){
+    ui.loading.style.display = on ? 'flex' : 'none';
+    ui.cancel.style.display = on ? 'inline-block' : 'none';
+    if (text) ui.loadText.textContent = text;
+  }
+  function fmtInt(n){ return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+  window.CAD3D = {
+    is3D: name => EXT_RE.test(name),
+    getMeshSrcs: () => curSrcs,
+    open,
+    show, hide, isActive,
+    setView, screenshotPNG, clearMeasurements,
+    // AI 建模接入（V1.2.0）：add(srcs, opts) → 返回成功加入的实体数
+    ai: {
+      add: addAIObjects,
+      count: () => curMeshes.length,
+    },
+    debug: () => {
+      const m = curMeshes[selIdx];
+      return {
+        glReady, meshes: curMeshes.length,
+        tris: curMeshes.reduce((s, x) => s + x.tris, 0),
+        panMode, leftBtn: (glReady && controls) ? controls.mouseButtons.LEFT : null,
+        sel: selIdx, selName: m ? m.name : null,
+        selPos: m ? [m.mesh.position.x, m.mesh.position.y, m.mesh.position.z] : null,
+        selColor: (m && m.mesh.material && m.mesh.material.color) ? m.mesh.material.color.getHex() : null,
+        gmode: m ? gmode : null,
+        undo: undoStack.length, fmt: lastFmt,
+        trisTotal: totalTriCount, fileSize: activeFileSize,
+        measureMode, measureItems: measureGroup ? measureGroup.children.length : 0,
+      };
+    },
+    // 内部编辑接口（亦供自动化测试调用）
+    edit: {
+      select: i => { setSelect(typeof i === 'number' ? i : null); return selIdx; },
+      move: (dx, dy, dz) => {
+        const m = selEntry(); if (!m) return false;
+        const o = m.mesh;
+        const before = { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() };
+        o.position.x += dx; o.position.y += dy; o.position.z += dz;
+        pushUndo('移动', () => { o.position.copy(before.p); o.quaternion.copy(before.q); o.scale.copy(before.s); });
+        return true;
+      },
+      setColor: v => { setSelColor(v); return !!selEntry(); },
+      duplicate: () => { const n0 = curMeshes.length; duplicateSelected(); return curMeshes.length > n0; },
+      remove: () => { if (!selEntry()) return false; deleteSelected(); return true; },
+      reset: () => { if (!selEntry()) return false; resetSelected(); return true; },
+      undo: () => { doUndo(); return undoStack.length; },
+      mode: m => { setGizmoMode(m); return gmode; },
+      exportGLB: () => exportGLB(),
+    },
+  };
+})();
