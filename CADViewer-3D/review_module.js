@@ -74,11 +74,13 @@
       const t = (parseInt(getG(ent, 70), 10) || 0) & 7;
       const p13 = [num(getG(ent, 13), 0), num(getG(ent, 23), 0)];
       const p14 = [num(getG(ent, 14), 0), num(getG(ent, 24), 0)];
-      const p10 = [num(getG(ent, 10), 0), num(getG(ent, 20), 0)];
+      const p10 = [num(getG(ent, 10), null), num(getG(ent, 20), null)];
+      const p11 = [num(getG(ent, 11), null), num(getG(ent, 21), null)];
       let a0 = p13[0], b0 = p14[0], a1 = p13[1], b1 = p14[1];
       // 端点缺失/重合时退回尺寸线点
       if (Math.abs(a0 - b0) < 1e-9 && Math.abs(a1 - b1) < 1e-9){
-        a0 = p10[0]; b0 = p10[0]; a1 = p10[1]; b1 = p10[1];
+        a0 = p10[0] == null ? 0 : p10[0]; b0 = a0;
+        a1 = p10[1] == null ? 0 : p10[1]; b1 = a1;
       }
       const dx = Math.abs(b0 - a0), dy = Math.abs(b1 - a1);
       const axis = dx >= dy ? 'h' : 'v';
@@ -90,6 +92,7 @@
         ent, dimType: t, axis, a: lo, b: hi, span: hi - lo, meas,
         skew: t === 0 && dx > 1e-9 && dy > 1e-9,
         text, value: parseDimValue(text, meas),
+        linePos: p10, textPos: p11, layer: getG(ent, 8) || '0',
       });
     }
     return out;
@@ -155,9 +158,14 @@
   // ---------- 规则 1：重复 / 矛盾标注 ----------
   function ruleDuplicateDims(dims){
     const groups = new Map();
+    const posKey = v => Number.isFinite(v) ? v.toFixed(2) : 'na';
     for (const d of dims){
       if (d.dimType > 1 || d.span < 1e-6) continue;
-      const k = d.axis + '|' + d.a.toFixed(2) + '|' + d.b.toFixed(2);
+      // 相同测量区间可能在上/下或左/右两条尺寸线上重复标注，
+      // 只有区间、尺寸线位置、文字位置和图层同时重合，才算同一视觉位置。
+      const lp = (d.linePos || []).map(posKey).join(',');
+      const tp = (d.textPos || []).map(posKey).join(',');
+      const k = d.axis + '|' + d.a.toFixed(2) + '|' + d.b.toFixed(2) + '|' + lp + '|' + tp + '|' + (d.layer || '0');
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(d);
     }
@@ -173,7 +181,7 @@
         issues.push({
           level: 'warn', rule: '重复标注',
           title: `同一位置有 ${arr.length} 个相同标注`,
-          detail: `值 ${vals[0]}，位置 ${arr[0].axis === 'h' ? 'X' : 'Y'} = ${arr[0].a}~${arr[0].b}。` +
+          detail: `值 ${vals[0]}，位置 ${arr[0].axis === 'h' ? 'X' : 'Y'} = ${arr[0].a}~${arr[0].b}（图层 ${arr[0].layer || '0'}）。` +
                   `若确为「尺寸+公差」分层标注可忽略。`,
           ent: arr[1].ent,
         });

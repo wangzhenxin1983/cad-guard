@@ -31,7 +31,7 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
   // ---------- 规则单元测试（合成数据，不依赖图纸） ----------
   const unit = await p.evaluate(() => {
     const R = window.CADReview._rules;
-    const dim = (o) => Object.assign({ dimType: 0, axis: 'h', a: 0, b: 10, span: 10, meas: 10, skew: false, text: '', value: 10, ent: null }, o);
+    const dim = (o) => Object.assign({ dimType: 0, axis: 'h', a: 0, b: 10, span: 10, meas: 10, skew: false, text: '', value: 10, ent: null, linePos: [0, 0], textPos: [0, 0], layer: '0' }, o);
     const has = (list, rule) => list.some(i => i.rule === rule);
     const out = {};
 
@@ -81,6 +81,23 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
     out.r1_conflict = R.ruleDuplicateDims([
       dim({ a: 0, b: 10, text: '10', value: 10 }), dim({ a: 0, b: 10, text: '12', value: 12 }),
     ]).filter(i => i.level === 'error').length;
+    out.r1_offset = R.ruleDuplicateDims([
+      dim({ linePos: [5, 10], textPos: [5, 10] }),
+      dim({ linePos: [5, 20], textPos: [5, 20] }),
+    ]).length;
+    out.r1_vertOffset = R.ruleDuplicateDims([
+      dim({ axis: 'v', a: 0, b: 20, span: 20, linePos: [10, 5], textPos: [10, 5] }),
+      dim({ axis: 'v', a: 0, b: 20, span: 20, linePos: [30, 5], textPos: [30, 5] }),
+    ]).length;
+    out.r1_same = R.ruleDuplicateDims([
+      dim({ linePos: [5, 10], textPos: [5, 10] }),
+      dim({ linePos: [5, 10], textPos: [5, 10] }),
+    ]).length;
+    out.r1_layer = R.ruleDuplicateDims([
+      dim({ linePos: [5, 10], textPos: [5, 10], layer: 'A' }),
+      dim({ linePos: [5, 10], textPos: [5, 10], layer: 'B' }),
+    ]).length;
+
     out.r2_chain = R.ruleDimChains([
       dim({ a: 0, b: 100, span: 100, text: '100', value: 100 }),
       dim({ a: 0, b: 40, span: 40, text: '40', value: 40 }),
@@ -399,6 +416,10 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
   chk('R9 齐全 / 空文本 均静默', unit.r9_full === 0 && unit.r9_empty === 0);
   chk('R10 非优先比例提示 / 优先比例静默', unit.r10_bad === 1 && unit.r10_ok === 0 && unit.r10_none === 0, JSON.stringify(unit.r10_bad));
   chk('R1 矛盾标注仍能检出', unit.r1_conflict === 1);
+  chk('R1 同一区间但不同尺寸线位置不判重复', unit.r1_offset === 0 && unit.r1_vertOffset === 0,
+      JSON.stringify({ horizontal: unit.r1_offset, vertical: unit.r1_vertOffset }));
+  chk('R1 同一区间的真实重复标注仍能检出', unit.r1_same === 1, JSON.stringify({ same: unit.r1_same }));
+  chk('R1 不同图层的同区间标注不判重复', unit.r1_layer === 0, JSON.stringify({ layer: unit.r1_layer }));
   chk('R2 尺寸链不闭合仍能检出', unit.r2_chain === 1);
   chk('R3 公差缺失仍能检出', unit.r3_noTol === 1);
   chk('R6 非标粗糙度仍能检出', unit.r6_ra >= 1);
