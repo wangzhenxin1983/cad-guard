@@ -1,32 +1,25 @@
 {
   "name": "CADViewer-全能版",
   "version": "1.5.2",
-  "buildTime": "2026-11-11T02:52:56.518Z",
-  "builtAt": "2026-11-11T02:52:56.518Z",
-  "gitCommit": "267d50c24a5fc6fb6c9a06db4f3e09935cd949a9",
+  "buildTime": "2026-11-11T02:59:59.263Z",
+  "builtAt": "2026-11-11T02:59:59.263Z",
+  "gitCommit": "654fb1412ec9ca9d6530c2f9f3922e8b6af30310",
   "gitTag": null,
   "gitDirty": true,
-  "sha256": "0890183571b1002d45a91bd61120af7f98284afa51e135b6fb3b040d436fe914",
+  "sha256": "9ee03c72ea538a2cfedd3b3b87910455d08643875f87b3b2e607b48df876cfc5",
   "files": {
     "canonical": {
       "path": "CADViewer-全能版.html",
       "size": 13185226,
-      "sha256": "0890183571b1002d45a91bd61120af7f98284afa51e135b6fb3b040d436fe914",
-      "md5": "9c3de77a89d33fa3ff4948a49ccad50e"
+      "sha256": "9ee03c72ea538a2cfedd3b3b87910455d08643875f87b3b2e607b48df876cfc5",
+      "md5": "5316ae85f7dd395173e077d021764b0d"
     },
     "archive": {
       "path": "release/CADViewer-全能版-1.5.2.html",
       "size": 13185226,
-      "sha256": "0890183571b1002d45a91bd61120af7f98284afa51e135b6fb3b040d436fe914",
-      "md5": "9c3de77a89d33fa3ff4948a49ccad50e"
+      "sha256": "9ee03c72ea538a2cfedd3b3b87910455d08643875f87b3b2e607b48df876cfc5",
+      "md5": "5316ae85f7dd395173e077d021764b0d"
     }
   },
-  "deploymentTargets": [
-    {
-      "id": "workbuddy-online",
-      "fileName": "index.html",
-      "publishedAt": "2026-11-11T02:52:56.518Z",
-      "sha256": "0890183571b1002d45a91bd61120af7f98284afa51e135b6fb3b040d436fe914"
-    }
-  ]
+  "deploymentTargets": []
 }

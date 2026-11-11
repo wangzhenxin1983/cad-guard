@@ -5,6 +5,7 @@
   "description": "机械图纸智能审查平台——面向设计审图与制造工艺审查的一体化工具",
   "scripts": {
     "build": "node CADViewer-3D/build_single_all.cjs",
+    "build:online": "node CADViewer-3D/build_online_split.cjs",
     "verify": "node scripts/verify_release.cjs",
     "test:syntax": "node scripts/check_syntax.cjs",
     "test:smoke": "node CADViewer-3D/test_smoke.cjs",
