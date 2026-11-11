@@ -23,6 +23,8 @@
     "publish:online": "node scripts/publish.cjs --online:single",
     "publish:artifacts": "node CADViewer-3D/build_single_all.cjs",
     "test:online": "node scripts/check_online.cjs",
+    "test:online:app": "node scripts/check_online.cjs --app",
+    "test:online:platform": "node scripts/check_online.cjs --platform",
     "test:aiengineer": "node CADViewer-3D/test_ai_engineer_v14.cjs",
     "verify:rules": "node scripts/verify_rule_registry.cjs",
     "stage:workbuddy": "node scripts/stage_workbuddy.cjs --single",

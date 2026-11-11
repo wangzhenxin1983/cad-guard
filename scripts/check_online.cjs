@@ -1,14 +1,39 @@
 'use strict';
-// WorkBuddy 线上门禁：支持 single-file 和 split 两种部署模式。
+// WorkBuddy 线上门禁：拆分为「应用门禁」与「平台门禁」两条独立链路。
+//   node scripts/check_online.cjs            # 默认双门禁全量
+//   node scripts/check_online.cjs --app      # 仅应用门禁（平台 backlog 不阻断应用回归）
+//   node scripts/check_online.cjs --platform # 仅平台门禁（独立列出安全头/压缩/缓存缺失）
+// 应用门禁：版本 / SHA-256 / 部署模式 / 70 条规则 / AI·审图·知识库 / 单文件 3D / 移动端 / 控制台错误
+// 平台门禁：HSTS / CSP / nosniff / Referrer-Policy / Permissions-Policy / 压缩 / 缓存
 const { resolvePlaywright, resolveEdge } = require('../CADViewer-3D/test_helpers.cjs');
 const { chromium } = resolvePlaywright();
 const edge = resolveEdge();
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
 const target = process.env.CAD_ONLINE_URL || '';
-let pass = 0, fail = 0, warn = 0;
-function chk(name, ok, detail){ console.log((ok ? 'PASS' : 'FAIL') + ' | ' + name + (detail ? ' | ' + String(detail).slice(0, 240) : '')); ok ? pass++ : fail++; }
-function wst(name, detail){ console.log('WARN | ' + name + (detail ? ' | ' + detail : '')); warn++; }
+const argv = process.argv.slice(2);
+const runApp = argv.includes('--app') || (!argv.includes('--platform'));
+const runPlatform = argv.includes('--platform') || (!argv.includes('--app'));
+
+const MODE = {
+  app: { pass: 0, fail: 0, warn: 0 },
+  platform: { pass: 0, fail: 0, warn: 0 },
+};
+function chk(gate, name, ok, detail){
+  const m = MODE[gate];
+  console.log((ok ? 'PASS' : 'FAIL') + ' | ' + name + (detail ? ' | ' + String(detail).slice(0, 240) : ''));
+  ok ? m.pass++ : m.fail++;
+}
+function wst(gate, name, detail){
+  const m = MODE[gate];
+  console.log('WARN | ' + name + (detail ? ' | ' + detail : ''));
+  m.warn++;
+}
 function safeTarget(raw){ const u = new URL(raw); u.search = ''; u.hash = ''; return u.toString(); }
 const delay = ms => new Promise(r => setTimeout(r, ms));
+
 async function waitApp(page, timeout){
   const start = Date.now();
   let last = null;
@@ -39,63 +64,139 @@ async function wait3D(page, timeout){
   }
   return false;
 }
+async function waitFor(page, timeout, fn){
+  const start = Date.now();
+  while (Date.now() - start < timeout){
+    try{ if (await page.evaluate(fn)) return true; }catch(_){}
+    await delay(500);
+  }
+  return false;
+}
+
+// ---------- 平台门禁 ----------
+async function platformGate(res){
+  console.log('=== PLATFORM GATE (平台门禁) ===');
+  const headers = res.headers;
+  const csp = headers.get('content-security-policy') || '';
+  chk('platform','HSTS', !!headers.get('strict-transport-security'), headers.get('strict-transport-security'));
+  chk('platform','nosniff', (headers.get('x-content-type-options') || '').toLowerCase() === 'nosniff', headers.get('x-content-type-options'));
+  chk('platform','Referrer-Policy', !!headers.get('referrer-policy'), headers.get('referrer-policy'));
+  chk('platform','Permissions-Policy', !!headers.get('permissions-policy'), headers.get('permissions-policy'));
+  chk('platform','CSP frame-ancestors', /frame-ancestors\s+'none'/.test(csp), csp ? '已下发 CSP' : '未下发 CSP');
+  chk('platform','Cache-Control', !!headers.get('cache-control'), headers.get('cache-control'));
+  const encoding = headers.get('content-encoding') || '';
+  if (/gzip|br/i.test(encoding)) chk('platform','文本压缩', true, encoding);
+  else wst('platform','文本压缩未在响应头体现', 'WorkBuddy 云应启用 Brotli/Gzip');
+}
+
+// ---------- 应用门禁 ----------
+async function appGate(buf, res){
+  console.log('=== APP GATE (应用门禁) ===');
+
+  // SHA-256 与本地生产包比对（线上 HTML 须与本地生产包逐字节一致）
+  const onlineSha = crypto.createHash('sha256').update(buf).digest('hex');
+  // 本地生产包优先取部署源 localDir（工作/CAD编辑器在线版），缺失时回退到暂存包
+  let localPkg = process.env.CAD_LOCAL_PKG || path.resolve(__dirname, '..', '..', 'CAD编辑器在线版', 'index.html');
+  if (!fs.existsSync(localPkg)){
+    const alt = path.resolve(__dirname, '..', 'release', 'workbuddy-stage', 'single', 'site', 'index.html');
+    if (fs.existsSync(alt)) localPkg = alt;
+  }
+  let shaOk = false, shaDetail = '';
+  if (fs.existsSync(localPkg)){
+    const localSha = crypto.createHash('sha256').update(fs.readFileSync(localPkg)).digest('hex');
+    shaOk = onlineSha === localSha;
+    shaDetail = shaOk ? onlineSha.slice(0, 16) : (onlineSha.slice(0, 16) + ' vs ' + localSha.slice(0, 16));
+  } else {
+    shaDetail = '本地生产包不存在: ' + localPkg;
+  }
+  chk('app','SHA-256 与本地生产包一致', shaOk, shaDetail);
+
+  chk('app','HTTP 状态', res.ok, res.status);
+
+  const browser = await chromium.launch({ executablePath: edge, headless: true });
+  const errors = [];
+  try{
+    const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
+    page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+    page.on('response', r => { if (r.status() >= 400) errors.push('HTTP ' + r.status() + ': ' + r.url()); });
+    const runtimeRequests = [];
+    page.on('request', r => { if (/dist\/3d-runtime\..*\.js/.test(r.url())) runtimeRequests.push(r.url()); });
+    await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    const meta = await waitApp(page, 45000);
+    const mode = meta.mode || (meta.lazy ? 'split' : (meta.has3D ? 'single-file' : 'unknown'));
+    console.log('MODE | ' + mode);
+    chk('app','版本元数据', !!meta.version, meta.version);
+    chk('app','构建时间元数据', !!meta.build, meta.build);
+    chk('app','部署模式可识别', mode !== 'unknown', mode);
+    chk('app','审图规则 >= 70', meta.rules >= 70, meta.rules);
+    chk('app','AI/审图入口', !!(await page.$('#btnAI')) && !!(await page.$('#btnReview')));
+    chk('app','知识库/工艺能力/结构化抽取可用', meta.hasKB && meta.hasPC && meta.hasStructured, JSON.stringify(meta));
+
+    if (mode === 'single-file'){
+      chk('app','单文件版首屏已包含 3D', meta.has3D && !meta.lazy, JSON.stringify({ has3D: meta.has3D, lazy: meta.lazy }));
+      chk('app','单文件版无 3D 子资源请求', runtimeRequests.length === 0, runtimeRequests.join(', '));
+      // 单文件 3D：先点击 #btn3D 激活渲染上下文，再等待 glReady
+      await page.click('#btn3D');
+      const initOk = await wait3D(page, 60000);
+      chk('app','单文件版 3D 初始化', initOk);
+      // 加载 cube.stp 样例，断言至少 1 个模型与三角面
+      let stepOk = false, stepDetail = '';
+      try{
+        const stepPath = process.env.CAD_TEST_STEP || path.resolve(__dirname, '..', 'CADViewer-3D', 'samples', 'cube.stp');
+        // 文件输入为隐藏元素，Playwright 的 setInputFiles 可直接作用于隐藏 input；
+        // 仅等待其挂载（attached），不等待可见，避免 hidden 超时。
+        await page.waitForSelector('#fileInput', { state: 'attached', timeout: 15000 });
+        await page.setInputFiles('#fileInput', stepPath);
+        stepOk = await waitFor(page, 60000, () => {
+          try{ const d = window.CAD3D.debug(); return d.meshes >= 1 && d.tris >= 1; }catch(_){ return false; }
+        });
+        const d = await page.evaluate(() => window.CAD3D.debug().meshes + '/' + window.CAD3D.debug().tris).catch(() => 'n/a');
+        stepDetail = 'meshes/tris=' + d;
+      }catch(e){ stepDetail = 'EXC: ' + e.message; }
+      chk('app','单文件版真实 STEP 加载', stepOk, stepDetail);
+    } else if (mode === 'split'){
+      chk('app','分包版首屏未加载 3D', meta.lazy && !meta.has3D, JSON.stringify({ has3D: meta.has3D, lazy: meta.lazy }));
+      chk('app','分包版首屏未请求 3D 运行时', runtimeRequests.length === 0, runtimeRequests.join(', '));
+      await page.click('#btn3D');
+      chk('app','首次进入 3D 后运行时加载成功', await wait3D(page, 60000));
+      chk('app','分包 runtime 请求成功', runtimeRequests.length >= 1, runtimeRequests.join(', '));
+    }
+    chk('app','页面无运行错误', errors.length === 0, errors.join(' || '));
+
+    const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await mobile.goto(target, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await waitApp(mobile, 45000);
+    const mb = await mobile.evaluate(() => ({ innerWidth, scrollWidth: document.documentElement.scrollWidth, bodyWidth: document.body.scrollWidth, toolbarClient: document.getElementById('toolbar')?.clientWidth || 0, toolbarScroll: document.getElementById('toolbar')?.scrollWidth || 0 }));
+    chk('app','移动端页面无横向溢出', mb.scrollWidth <= mb.innerWidth + 1 && mb.bodyWidth <= mb.innerWidth + 1, JSON.stringify(mb));
+    chk('app','移动端工具栏独立横向滚动', mb.toolbarScroll >= mb.toolbarClient, JSON.stringify(mb));
+  } finally { await browser.close(); }
+}
+
 (async () => {
   if (!target) throw new Error('请先设置 CAD_ONLINE_URL 环境变量');
   const u = new URL(target);
   if (u.protocol !== 'https:') throw new Error('线上检查仅允许 HTTPS 地址');
   console.log('TARGET | ' + safeTarget(target));
 
-  const resp = await fetch(target, { redirect: 'follow' });
-  chk('HTTP 状态', resp.ok, resp.status);
-  const headers = resp.headers;
-  const csp = headers.get('content-security-policy') || '';
-  chk('HSTS', !!headers.get('strict-transport-security'), headers.get('strict-transport-security'));
-  chk('nosniff', (headers.get('x-content-type-options') || '').toLowerCase() === 'nosniff', headers.get('x-content-type-options'));
-  chk('Referrer-Policy', !!headers.get('referrer-policy'), headers.get('referrer-policy'));
-  chk('Permissions-Policy', !!headers.get('permissions-policy'), headers.get('permissions-policy'));
-  chk('CSP frame-ancestors', /frame-ancestors\s+'none'/.test(csp), csp ? '已下发 CSP' : '未下发 CSP');
-  const encoding = headers.get('content-encoding') || '';
-  if (/gzip|br/i.test(encoding)) chk('文本压缩', true, encoding); else wst('文本压缩未在响应头体现', 'WorkBuddy 云应启用 Brotli/Gzip');
+  const res = await fetch(target, { redirect: 'follow' });
+  const buf = Buffer.from(await res.arrayBuffer());
 
-  const browser = await chromium.launch({ executablePath: edge, headless: true });
-  try{
-    const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
-    const errors = [], runtimeRequests = [];
-    page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-    page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
-    page.on('response', r => { if (r.status() >= 400) errors.push('HTTP ' + r.status() + ': ' + r.url()); });
-    page.on('request', r => { if (/dist\/3d-runtime\..*\.js/.test(r.url())) runtimeRequests.push(r.url()); });
-    await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    const meta = await waitApp(page, 45000);
-    const mode = meta.mode || (meta.lazy ? 'split' : (meta.has3D ? 'single-file' : 'unknown'));
-    console.log('MODE | ' + mode);
-    chk('版本元数据', !!meta.version, meta.version);
-    chk('构建时间元数据', !!meta.build, meta.build);
-    chk('部署模式可识别', mode !== 'unknown', mode);
-    chk('审图规则 >= 70', meta.rules >= 70, meta.rules);
-    chk('AI/审图入口', !!await page.$('#btnAI') && !!await page.$('#btnReview'));
-    chk('知识库/工艺能力/结构化抽取可用', meta.hasKB && meta.hasPC && meta.hasStructured, JSON.stringify(meta));
+  if (runPlatform) await platformGate(res);
+  if (runApp) await appGate(buf, res);
 
-    if (mode === 'single-file'){
-      chk('单文件版首屏已包含 3D', meta.has3D && !meta.lazy, JSON.stringify({ has3D:meta.has3D, lazy:meta.lazy }));
-      chk('单文件版无 3D 子资源请求', runtimeRequests.length === 0, runtimeRequests.join(', '));
-      chk('单文件版 3D 内核可用', await wait3D(page, 30000));
-    } else if (mode === 'split'){
-      chk('分包版首屏未加载 3D', meta.lazy && !meta.has3D, JSON.stringify({ has3D:meta.has3D, lazy:meta.lazy }));
-      chk('分包版首屏未请求 3D 运行时', runtimeRequests.length === 0, runtimeRequests.join(', '));
-      await page.click('#btn3D');
-      chk('首次进入 3D 后运行时加载成功', await wait3D(page, 60000));
-      chk('分包 runtime 请求成功', runtimeRequests.length >= 1, runtimeRequests.join(', '));
+  for (const g of ['app','platform']){
+    if ((g === 'app' && runApp) || (g === 'platform' && runPlatform)){
+      console.log('--- ' + (g === 'app' ? 'APP' : 'PLATFORM') + ' GATE: pass=' + MODE[g].pass + ' fail=' + MODE[g].fail + ' warn=' + MODE[g].warn + ' ---');
     }
-    chk('页面无运行错误', errors.length === 0, errors.join(' || '));
+  }
+  const tPass = MODE.app.pass + MODE.platform.pass;
+  const tFail = MODE.app.fail + MODE.platform.fail;
+  const tWarn = MODE.app.warn + MODE.platform.warn;
+  console.log('RESULT | pass=' + tPass + ' fail=' + tFail + ' warn=' + tWarn);
 
-    const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    await mobile.goto(target, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    await waitApp(mobile, 45000);
-    const mb = await mobile.evaluate(() => ({ innerWidth, scrollWidth: document.documentElement.scrollWidth, bodyWidth: document.body.scrollWidth, toolbarClient: document.getElementById('toolbar')?.clientWidth || 0, toolbarScroll: document.getElementById('toolbar')?.scrollWidth || 0 }));
-    chk('移动端页面无横向溢出', mb.scrollWidth <= mb.innerWidth + 1 && mb.bodyWidth <= mb.innerWidth + 1, JSON.stringify(mb));
-    chk('移动端工具栏独立横向滚动', mb.toolbarScroll >= mb.toolbarClient, JSON.stringify(mb));
-  } finally { await browser.close(); }
-  console.log('RESULT | pass=' + pass + ' fail=' + fail + ' warn=' + warn);
-  if (fail) process.exitCode = 1;
+  let failed = false;
+  if (runApp && MODE.app.fail > 0) failed = true;
+  if (runPlatform && MODE.platform.fail > 0) failed = true;
+  if (failed) process.exitCode = 1;
 })().catch(e => { console.error('FAIL | 线上检查异常 | ' + (e && e.message ? e.message : e)); process.exitCode = 1; });
