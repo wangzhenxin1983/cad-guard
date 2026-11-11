@@ -18,7 +18,9 @@
     "test:release": "node scripts/verify_release.cjs",
     "test": "node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs",
     "test:full": "node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs && node CADViewer-3D/test_shipped.cjs && node CADViewer-3D/e2e_merged.cjs && node CADViewer-3D/test_3d_v11.cjs && node CADViewer-3D/test_ai_v12.cjs && node CADViewer-3D/qa_ai_v12.cjs && node CADViewer-3D/test_ai_engineer_v14.cjs && node CADViewer-3D/test_wb_v13.cjs && node CADViewer-3D/review_e2e.cjs",
-    "publish:online": "node CADViewer-3D/build_single_all.cjs --publish-online",
+    "publish": "node scripts/publish.cjs",
+    "publish:online": "node scripts/publish.cjs --online",
+    "publish:artifacts": "node CADViewer-3D/build_single_all.cjs --publish-online",
     "test:online": "node scripts/check_online.cjs",
     "test:aiengineer": "node CADViewer-3D/test_ai_engineer_v14.cjs"
   },
