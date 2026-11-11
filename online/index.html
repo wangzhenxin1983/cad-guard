@@ -4,12 +4,18 @@
 <meta charset="UTF-8" data-page-node-id="wf7gPsUqwtOHaONsHksAHK">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" data-page-node-id="VMYtleSdGsTSBa4BWk4ZOA">
 <meta name="referrer" content="no-referrer">
+<!-- 应用层安全基线（不依赖托管网关即可生效，file:// 与在线均适用）。
+     script-src 允许内联脚本（单文件必需）与同源脚本，并放行 Blob Worker（DWG 转换线程）；
+     禁止外部脚本、object/embed、<base>、页面被嵌套（frame-ancestors 由网关 X-Frame-Options 兜底）、
+     未授权连接（connect-src 仅放行同源/HTTPS/本地 Ollama）。
+     严格 CSP（去除 unsafe-inline）需待平台侧为单文件版提供 nonce 注入能力。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; object-src 'none'; base-uri 'none'; worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:11434 http://127.0.0.1:11434">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
-<meta name="cad-viewer-version" content="1.6.2" data-page-node-id="v133version">
-<meta name="cad-viewer-build" content="2026-11-11T06:26:21.679Z" data-page-node-id="v130build">
+<meta name="cad-viewer-version" content="1.6.4" data-page-node-id="v133version">
+<meta name="cad-viewer-build" content="2026-11-11T12:24:49.552Z" data-page-node-id="v130build">
 <meta name="cad-viewer-deployment" content="split">
 <meta name="description" content="面向设计审图与制造工艺审查的一体化工具 —— 设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助">
-<title>机械图纸智能审查平台 V1.6.2</title>
+<title>机械图纸智能审查平台 V1.6.4</title>
 <style>
   :root{
     --bg:#1a1d23; --panel:#22272e; --panel2:#2b313a; --line:#3a414c;
@@ -196,14 +202,19 @@
 <script>
 (function(){
   window.CAD_LAZY_3D = true;
-  window.CAD_3D_RUNTIME = "dist/3d-runtime.ee7f4c6a91a51430.js";
+  window.CAD_3D_RUNTIME = "3d-runtime.ee7f4c6a91a51430.js";
   let pending = null;
   window.CADLoad3D = function(){
     if (window.CAD3D) return Promise.resolve(window.CAD3D);
     if (pending) return pending;
     pending = new Promise(function(resolve, reject){
       const s = document.createElement('script');
-      s.src = window.CAD_3D_RUNTIME;
+      let _src = window.CAD_3D_RUNTIME;
+      try {
+        const _sc = new URLSearchParams(location.search).get('sharecode');
+        if (_sc) _src += (_src.indexOf('?') >= 0 ? '&' : '?') + 'sharecode=' + encodeURIComponent(_sc);
+      } catch (e) {}
+      s.src = _src;
       s.async = true;
       s.charset = 'utf-8';
       s.onload = function(){
@@ -11090,23 +11101,35 @@ const RULE_DISAMBIGUATION = {
   }
 
   // ---------- 规则 35：沉头/沉孔角度规范 ----------
-  // R18 已检查"沉头/沉孔缺深度"，这里加角度检查：
-  // 有"沉头/沉孔"关键词但同段完全没有角度数字（90/180/90°）。
+  // 铁则：只在「尺寸标注语境」下要求角度，纯文字工艺说明（如 "COUNTERSINK TAPPED HOLES"）跳过
+  // 判定为「尺寸标注语境」的特征：句子内同时出现 countersink 关键词 + (数字带单位符号 / Ø/M/φ/R/×)
+  // 判定为「纯文字工艺说明」：句子只有文字，没有任何尺寸/测量符号
   const COUNTERSINK_RE = /沉头|沉孔|counter(sink|bore)/i;
   const ANGLE_NUM_RE = /\b(89|90|180|8[0-9]|9[0-9]|1[0-8][0-9])°?/;
+  // 尺寸标注意图特征：数字带单位/符号，或工程符号（Ø、φ、R、M 螺纹、× 乘号）
+  const DIM_CALLOUT_INTENT_RE =
+    /\b\d+[°"']|Ø|φ|R\s*\d+|M\s*\d|×|x\s*\d|-\s*\d+|\b\d+\.\d+\b/i;
+  // 通用工艺说明模式（这些句子里的 countersink 是过程动词，不是需要标注的特征）
+  const PROCESS_NOTE_RE =
+    /(to\s+(body|face|surface|size)|after\s+(tap|tapping|thread|drill)|remov(e|ing)|debur|sharpen|chamfer)/i;
   function ruleCountersinkAngle(texts){
     const issues = [];
     const seen = new Set();
     for (const t of (texts || [])){
       if (issues.length >= MAX_PER_RULE) break;
       const seg = String(t.text || '');
-      // 按行拆开逐行检查：MTEXT 多行里某行有关键词但 key 显示前 25 字符导致引用错位
       const lines = seg.split(/[\n\r]+/);
       for (const line of lines){
         const segTrim = line.trim();
         if (!segTrim) continue;
         if (!COUNTERSINK_RE.test(segTrim)) continue;
         if (ANGLE_NUM_RE.test(segTrim)) continue;   // 已有角度
+        // 修复：纯文字工艺说明 → 跳过（不是需要角度的尺寸标注）
+        const hasDIMIntent = DIM_CALLOUT_INTENT_RE.test(segTrim);
+        const isProcessNote = PROCESS_NOTE_RE.test(segTrim) && !hasDIMIntent;
+        if (isProcessNote) continue;
+        // 没有尺寸意图也没有工艺说明词 → 保守跳过（避免误报）
+        if (!hasDIMIntent) continue;
         const key = segTrim.slice(0, 25);
         if (seen.has(key)) continue;
         seen.add(key);

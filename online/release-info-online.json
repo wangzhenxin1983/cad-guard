@@ -1,27 +1,27 @@
 {
   "name": "CADViewer-在线分包版",
-  "version": "1.6.2",
-  "deploymentMode": "split-preview",
+  "version": "1.6.4",
+  "deploymentMode": "split",
   "onlineAssetStrategy": "multi-file",
-  "shareCodeAssetSupport": false,
-  "deployable": false,
-  "buildTime": "2026-11-11T06:26:21.679Z",
-  "builtAt": "2026-11-11T06:26:21.679Z",
-  "gitCommit": "8a99a494919a58a05c0fb1de9b69cf2d505ecb95",
+  "shareCodeAssetSupport": true,
+  "deployable": true,
+  "buildTime": "2026-11-11T12:24:49.552Z",
+  "builtAt": "2026-11-11T12:24:49.552Z",
+  "gitCommit": "58ec526425972e8dd0e00c86a1d429f9e4ac03d5",
   "gitTag": null,
-  "gitDirty": false,
+  "gitDirty": true,
   "lazy3D": true,
-  "sha256": "cd4b684196bb46c1ea1402e7cff654524eafab0f13ebad2271f8025e1945816c",
-  "totalSize": 13298623,
-  "htmlSize": 1859559,
+  "sha256": "59142f3bd18b43e7ffb2d203889bcc3ffeee7f360bd32ad5f23a8d5696dad9de",
+  "totalSize": 13300704,
+  "htmlSize": 1861640,
   "runtime": {
-    "path": "dist/3d-runtime.ee7f4c6a91a51430.js",
+    "path": "3d-runtime.ee7f4c6a91a51430.js",
     "size": 11439064,
     "sha256": "ee7f4c6a91a51430f9b9e2529da6181e33a75e0335e9f0e0e9e86b634eb723b0"
   },
   "distFiles": [
     {
-      "path": "dist/3d-runtime.ee7f4c6a91a51430.js",
+      "path": "3d-runtime.ee7f4c6a91a51430.js",
       "size": 11439064,
       "sha256": "ee7f4c6a91a51430f9b9e2529da6181e33a75e0335e9f0e0e9e86b634eb723b0"
     }

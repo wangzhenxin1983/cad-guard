@@ -21,14 +21,17 @@ const MODE = {
   app: { pass: 0, fail: 0, warn: 0 },
   platform: { pass: 0, fail: 0, warn: 0 },
 };
+function redact(value){ return String(value == null ? '' : value).replace(/([?&]sharecode=)[^&\s]+/gi, '$1***'); }
 function chk(gate, name, ok, detail){
   const m = MODE[gate];
-  console.log((ok ? 'PASS' : 'FAIL') + ' | ' + name + (detail ? ' | ' + String(detail).slice(0, 240) : ''));
+  const d = redact(detail);
+  console.log((ok ? 'PASS' : 'FAIL') + ' | ' + name + (d ? ' | ' + d.slice(0, 240) : ''));
   ok ? m.pass++ : m.fail++;
 }
 function wst(gate, name, detail){
   const m = MODE[gate];
-  console.log('WARN | ' + name + (detail ? ' | ' + detail : ''));
+  const d = redact(detail);
+  console.log('WARN | ' + name + (d ? ' | ' + d : ''));
   m.warn++;
 }
 function safeTarget(raw){ const u = new URL(raw); u.search = ''; u.hash = ''; return u.toString(); }
@@ -119,9 +122,9 @@ async function appGate(buf, res){
     const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
     page.on('pageerror', e => errors.push('pageerror: ' + e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
-    page.on('response', r => { if (r.status() >= 400) errors.push('HTTP ' + r.status() + ': ' + r.url()); });
+    page.on('response', r => { if (r.status() >= 400) errors.push('HTTP ' + r.status() + ': ' + redact(r.url())); });
     const runtimeRequests = [];
-    page.on('request', r => { if (/3d-runtime\.[0-9a-f]+\.js/.test(r.url())) runtimeRequests.push(r.url()); });
+    page.on('request', r => { if (/3d-runtime\.[0-9a-f]+\.js/.test(r.url())) runtimeRequests.push(redact(r.url())); });
     await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60000 });
     const meta = await waitApp(page, 45000);
     const mode = meta.mode || (meta.lazy ? 'split' : (meta.has3D ? 'single-file' : 'unknown'));

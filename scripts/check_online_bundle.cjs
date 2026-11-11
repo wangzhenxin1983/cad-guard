@@ -36,7 +36,7 @@ function serve(){
     page.on('pageerror', e => errors.push('pageerror: ' + e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
     page.on('response', r => { if (r.status() >= 400) errors.push('HTTP ' + r.status() + ': ' + r.url()); });
-    page.on('request', r => { if (/dist\/3d-runtime\..*\.js/.test(r.url())) runtimeRequests.push(r.url()); });
+    page.on('request', r => { if (/3d-runtime\.[0-9a-f]+\.js/.test(r.url())) runtimeRequests.push(r.url()); });
     await page.goto(url, { waitUntil: 'load', timeout: 60000 });
     await page.waitForFunction(() => window.CADAI && window.CADReview && typeof window.CADLoad3D === 'function', null, { timeout: 30000 });
     const initial = await page.evaluate(() => ({

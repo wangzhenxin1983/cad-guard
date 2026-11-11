@@ -40,11 +40,11 @@ npm run build:online
 - 离线版：`CADViewer-全能版.html`
 - 离线归档：`release/CADViewer-全能版-1.6.2.html`
 - 在线版：`online/index.html`
-- 在线 3D 懒加载运行时：`online/dist/3d-runtime.<hash>.js`
+- 在线 3D 懒加载运行时：`online/3d-runtime.<hash>.js`
 
 ## WorkBuddy 云发布
 
-生产模式使用单文件版，兼容当前 sharecode 网关：
+生产模式使用根级 3D runtime 分包版，加载器会把入口 sharecode 传给 runtime：
 
 ```powershell
 npm run publish:online
@@ -53,37 +53,21 @@ npm run publish:online
 生产上传目录：
 
 ```text
+release/workbuddy-stage/split/site/
+```
+
+单文件版保留为回退模式：
+
+```powershell
+npm run publish:online:single
+```
+
+回退目录：
+
+```text
 release/workbuddy-stage/single/site/
 ```
 
-多文件分包只保留为研发预览，不可部署到当前 WorkBuddy 生产环境：
-
-```powershell
-npm run publish:online:split
-```
-
-预览目录：
-
-```text
-release/workbuddy-stage/split-preview/site/
-```
-
-原因：WorkBuddy sharecode 网关不能把鉴权传递给浏览器子资源，3D runtime chunk 会返回 403/404。
-
-平台能力要求见：
-
-- `deploy/workbuddy-cloud.md`
-- `deploy/security-headers.md`
-- `docs/workbuddy-llm-security-checklist.md`
-
-部署后运行：
-
-```powershell
-$env:CAD_ONLINE_URL='完整访问地址'
-npm run test:online
-```
-
-分享码不写入源码、文档和发布元数据。
 
 ## 测试
 

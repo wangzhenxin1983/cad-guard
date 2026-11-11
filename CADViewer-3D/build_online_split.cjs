@@ -1,5 +1,5 @@
 // WorkBuddy 在线分包构建：按 modules.cjs 的唯一顺序构建。
-// lazy3D=true 的模块合并为 dist/3d-runtime.<hash>.js，首次进入 3D 时才加载。
+// lazy3D=true 的模块合并为根级 3d-runtime.<hash>.js，首次进入 3D 时加载并传播 sharecode。
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -11,6 +11,9 @@ const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 const APP_VERSION = pkg.version;
 const BUILD_TIME = new Date().toISOString();
 const ONLINE_DIR = path.join(ROOT, 'online');
+
+const OLD_DIST = path.join(ONLINE_DIR, 'dist');
+if (fs.existsSync(OLD_DIST)) fs.rmSync(OLD_DIST, { recursive: true, force: true });
 
 function gitValue(args, fallback){
   const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8', windowsHide: true });

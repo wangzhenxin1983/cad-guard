@@ -16,10 +16,10 @@
 
 ## WorkBuddy 在线版
 
-生产部署使用单文件版。多文件分包版保留为 `split-preview`，仅用于平台能力验证；当前 sharecode 网关不能授权子资源，因此不得部署到生产。
+生产部署使用 B 方案分包版：根级 `3d-runtime.<hash>.js`，加载器从入口 URL 提取 `sharecode` 并追加到 runtime 请求。单文件版保留为回退方案。
 
 - `online/index.html`：2D 首屏，不包含 3D 依赖。
-- `online/dist/3d-runtime.<hash>.js`：首次进入 3D 时由 `CADLoad3D()` 动态加载。
+- `online/3d-runtime.<hash>.js`：根级 3D runtime，首次进入 3D 时由 `CADLoad3D()` 加载，并传播 sharecode。
 - `online/release-info-online.json`：版本、构建时间和资源哈希。
 
 `scripts/stage_workbuddy.cjs` 将在线产物组装到 `release/workbuddy-stage/site/`，供 WorkBuddy 云上传。
