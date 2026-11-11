@@ -48,6 +48,9 @@ function body(content){ return JSON.stringify({ id:'mock', object:'chat.completi
   chk('默认上下文包含审图命中摘要', Array.isArray(firstUser.reviewIssues) && firstUser.reviewIssues.length > 0, 'issues=' + (firstUser.reviewIssues || []).length);
   chk('工艺上下文只来自用户明确选择', firstUser.processes.includes('cnc') && firstUser.processes.includes('sheet'), JSON.stringify(firstUser.processes));
   chk('普通任务不发送可读文字正文', Array.isArray(firstUser.readableTexts) && firstUser.readableTexts.length === 0);
+  chk('上下文版本为证据链 v2', firstUser.evidenceSchemaVersion === 2, firstUser.evidenceSchemaVersion);
+  chk('问题包含 IssueId/RuleId/标准依据', !!firstUser.reviewIssues[0].issueId && !!firstUser.reviewIssues[0].ruleId && 'standardReference' in firstUser.reviewIssues[0], JSON.stringify(firstUser.reviewIssues[0]));
+  chk('问题包含工艺范围和整改状态', Array.isArray(firstUser.reviewIssues[0].processScope) && !!firstUser.reviewIssues[0].disposition, JSON.stringify(firstUser.reviewIssues[0]));
   chk('建议结果展示在工程助手区域', await page.evaluate(() => document.getElementById('aiAdviceWrap').classList.contains('show') && document.getElementById('aiAdvice').textContent.length > 10));
 
   await page.click('#aiTaskRequirements');
@@ -56,6 +59,8 @@ function body(content){ return JSON.stringify({ id:'mock', object:'chat.completi
   const reqUser = JSON.parse(reqTask.messages[1].content);
   chk('技术要求解析包含可读文字数组', Array.isArray(reqUser.readableTexts));
   chk('技术要求解析明确 200 条文字上限', /200/.test(reqUser.privacy), reqUser.privacy);
+  chk('技术要求上下文含结构化字段', Array.isArray(reqUser.structuredFields), typeof reqUser.structuredFields);
+  chk('技术要求上下文含分条结果', reqUser.techReqSections && Array.isArray(reqUser.techReqSections.items), JSON.stringify(reqUser.techReqSections));
 
   await page.evaluate(() => window.CADReview.setProcesses([]));
   const noProc = await page.evaluate(() => window.CADAI._test.buildEngineeringContext('process'));

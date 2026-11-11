@@ -1,4 +1,4 @@
-// CADAI 模块 —— AI 工程助手（审图解释、风险汇总、整改清单、技术要求解析、受控生成 Beta）V1.6.0
+// CADAI 模块 —— AI 工程助手（审图解释、风险汇总、整改清单、技术要求解析、受控生成 Beta）V1.6.1
 // 文字 → LLM（模型来源二选一）→ 几何 JSON → 插入编辑器
 //   来源① WorkBuddy 模型：内置通道（免 API Key），经 @tencent-ai/workbuddy-cloud-sdk
 //         （IIFE 全局 WorkBuddyCloud）调用云服务 LLM；stream:true 强制，SSE delta 累积成全文。
@@ -14,7 +14,7 @@
 'use strict';
 (function(){
   if (window.CADAI) return;   // 防重复注入
-  const MODULE_VERSION = window.CAD_APP_VERSION || '1.6.0';
+  const MODULE_VERSION = window.CAD_APP_VERSION || '1.6.1';
 
   // ---------- 常量 ----------
   const LS = {
@@ -182,6 +182,9 @@
     '6. 不得宣称图纸已通过认证或可无条件投产；最终结论必须由具备资质的人员确认。',
     '7. 对整改清单输出：编号、优先级、问题、规则依据、修改建议、验收方法。',
     '8. 对技术要求解析输出：字段、原文、结构化值、置信度（高/中/低）；无法确认的字段写“未识别”。',
+    '9. 每条针对性建议必须尽量引用 issueId、ruleId 和 standardReference；没有对应问题时必须明确写“通用建议”。',
+    '10. 结构化字段低于 0.70 置信度时必须标为“待人工确认”，不得作为确定性事实。',
+    '11. 不要把图形实体、原始文件或未提供的图纸内容当作已读取事实。',
   ].join('\n');
 
   let assistantTask = 'explain';
@@ -538,6 +541,43 @@
       + ' · 工艺：' + (summary || (procs.length ? procs.join('、') : '未选择（仅通用规范）'));
   }
 
+  function evidenceConfidence(v){
+    if (v == null || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function compactStructuredFields(fields){
+    const out = [];
+    for (const [field, arr] of Object.entries(fields || {})){
+      for (const item of (arr || []).slice(0, 3)){
+        out.push({
+          field,
+          value: clipText(item.value, 300),
+          raw: clipText(item.raw, 300),
+          source: item.source || '',
+          confidence: evidenceConfidence(item.confidence),
+          confirmation: Number(item.confidence) >= 0.7 ? 'candidate' : 'needs-human-confirmation',
+        });
+      }
+      if (out.length >= 80) break;
+    }
+    return out.slice(0, 80);
+  }
+
+  function compactTechReq(tech){
+    tech = tech || {};
+    return {
+      header: tech.header ? clipText(tech.header.text || tech.header, 300) : '',
+      confidence: evidenceConfidence(tech.confidence),
+      items: (tech.items || []).slice(0, 60).map(item => ({
+        no: clipText(item.no, 20),
+        content: clipText(item.content || item.text, 500),
+        confidence: evidenceConfidence(tech.confidence),
+      })),
+    };
+  }
+
   function buildEngineeringContext(taskId){
     const rv = window.CADReview;
     const task = ENGINEER_TASKS[taskId] || ENGINEER_TASKS.custom;
@@ -553,8 +593,12 @@
     try{ processes = rv && rv.getProcesses ? (rv.getProcesses() || []) : []; }catch(_e){}
     try{ processSummary = rv && rv.processSummary ? rv.processSummary() : ''; }catch(_e){}
     let readableTexts = [];
-    if (task.includeTexts && rv && rv.getTextSnapshot){
-      try{ readableTexts = rv.getTextSnapshot(200); }catch(_e){}
+    let structuredFields = [];
+    let techReqSections = { header: '', confidence: null, items: [] };
+    if (task.includeTexts && rv){
+      try{ if (rv.getTextSnapshot) readableTexts = rv.getTextSnapshot(200); }catch(_e){}
+      try{ if (rv.getStructuredFields) structuredFields = compactStructuredFields(rv.getStructuredFields()); }catch(_e){}
+      try{ if (rv.getTechReqSections) techReqSections = compactTechReq(rv.getTechReqSections()); }catch(_e){}
     }
     const entityCount = (typeof state !== 'undefined' && state.drawables) ? state.drawables.length : 0;
     return {
@@ -568,17 +612,29 @@
       },
       processes,
       processSummary: processSummary || (processes.length ? processes.join('、') : '未选择加工工艺（仅通用图纸规范）'),
+      evidenceSchemaVersion: 2,
       reviewIssues: (issues || []).slice(0, 80).map(i => ({
+        issueId: clipText(i.issueId, 40),
+        ruleId: clipText(i.ruleId, 20),
         level: i.level || '',
+        severity: i.severity || '',
         category: i.category || '',
         rule: clipText(i.rule, 80),
         title: clipText(i.title, 240),
         detail: clipText(i.detail, 600),
+        standardReference: clipText(i.standardReference, 200),
+        processScope: Array.isArray(i.processScope) ? i.processScope.slice(0, 10) : [],
+        evidenceRequired: Array.isArray(i.evidenceRequired) ? i.evidenceRequired.slice(0, 10) : [],
+        confidence: Number.isFinite(Number(i.confidence)) ? Number(i.confidence) : null,
+        disposition: i.disposition || 'open',
+        dispositionReason: clipText(i.dispositionReason, 120),
       })),
       readableTexts,
+      structuredFields,
+      techReqSections,
       privacy: task.includeTexts
-        ? '仅发送审图摘要和最多 200 条可读文字，不发送图形实体或原始文件。'
-        : '仅发送审图命中摘要和工艺上下文，不发送图形实体、全文文字或原始文件。',
+        ? '发送审图摘要、最多 200 条可读文字、结构化标题栏字段和技术要求条目；不发送图形实体或原始文件。'
+        : '发送审图证据链和工艺上下文；不发送图形实体、全文文字或原始文件。',
     };
   }
 

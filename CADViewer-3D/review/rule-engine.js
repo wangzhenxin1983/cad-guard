@@ -6057,6 +6057,8 @@
     _reviewCategory: reviewCategory,
     getIssues: () => _issues,
     hasRun: () => _hasRun,
+    getStructuredFields: () => _structured || {},
+    getTechReqSections: () => _techReq || { header: null, items: [] },
     getTextSnapshot: (limit) => {
       if (!state.model) return [];
       const max = Math.max(1, Math.min(500, Number(limit) || 200));
