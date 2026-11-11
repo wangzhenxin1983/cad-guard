@@ -17,9 +17,24 @@ function gitValue(args, fallback){
   const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8', windowsHide: true });
   return r.status === 0 ? String(r.stdout || '').trim() || fallback : fallback;
 }
+function gitSourceDirty(){
+  const r = spawnSync('git', ['-c', 'core.quotePath=false', 'status', '--porcelain', '--untracked-files=all'], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+  if (r.status !== 0) return true;
+  return String(r.stdout || '').split(/\r?\n/).filter(Boolean).some(line => {
+    const p = line.slice(3).trim().replace(/^"|"$/g, '');
+    return !(
+      p === 'CADViewer-全能版.html' ||
+      p === 'release/release-info.json' ||
+      p.startsWith('release/CADViewer-全能版-') ||
+      p === 'online/index.html' ||
+      p === 'online/release-info-online.json' ||
+      p.startsWith('online/dist/')
+    );
+  });
+}
 const gitCommit = gitValue(['rev-parse', 'HEAD'], null);
 const gitTag = gitValue(['describe', '--tags', '--exact-match', '--abbrev=0'], null);
-const gitDirty = gitValue(['status', '--porcelain', '--untracked-files=no'], '') !== '';
+const gitDirty = gitSourceDirty();
 
 fs.mkdirSync(ONLINE_DIST, { recursive: true });
 for (const name of fs.readdirSync(ONLINE_DIST)){
