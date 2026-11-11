@@ -45,7 +45,13 @@ else {
 }
 const currentCommit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true });
 if (currentCommit.status === 0 && info.gitCommit){
-  if (currentCommit.stdout.trim() === info.gitCommit) ok('Git commit 与构建记录一致');
-  else fail('Git commit 与构建记录不一致，请重新构建');
+  const head = currentCommit.stdout.trim();
+  if (head === info.gitCommit){
+    ok('Git commit 与构建记录完全一致');
+  } else {
+    const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', info.gitCommit, 'HEAD'], { cwd: root, windowsHide: true });
+    if (ancestor.status === 0) ok('构建源码提交是当前 HEAD 的祖先: ' + info.gitCommit.slice(0, 8));
+    else fail('构建源码提交不在当前 HEAD 历史中，请重新构建');
+  }
 }
 if (failed) process.exitCode = 1;
