@@ -11,7 +11,6 @@ const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 const APP_VERSION = pkg.version;
 const BUILD_TIME = new Date().toISOString();
 const ONLINE_DIR = path.join(ROOT, 'online');
-const ONLINE_DIST = path.join(ONLINE_DIR, 'dist');
 
 function gitValue(args, fallback){
   const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8', windowsHide: true });
@@ -36,10 +35,9 @@ const gitCommit = gitValue(['rev-parse', 'HEAD'], null);
 const gitTag = gitValue(['describe', '--tags', '--exact-match', '--abbrev=0'], null);
 const gitDirty = gitSourceDirty();
 
-fs.mkdirSync(ONLINE_DIST, { recursive: true });
-for (const name of fs.readdirSync(ONLINE_DIST)){
-  const p = path.join(ONLINE_DIST, name);
-  if (fs.statSync(p).isFile()) fs.unlinkSync(p);
+fs.mkdirSync(ONLINE_DIR, { recursive: true });
+for (const name of fs.readdirSync(ONLINE_DIR)){
+  if (/^3d-runtime\.[0-9a-f]+\.js$/.test(name)) fs.unlinkSync(path.join(ONLINE_DIR, name));
 }
 let html = fs.readFileSync(path.join(DIR, 'CADViewer-V3-dev.html'), 'utf8');
 if (!html.includes('V' + APP_VERSION)) throw new Error('页面版本与 package.json 不一致: ' + APP_VERSION);
@@ -65,7 +63,7 @@ for (const m of lazyModules){
   runtime += fs.readFileSync(path.join(DIR, m.src), 'utf8') + '\n;\n';
 }
 const runtimeHash = crypto.createHash('sha256').update(runtime).digest('hex');
-const runtimeRel = 'dist/3d-runtime.' + runtimeHash.slice(0, 16) + '.js';
+const runtimeRel = '3d-runtime.' + runtimeHash.slice(0, 16) + '.js';
 const runtimeFile = path.join(ONLINE_DIR, runtimeRel);
 fs.writeFileSync(runtimeFile, runtime, 'utf8');
 
@@ -80,8 +78,13 @@ const loader = [
   '    if (pending) return pending;',
   '    pending = new Promise(function(resolve, reject){',
   '      const s = document.createElement(\'script\');',
-  '      s.src = window.CAD_3D_RUNTIME;',
-  '      s.async = true;',
+      '      let _src = window.CAD_3D_RUNTIME;',
+      '      try {',
+      '        const _sc = new URLSearchParams(location.search).get(\'sharecode\');',
+      '        if (_sc) _src += (_src.indexOf(\'?\') >= 0 ? \'&\' : \'?\') + \'sharecode=\' + encodeURIComponent(_sc);',
+      '      } catch (e) {}',
+      '      s.src = _src;',
+      '      s.async = true;',
   '      s.charset = \'utf-8\';',
   '      s.onload = function(){',
   '        if (window.CAD3D) resolve(window.CAD3D);',
@@ -132,11 +135,11 @@ const htmlOut = path.join(ONLINE_DIR, 'index.html');
 fs.writeFileSync(htmlOut, html, 'utf8');
 const sha256 = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 const stat = f => fs.statSync(f).size;
-const distFiles = fs.readdirSync(ONLINE_DIST).map(f => path.join(ONLINE_DIST, f));
+const distFiles = fs.readdirSync(ONLINE_DIR).filter(f => /^3d-runtime\.[0-9a-f]+\.js$/.test(f)).map(f => path.join(ONLINE_DIR, f));
 const allFiles = [htmlOut, ...distFiles];
 const info = {
   name: 'CADViewer-在线分包版', version: APP_VERSION,
-  deploymentMode: 'split-preview', onlineAssetStrategy: 'multi-file', shareCodeAssetSupport: false, deployable: false,
+  deploymentMode: 'split', onlineAssetStrategy: 'multi-file', shareCodeAssetSupport: true, deployable: true,
   buildTime: BUILD_TIME, builtAt: BUILD_TIME,
   gitCommit, gitTag, gitDirty,
   lazy3D: true,

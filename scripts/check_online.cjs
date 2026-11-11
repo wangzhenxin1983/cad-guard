@@ -121,7 +121,7 @@ async function appGate(buf, res){
     page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
     page.on('response', r => { if (r.status() >= 400) errors.push('HTTP ' + r.status() + ': ' + r.url()); });
     const runtimeRequests = [];
-    page.on('request', r => { if (/dist\/3d-runtime\..*\.js/.test(r.url())) runtimeRequests.push(r.url()); });
+    page.on('request', r => { if (/3d-runtime\.[0-9a-f]+\.js/.test(r.url())) runtimeRequests.push(r.url()); });
     await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60000 });
     const meta = await waitApp(page, 45000);
     const mode = meta.mode || (meta.lazy ? 'split' : (meta.has3D ? 'single-file' : 'unknown'));
@@ -161,6 +161,19 @@ async function appGate(buf, res){
       await page.click('#btn3D');
       chk('app','首次进入 3D 后运行时加载成功', await wait3D(page, 60000));
       chk('app','分包 runtime 请求成功', runtimeRequests.length >= 1, runtimeRequests.join(', '));
+      // 加载 cube.stp 样例，断言真实 STEP 加载（与单文件版对称）
+      let stepOk = false, stepDetail = '';
+      try{
+        const stepPath = process.env.CAD_TEST_STEP || path.resolve(__dirname, '..', 'CADViewer-3D', 'samples', 'cube.stp');
+        await page.waitForSelector('#fileInput', { state: 'attached', timeout: 15000 });
+        await page.setInputFiles('#fileInput', stepPath);
+        stepOk = await waitFor(page, 60000, () => {
+          try{ const d = window.CAD3D.debug(); return d.meshes >= 1 && d.tris >= 1; }catch(_){ return false; }
+        });
+        const d = await page.evaluate(() => window.CAD3D.debug().meshes + '/' + window.CAD3D.debug().tris).catch(() => 'n/a');
+        stepDetail = 'meshes/tris=' + d;
+      }catch(e){ stepDetail = 'EXC: ' + e.message; }
+      chk('app','分包版真实 STEP 加载', stepOk, stepDetail);
     }
     chk('app','页面无运行错误', errors.length === 0, errors.join(' || '));
 
