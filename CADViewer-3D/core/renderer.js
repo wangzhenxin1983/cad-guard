@@ -14,7 +14,7 @@
 'use strict';
 (function(){
   if (window.CAD3D) return;   // 防重复注入
-  const MODULE_VERSION = window.CAD_APP_VERSION || '1.5.2';
+  const MODULE_VERSION = window.CAD_APP_VERSION || '1.6.0';
   const EXT_RE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx|brep|brp|sldprt|sldasm|slddrw|prt|asm|drw|creo|x_t|x_b|sat|sab|ifc)$/i;
   // 真正能被 occt-import-js 直接解析的格式（专有格式会触发引导提示）
   const EXT_PARSEABLE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx|brep|brp)$/i;

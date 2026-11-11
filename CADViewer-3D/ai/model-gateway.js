@@ -1,4 +1,4 @@
-// CADAI 模块 —— AI 工程助手（审图解释、风险汇总、整改清单、技术要求解析、受控生成 Beta）V1.5.2
+// CADAI 模块 —— AI 工程助手（审图解释、风险汇总、整改清单、技术要求解析、受控生成 Beta）V1.6.0
 // 文字 → LLM（模型来源二选一）→ 几何 JSON → 插入编辑器
 //   来源① WorkBuddy 模型：内置通道（免 API Key），经 @tencent-ai/workbuddy-cloud-sdk
 //         （IIFE 全局 WorkBuddyCloud）调用云服务 LLM；stream:true 强制，SSE delta 累积成全文。
@@ -14,7 +14,7 @@
 'use strict';
 (function(){
   if (window.CADAI) return;   // 防重复注入
-  const MODULE_VERSION = window.CAD_APP_VERSION || '1.5.2';
+  const MODULE_VERSION = window.CAD_APP_VERSION || '1.6.0';
 
   // ---------- 常量 ----------
   const LS = {
@@ -89,42 +89,55 @@
     '{"solids":[{"op":"box","x":-40,"y":0,"z":-40,"w":80,"h":30,"d":80},{"op":"cylinder","x":0,"y":30,"z":0,"r":10,"h":60}]}',
   ].join('\n');
 
-  // 审图解读系统提示词（Phase A：硬规则清单 → 自然语言评估）
+  // 审图解读系统提示词（阶段 4：企业规范助手升级）
+  // 加入知识库引用、工艺能力边界、通用建议显式标注三条铁则
   const SYS_REVIEW = [
-    '你是资深机械图纸审图工程师。用户给你一份硬规则审查命中清单（JSON 数组），',
-    '每条格式：{ level("error"|"warn"|"info"), rule(规则名), title(问题标题), detail(问题详情) }。',
-    '请按以下固定格式输出评估（纯文本，不要 markdown，每段用 === 分隔）：',
+    '你是资深机械图纸审图工程师 + 企业规范助手。用户给你两样东西：',
+    '  1) 硬规则审查命中清单（JSON 数组），每条：{ level, rule, title, detail, ruleId }',
+    '  2) 知识库上下文（JSON 数组，可能为空），每条：{ id, type, title, clause, content, applicableProcesses }',
+    '请严格遵守以下三条铁则：',
+    '',
+    '【铁则 1 — 引用知识库来源】',
+    '- 如果知识库上下文不为空，每条你给出的建议必须在句末标注来源：[来源: title#clause] 或 [来源: id]',
+    '- 不要编造知识库条目；只引用用户提供的上下文里实际存在的条目',
+    '- 优先引用 type="national"（国家标准）或 type="enterprise-design"/"enterprise-process"（企业规范），',
+    '  历史案例和供应商能力作为补充参考',
+    '',
+    '【铁则 2 — 工艺能力边界】',
+    '- 不得声称企业具备何种工艺能力；企业能力由规则引擎和工艺能力配置确定',
+    '- 如果你看到知识库条目里有 "供应商能力" 类型条目，可以引用其参数，但仍须标注来源',
+    '- 工艺风险评估须以硬规则命中为准，不得凭空制造"企业可能做不了 CNC"这类猜测',
+    '',
+    '【铁则 3 — 通用建议必须显式标注】',
+    '- 如果知识库上下文为空（没有任何企业/标准依据），在 === 总评 === 段的开头必须写：',
+    '  [通用建议，无企业/标准依据] 然后再写你的评估',
+    '- 即使知识库有命中，如果某条具体建议找不到对应依据，该条建议末尾也须标 [通用建议]',
+    '',
+    '请按以下固定格式输出（纯文本，不要 markdown，每段用 === 分隔）：',
     '',
     '=== 总评 ===',
-    '一句话（10-20 字），评估图纸整体可加工性。例："结构清晰，局部几何微调后可加工"',
+    '[可选：通用建议标注] + 一句话评估（10-20 字）。',
     '',
     '=== 工艺分类 ===',
     '按工艺维度分组汇总，没命中的工艺跳过。每组格式：',
     '[工艺类型]',
-    '- 命中 X 条：逐条简要列出（title + 一句话建议）',
+    '- 命中 X 条：逐条列出（title + 一句话建议 + 若有来源则标注）',
     '- 风险：高/中/低',
     '',
     '工艺类型候选：CNC 加工 / 钣金冲压 / 3D 打印(FDM) / 激光切割 / 通用规范',
     '',
     '=== 优先修复清单 ===',
     '最多 5 条，按影响优先级排序（error > warn > info）。每条格式：',
-    '1. [level] rule: title',
-    '   建议：具体怎么改（要有数字，如"孔间距增大到 12mm"）',
+    '1. [level] rule(ruleId): title',
+    '   建议：具体怎么改（要有数字） + [来源标注]',
     '',
     '=== 可加工性评分 ===',
-    '工艺维度 + 总分（1-10）。例：',
-    'CNC 加工:  7/10',
-    '钣金冲压: 6/10',
-    '3D 打印:  8/10',
-    '激光切割:  7/10',
-    '总评：7/10',
+    '工艺维度 + 总分（1-10）。评分须有依据，不得凭空给分。',
     '',
-    '注意：',
+    '其他注意：',
     '- 某工艺完全没有命中 → 跳过该工艺，不要凭空编造',
-    '- level="error" 必须进优先清单',
-    '- level="warn" 根据严重程度选入',
-    '- level="info" 一般不进优先清单，除非数量超过 3 条',
-    '- 你的输出格式严格按上述四段 === 分隔，方便前端渲染',
+    '- level="error" 必须进优先清单；level="warn" 根据严重程度选入；level="info" 一般不进优先清单',
+    '- 输出格式严格按上述四段 === 分隔，方便前端渲染',
   ].join('\n');
 
   // 工程助手任务：默认只发送审图摘要；仅技术要求解析会额外发送可读文字。
@@ -1030,8 +1043,15 @@
     return built.length;
   }
 
+  async function ensure3DForAI(){
+    if (window.CAD3D && typeof THREE !== 'undefined') return window.CAD3D;
+    if (typeof window.CADLoad3D === 'function') await window.CADLoad3D();
+    if (!window.CAD3D || typeof THREE === 'undefined') throw new Error('3D 运行时加载失败');
+    return window.CAD3D;
+  }
+
   // ---------- 3D：JSON → BufferGeometry src 列表 ----------
-  // src 与 c3d_module buildModel 的输入同构：{name, attributes:{position,normal}, index, hex}
+  // src 与 core/renderer buildModel 的输入同构：{name, attributes:{position,normal}, index, hex}
   function build3DSrcs(json){
     if (typeof THREE === 'undefined') throw new Error('3D 内核（three.js）未加载');
     const solids = json && Array.isArray(json.solids) ? json.solids : null;
@@ -1199,8 +1219,9 @@
         const n = insert2DEntities(p.payload);
         setStatus('✓ 已插入 ' + n + ' 个 2D 实体到「' + AI_LAYER + '」图层，可继续编辑 / 标注 / 导出 DXF', 'ok');
       } else {
-        if (!window.CAD3D || !CAD3D.ai) throw new Error('3D 模块未就绪（CAD3D 未加载）');
-        const n = CAD3D.ai.add(p.payload, { hex: AI_HEX });
+        const c3d = await ensure3DForAI();
+        if (!c3d.ai) throw new Error('3D 模块未就绪（CAD3D.ai 未加载）');
+        const n = c3d.ai.add(p.payload, { hex: AI_HEX });
         if (!n) throw new Error('3D 实体全部无效，未能加入场景');
         setStatus('✓ 已插入 ' + n + ' 个 3D 实体（AI_GEN_*），可点选、变换、改色或导出 GLB', 'ok');
       }
@@ -1240,7 +1261,7 @@
         stagePending('2d', built, built.length, '类型：' + Object.entries(types).map(([k,v]) => k + ' × ' + v).join('，'));
         setStatus('✓ 已生成 ' + built.length + ' 个 2D 实体，请预览后确认插入', 'ok');
       } else {
-        if (!window.CAD3D || !CAD3D.ai) throw new Error('3D 模块未就绪（CAD3D 未加载）');
+        await ensure3DForAI();
         const srcs = build3DSrcs(data);
         stagePending('3d', srcs, srcs.length, '实体：' + srcs.map(s => s.name).join('，'));
         setStatus('✓ 已生成 ' + srcs.length + ' 个 3D 实体，请预览后确认插入', 'ok');
@@ -1252,17 +1273,68 @@
     }
   }
 
-  // ---------- AI 审图解读（Phase A） ----------
-  // 把硬规则命中清单 → 喂给 LLM → 返回自然语言评估
-  // 返回 Promise<string>。失败 reject（带友好错误信息）。
-  async function reviewIssues(issues){
+  // ---------- AI 审图解读（阶段 4：企业规范助手版） ----------
+  // 流程：issues → KB.search（轻量 RAG） → 知识库上下文 → LLM 解读
+  // 如果 KB 为空，SYS_REVIEW 里的铁则 3 会强制 LLM 标注 [通用建议]
+  async function reviewIssues(issues, opts){
+    opts = opts || {};
     let cfg;
     try{ cfg = readConfig(); }
     catch(e){ throw new Error('AI 未配置：' + e.message + '（点击工具栏 ✨ AI 工程助手 → 选择模型来源并完成配置）'); }
-    const userPrompt = JSON.stringify(issues.map(i => ({
+
+    // 阶段 4：知识库检索 — 把 issues 的 rule + title + detail 拼成查询
+    let kbContext = [];
+    const KB = window.CADKB;
+    if (KB){
+      const scope = opts.scope || KB.getScope ? KB.getScope() : { enterprise:'*', project:'*' };
+      const qText = (issues || []).map(i => (i.rule || '') + ' ' + (i.title || '') + ' ' + (i.detail || '')).join(' ');
+      if (qText.trim()){
+        try {
+          const hits = KB.search(qText, scope, 6);
+          kbContext = hits.map(h => ({
+            id: h.entry.id,
+            type: h.entry.type,
+            title: h.entry.title,
+            clause: h.entry.clause || '',
+            content: h.snippet || h.entry.content,
+            applicableProcesses: h.entry.applicableProcesses || [],
+            score: h.score,
+          }));
+        } catch(e) { /* KB search 失败不阻塞审图 */ }
+      }
+    }
+
+    // 阶段 4：工艺能力边界 — 把已确认的能力也喂进去（只读不猜）
+    let procCaps = [];
+    const PC = window.CADProcessCapability;
+    if (PC){
+      try {
+        const verifiedList = PC.listVerified();
+        procCaps = verifiedList.map(c => ({
+          process: c.process,
+          values: c.values,
+          verifiedAt: c.verifiedAt,
+          note: c.note,
+        }));
+      } catch(e) {}
+    }
+
+    const issuesJSON = JSON.stringify((issues || []).map(i => ({
       level: i.level, rule: i.rule, title: i.title, detail: i.detail,
+      ruleId: i.ruleId || '',
     })));
-    return await callConfiguredLLM(cfg, SYS_REVIEW, userPrompt);
+
+    // 构造完整用户输入（issues + kb + caps 三合一）
+    const userInputObj = {
+      issues: JSON.parse(issuesJSON),
+      knowledge: kbContext,       // 可为空数组 → LLM 须标通用建议
+      processCapabilities: procCaps,  // 已确认的工艺能力
+      note: kbContext.length
+        ? '以下知识库条目可能与本次审图问题相关。请在建议中引用具体来源。'
+        : '当前没有企业/标准知识库条目可用。请在总评开头写 [通用建议，无企业/标准依据]。',
+    };
+
+    return await callConfiguredLLM(cfg, SYS_REVIEW, JSON.stringify(userInputObj));
   }
 
   // ---------- 对外接口（供测试 / 控制台调用） ----------
@@ -1275,8 +1347,12 @@
     runTask: (taskId) => generateAdvice(taskId),
     get assistantTask(){ return assistantTask; },
     get lastRaw(){ return lastRaw; },
-    // AI 审图解读（Phase A）
+    // AI 审图解读（阶段 4：知识库+工艺能力边界版）
     review: reviewIssues,
+    // 阶段 4：辅助函数（UI 入口）
+    getKBSize: () => window.CADKB ? window.CADKB.size() : 0,
+    getKBCount: () => window.CADKB ? window.CADKB.size() : 0,
+    getVerifiedCaps: () => window.CADProcessCapability ? window.CADProcessCapability.listVerified() : [],
     // 测试钩子：纯函数直接暴露
     _test: {
       extractJSON, build2DEntities, build3DSrcs, readConfig,
@@ -1293,6 +1369,9 @@
       get wbClient(){ return wbClient; },
       callWbLLM,
       WB_ENDPOINT: WB_CFG.endpoint,   // 只暴露 endpoint，不暴露 publishableKey（禁止写入日志）
+      // 阶段 4：知识库 + 工艺能力（测试钩子也暴露）
+      get KB(){ return window.CADKB; },
+      get ProcessCapability(){ return window.CADProcessCapability; },
     },
   };
 

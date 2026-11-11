@@ -4,7 +4,7 @@
  *  （单文件、无后端；设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助）
  *  纯 Canvas2D 渲染，无外部依赖。
  * ============================================================ */
-window.CAD_APP_VERSION = '1.5.2';
+window.CAD_APP_VERSION = '1.6.0';
 
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
@@ -4067,6 +4067,29 @@ function setTool(t){
   render();
 }
 document.querySelectorAll('[data-tool]').forEach(b=> b.onclick=()=>setTool(b.dataset.tool));
+// ---------- 3D 懒加载入口（在线分包版由 CADLoad3D 动态加载；单文件版直接已有 CAD3D） ----------
+const CAD_3D_EXT_RE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx|brep|brp|sldprt|sldasm|slddrw|prt|asm|drw|creo|x_t|x_b|sat|sab|ifc)$/i;
+function isCAD3DFileName(name){
+  if (window.CAD3D && typeof CAD3D.is3D === 'function') return CAD3D.is3D(name);
+  return CAD_3D_EXT_RE.test(String(name || ''));
+}
+async function ensureCAD3DLoaded(){
+  if (window.CAD3D) return window.CAD3D;
+  if (typeof window.CADLoad3D !== 'function') return null;
+  const sf = document.getElementById('stFile');
+  const prev = sf ? sf.textContent : '';
+  if (sf) sf.textContent = '正在加载 3D 内核…';
+  try{
+    await window.CADLoad3D();
+    return window.CAD3D || null;
+  }catch(e){
+    showModal('3D 加载失败', '<p>' + escapeHtml(e && e.message ? e.message : String(e)) + '</p><p>2D 功能仍可继续使用；请检查网络后重试。</p>');
+    return null;
+  }finally{
+    if (sf && !window.CAD3D) sf.textContent = prev;
+  }
+}
+
 // --- UI 整理：btn3D 从"文件组"移到"视图组"（它是视图切换，不是打开文件）---
 (function reposition3DButton(){
   const btn3 = document.getElementById('btn3D');
@@ -4084,7 +4107,11 @@ document.querySelectorAll('[data-tool]').forEach(b=> b.onclick=()=>setTool(b.dat
 })();
 
 document.getElementById('btnOpen').onclick=()=>document.getElementById('fileInput').click();
-document.getElementById('btn3D').onclick=()=>{ if(window.CAD3D) CAD3D.show(); else showModal('3D 模块未就绪','<p>请使用最新单文件成品，或在开发版中确认依赖已加载。</p>'); };
+document.getElementById('btn3D').onclick=async()=>{
+  const c3d = await ensureCAD3DLoaded();
+  if (c3d){ c3d.show(); return; }
+  if (typeof window.CADLoad3D !== 'function') showModal('3D 模块未就绪','<p>请使用最新单文件成品，或在开发版中确认依赖已加载。</p>');
+};
 function confirm2DFileSize(f){
   const MB=1024*1024;
   const hard=250*MB, warn=50*MB;
@@ -4095,10 +4122,15 @@ function confirm2DFileSize(f){
   if (f.size>warn && !window.confirm(`文件较大（${(f.size/MB).toFixed(1)} MB），解析可能占用较多内存。是否继续加载？`)) return false;
   return true;
 }
-document.getElementById('fileInput').onchange=e=>{
+document.getElementById('fileInput').onchange=async e=>{
   const f=e.target.files[0]; if (!f) return;
   if (!confirm2DFileSize(f)){ e.target.value=''; return; }
-  if (window.CAD3D && CAD3D.is3D(f.name)){ CAD3D.open(f); e.target.value=''; return; }  // 3D 模型分流
+  if (isCAD3DFileName(f.name)){
+    e.target.value='';
+    const c3d = await ensureCAD3DLoaded();
+    if (c3d) c3d.open(f);
+    return;
+  }
   const rd=new FileReader();
   rd.onload=()=>detectAndLoad(rd.result, f.name);
   rd.readAsArrayBuffer(f);
@@ -4197,7 +4229,7 @@ document.getElementById('btnSnap').onclick=function(){
   render();
 };
 document.getElementById('menuBtn').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
-document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.5.2',
+document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.6.0',
   `<p><b>机械图纸智能审查平台</b>——面向设计审图与制造工艺审查的一体化工具。<br>设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助</p>
    <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg 拖入窗口。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
@@ -4228,11 +4260,15 @@ document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审�
    <p>— <b>CORS 提示</b>：file:// 本地页面请求第三方 API 时 Origin 为 null，部分服务商可能拒绝；若报错请换支持 CORS 的服务商，或使用本地 Ollama（设置 <code>OLLAMA_ORIGINS=*</code>，Base URL 填 <code>http://localhost:11434/v1</code>）。AI 生成结果以 JSON 校验后入库，非法内容会被拦截并在面板中显示原始返回供调试。</p>`);
 
 // 拖放
-['dragover','drop'].forEach(ev=>stage.addEventListener(ev,e=>{
+['dragover','drop'].forEach(ev=>stage.addEventListener(ev,async e=>{
   e.preventDefault();
   if (ev==='drop' && e.dataTransfer.files[0]){
     const f=e.dataTransfer.files[0];
-    if (window.CAD3D && CAD3D.is3D(f.name)){ CAD3D.open(f); return; }  // 3D 模型分流
+    if (isCAD3DFileName(f.name)){
+      const c3d = await ensureCAD3DLoaded();
+      if (c3d) c3d.open(f);
+      return;
+    }
     const rd=new FileReader();
     rd.onload=()=>detectAndLoad(rd.result,f.name);
     rd.readAsArrayBuffer(f);

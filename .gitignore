@@ -27,3 +27,9 @@ CADViewer-3D/tests/pixel_diff_out/
 # 真实企业图纸及派生截图不得进入仓库
 CADViewer-3D/tests/fixtures/*.dwg
 CADViewer-3D/tests/fixtures/baselines/*.dwg.baseline.png
+
+# WorkBuddy 云发布暂存包
+release/workbuddy-stage/
+
+# 旧规则生成器诊断文件
+CADViewer-3D/review/rule-registry.generated.js

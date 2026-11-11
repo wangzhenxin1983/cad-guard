@@ -1,0 +1,57 @@
+// modules.cjs — 单一加载顺序真源
+// 所有脚本（项目模块 + 第三方依赖 + SDK）的加载顺序唯一来源。
+// - CADViewer-V3-dev.html 的 <script> 块由 sync_html.cjs 生成
+// - build_single_all.cjs 全部内联
+// - build_online_split.cjs 将 lazy3D=true 的模块打包为按需加载的 3D 运行时
+//
+// 约定：
+//   src: 相对 CADViewer-3D/ 的路径
+//   note: 可选注释
+//   lazy3D: 在线版首次进入 3D 时才加载；单文件版仍全部内联
+
+const MODULES = [
+  { src: 'core/drawing-model.js' },
+
+  { src: 'deps/package/build/three.min.js', lazy3D: true },
+  { src: 'deps/package/examples/js/controls/OrbitControls.js', lazy3D: true },
+  { src: 'deps/package/examples/js/libs/fflate.min.js', lazy3D: true, note: 'fflate：3MF/FBX/AMF/VTK 等加载器依赖全局 fflate，必须在其之前' },
+  { src: 'deps/package/examples/js/loaders/TGALoader.js', lazy3D: true, note: 'TGALoader：ColladaLoader 的 TGA 贴图依赖，必须在其之前' },
+  { src: 'deps/package/examples/js/loaders/STLLoader.js', lazy3D: true },
+  { src: 'deps/package/examples/js/loaders/OBJLoader.js', lazy3D: true },
+  { src: 'deps/package/examples/js/loaders/GLTFLoader.js', lazy3D: true },
+  { src: 'deps/package/examples/js/loaders/PLYLoader.js', lazy3D: true },
+  { src: 'deps/package/examples/js/loaders/ColladaLoader.js', lazy3D: true },
+  { src: 'deps/package/examples/js/loaders/3MFLoader.js', lazy3D: true },
+  { src: 'deps/package/examples/js/loaders/FBXLoader.js', lazy3D: true },
+  { src: 'deps/package/examples/js/controls/TransformControls.js', lazy3D: true },
+  { src: 'deps/package/examples/js/exporters/GLTFExporter.js', lazy3D: true },
+  { src: 'deps/package/examples/js/exporters/STLExporter.js', lazy3D: true },
+  { src: 'deps/package/examples/js/exporters/OBJExporter.js', lazy3D: true },
+
+  { src: 'deps/package/dist/occt-import-js.js', lazy3D: true },
+  { src: 'deps/occt_wasm_base64.js', lazy3D: true },
+  { src: 'core/renderer.js', lazy3D: true },
+
+  { src: 'wbc_sdk.global.js', note: 'WorkBuddy 云服务 SDK（IIFE 全局 WorkBuddyCloud）：AI 面板「WorkBuddy 模型」通道依赖，必须先于 ai/model-gateway.js' },
+  { src: 'ai/knowledge-base.js', note: '阶段 4：企业规范知识库（window.CADKB），必须在 ai/model-gateway.js 前' },
+  { src: 'ai/process-capability.js', note: '阶段 4：工艺能力配置（window.CADProcessCapability），必须在 ai/model-gateway.js 前' },
+  { src: 'ai/model-gateway.js', note: 'AI 工程助手：审图解释/整改建议 + 受控 2D/3D 生成 Beta' },
+  { src: 'review/view-layout.js', note: '审图视图/图框识别：提供跨视图隔离' },
+  { src: 'review/rule-registry.js', note: 'RULE_META Registry：70 条规则元数据 + 中文规则名映射表，必须在 review/rule-engine.js 前' },
+  { src: 'ai/title-block-extractor.js', note: 'STRUCTURED_EXTRACT：标题栏结构化抽取 + 技术要求分条 + 企业模板配置，必须在 review/rule-engine.js 前' },
+  { src: 'review/rule-engine.js', note: '机械图纸硬规则审查：只读 model，纯本地' },
+];
+
+function scriptTag(m) {
+  return `<script src="${m.src}"></script>`;
+}
+function noteComment(m) {
+  return m.note ? `<!-- ${m.note} -->` : '';
+}
+function htmlBlock() {
+  return MODULES.map(m => {
+    const c = noteComment(m);
+    return (c ? c + '\n' : '') + scriptTag(m);
+  }).join('\n');
+}
+module.exports = { MODULES, scriptTag, noteComment, htmlBlock };

@@ -1,29 +1,25 @@
 {
   "name": "CADViewer-在线分包版",
-  "version": "1.5.2",
-  "buildTime": "2026-11-11T02:59:29.380Z",
-  "builtAt": "2026-11-11T02:59:29.380Z",
-  "gitCommit": "654fb1412ec9ca9d6530c2f9f3922e8b6af30310",
+  "version": "1.6.0",
+  "buildTime": "2026-11-11T05:35:40.222Z",
+  "builtAt": "2026-11-11T05:35:40.222Z",
+  "gitCommit": "ebf75d0c9f8c4f14ecc25ff6fe4640b70b75d75b",
   "gitTag": null,
   "gitDirty": true,
-  "sha256": "693b1838cf53d57f329b3b694593ffe4530d9147324d7b17fc4488b9499fb653",
-  "totalSize": 13185304,
-  "htmlSize": 2346254,
+  "lazy3D": true,
+  "sha256": "d043772adf0dca63c7440ff85547ea6608475e355e8cc7e8447de0e1d587ba27",
+  "totalSize": 13295888,
+  "htmlSize": 1856824,
+  "runtime": {
+    "path": "dist/3d-runtime.d05133138a24a1c4.js",
+    "size": 11439064,
+    "sha256": "d05133138a24a1c4a9348462e6d094f388ca9dc2f6d7560a92185a0471bdefa6"
+  },
   "distFiles": [
     {
-      "path": "dist/occt-import-js.js",
-      "size": 96871,
-      "sha256": "3fb44ce11d00611f9b3f3c5775d520ebab48930c1f08279b7b1316f05f0d3379"
-    },
-    {
-      "path": "dist/occt_wasm_base64.js",
-      "size": 10138734,
-      "sha256": "9f12d16e9b71840030f568550224d0f580ea3539710b08b08e36d528a76fb4e1"
-    },
-    {
-      "path": "dist/three.min.js",
-      "size": 603445,
-      "sha256": "9274bbcec8d96168626c732b5d31c775aa8cfb7eaa0599bec0c175908a2c1ce2"
+      "path": "dist/3d-runtime.d05133138a24a1c4.js",
+      "size": 11439064,
+      "sha256": "d05133138a24a1c4a9348462e6d094f388ca9dc2f6d7560a92185a0471bdefa6"
     }
   ]
 }

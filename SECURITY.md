@@ -38,6 +38,8 @@
 
 ## 在线版本
 
+当前线上版由 WorkBuddy 云托管。平台侧能力、响应头、压缩、分享码鉴权和回滚要求见 `deploy/workbuddy-cloud.md`。前端 meta 标签不能替代 HSTS、nosniff、Permissions-Policy 或 frame-ancestors。
+
 - 在线网关必须配置 HSTS、CSP、nosniff、Referrer-Policy、Permissions-Policy 和防嵌入策略，详见 `deploy/security-headers.md`。
 - 分享码通过环境变量传给线上检查脚本，不写入源码、文档、日志或发布元数据。
 - WorkBuddy 模型接口的服务端权限、配额、审计和 key 轮换要求见 `docs/workbuddy-llm-security-checklist.md`。

@@ -1,39 +1,75 @@
-# CAD 浏览工具
+# 机械图纸设计及工艺审查平台
 
-单文件、无后端的 CAD 查看/编辑工具，支持 2D DWG/DXF、3D 模型、AI 工程助手和机械图纸规则审查。
+单文件离线版 + WorkBuddy 在线分包版的 CAD 查看、编辑、审图与 AI 工程助手。
 
 ## 当前版本
 
-V1.5.2
+V1.6.0
 
-主要能力：
+## 主要能力
 
-- 2D：DXF/DWG、图层、捕捉、绘图、标注、移动/复制/偏移/旋转/列阵、撤销/重做、导出 DXF
-- 显示：剖面线和形位公差默认显示，可通过工具栏按需隐藏，原始数据和 DXF 导出不受影响
-- 3D：STEP/IGES/STL/OBJ/GLB/PLY/DAE/3MF/FBX，编辑、标准视图、两点测量、截图、导出 GLB
-- AI：工程助手解释审图问题、汇总设计与工艺风险、生成整改清单、解析技术要求和标题栏；2D/3D 生成保留为 Beta 并先预览后插入
-- 审图：70 条本地硬规则，先选择钣金/激光/CNC/3D打印/模具工艺；未选择时只运行通用图纸规范
-- 审图：结果分为“设计审图”和“加工审图”，支持分类筛选、图面标记、报告导出、误报忽略/恢复和工艺范围持久化
+- 2D：DXF/DWG、图层、捕捉、绘图、标注、编辑、撤销/重做、DXF 导出。
+- 3D：STEP/IGES/STL/OBJ/GLB/PLY/DAE/3MF/FBX，编辑、测量、截图和多格式导出。
+- 审图：70 条本地硬规则，显式选择钣金、激光、CNC、3D 打印或模具工艺后执行对应规则。
+- 分类：设计审图与加工审图分开展示，支持报告、CSV、Markdown、标记和误报管理。
+- AI：解释问题、设计/工艺风险汇总、整改清单、技术要求和标题栏解析。
+- 受控生成：2D 草图和 3D 基本体生成为 Beta，必须预览确认后插入。
+- 在线分包：2D 首屏不加载 Three.js、OCCT 和 WASM；首次进入 3D 时才加载 3D 运行时。
 
-## 目录约定
+## 源码结构
 
-- `CADViewer-3D/CADViewer-V3-dev.html`：开发入口
-- `CADViewer-3D/cad2d_module.js`：2D 主逻辑
-- `CADViewer-3D/c3d_module.js`：3D 模块
-- `CADViewer-3D/ai_module.js`：AI 工程助手与受控生成 Beta 模块
-- `CADViewer-3D/review_layout.js`：视图/图框布局识别 V1
-- `CADViewer-3D/review_module.js`：审图模块
-- `CADViewer-全能版.html`：最新发布成品
-- `release/`：版本化成品和发布元数据
+- `CADViewer-3D/modules.cjs`：模块加载顺序唯一真源。
+- `CADViewer-3D/core/drawing-model.js`：2D 解析、编辑、渲染和导出。
+- `CADViewer-3D/core/renderer.js`：3D 场景和模型操作。
+- `CADViewer-3D/ai/model-gateway.js`：AI 工程助手与模型调用。
+- `CADViewer-3D/review/rule-engine.js`：70 条审图规则。
+- `CADViewer-3D/review/rule-registry.js`：规则元数据唯一运行时来源。
+- `CADViewer-3D/ai/title-block-extractor.js`：标题栏和技术要求结构化。
+- `CADViewer-3D/ai/knowledge-base.js`：本地知识库原型。
+- `CADViewer-3D/ai/process-capability.js`：工艺能力配置原型。
 
 ## 构建
 
 ```powershell
 npm run build
-npm run verify
+npm run build:online
 ```
 
-`npm run build` 只生成仓库内成品和版本归档，不覆盖任何外部目录。发布到 WorkBuddy 在线目录必须显式运行 `npm run publish:online`。发布元数据包含 Git commit、tag、构建时间、SHA-256 和部署目标。
+输出：
+
+- 离线版：`CADViewer-全能版.html`
+- 离线归档：`release/CADViewer-全能版-1.6.0.html`
+- 在线版：`online/index.html`
+- 在线 3D 懒加载运行时：`online/dist/3d-runtime.<hash>.js`
+
+## WorkBuddy 云发布
+
+```powershell
+npm run publish:online
+```
+
+该命令会完成本地构建、规则校验、审图和发布测试，并生成：
+
+```text
+release/workbuddy-stage/site/
+```
+
+上传 `site` 目录到 WorkBuddy 云。当前脚本不会伪造云端上传，实际上传方式以 WorkBuddy 平台提供的控制台、API 或同步目录为准。
+
+平台能力要求见：
+
+- `deploy/workbuddy-cloud.md`
+- `deploy/security-headers.md`
+- `docs/workbuddy-llm-security-checklist.md`
+
+部署后运行：
+
+```powershell
+$env:CAD_ONLINE_URL='完整访问地址'
+npm run test:online
+```
+
+分享码不写入源码、文档和发布元数据。
 
 ## 测试
 
@@ -42,37 +78,8 @@ npm test
 npm run test:full
 ```
 
-- `npm test`：语法、发布一致性和无头 Edge 冒烟测试
-- `npm run test:full`：额外覆盖 2D/3D 切换、全 3D 格式、3D 测量、AI 工程助手、AI 预览与安全、WorkBuddy 通道和审图误报管理
+- `npm test`：规则注册表、语法、发布指纹和冒烟测试。
+- `npm run test:full`：2D/3D、AI、WorkBuddy、审图、在线分包和 3D 懒加载。
+- `npm run test:online`：部署后的平台安全能力、版本、懒加载和移动端检查。
 
-可选环境变量：
-
-```text
-CAD_TEST_PAGE
-CAD_TEST_EDGE
-CAD_TEST_PLAYWRIGHT
-CAD_TEST_DWG
-CAD_TEST_STEP
-CAD_TEST_SHIP_A
-CAD_TEST_OPENSSL
-```
-
-真实企业图纸不进入仓库；默认测试使用 `CADViewer-3D/samples` 和 `tests/fixtures`。
-
-## 发布规则
-
-1. 只修改开发源码和模块文件。
-2. 不手工修改根目录成品。
-3. 每次发布必须运行 `npm run build`、`npm run verify`、`npm test`；高风险改动运行 `npm run test:full`。
-4. 线上发布必须显式运行 `npm run publish:online`，随后用 `CAD_ONLINE_URL` 执行 `npm run test:online`。
-5. 网关安全头按 `deploy/security-headers.md` 配置；模型服务按 `docs/workbuddy-llm-security-checklist.md` 复核。
-6. 发布信息以 `release/release-info.json` 为准。
-
-## 线上检查
-
-```powershell
-$env:CAD_ONLINE_URL='完整访问地址（可含分享码）'
-npm run test:online
-```
-
-分享码只通过环境变量传入，不写入源码、文档或发布元数据。
+真实企业图纸、分享码和模型密钥不得进入仓库。

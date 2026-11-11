@@ -1,0 +1,77 @@
+'use strict';
+// 在线分包本地门禁：验证 2D 首屏不加载 3D 运行时，首次进入 3D 后才请求运行时。
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const { projectRoot, resolvePlaywright, resolveEdge, fixture } = require('../CADViewer-3D/test_helpers.cjs');
+const { chromium } = resolvePlaywright();
+const EDGE = resolveEdge();
+const ONLINE = path.join(projectRoot, 'online');
+const INFO = JSON.parse(fs.readFileSync(path.join(ONLINE, 'release-info-online.json'), 'utf8'));
+let pass = 0, fail = 0;
+function chk(name, ok, detail){ console.log((ok ? 'PASS' : 'FAIL') + ' | ' + name + (detail ? ' | ' + String(detail).slice(0, 260) : '')); ok ? pass++ : fail++; }
+const MIME = { '.html':'text/html; charset=utf-8', '.js':'application/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.wasm':'application/wasm', '.png':'image/png' };
+function serve(){
+  return http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    let rel = decodeURIComponent(u.pathname);
+    if (rel === '/') rel = '/index.html';
+    const file = path.resolve(ONLINE, '.' + rel);
+    if (!file.startsWith(ONLINE + path.sep)) { res.writeHead(403); res.end('forbidden'); return; }
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); res.end('not found'); return; }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+    fs.createReadStream(file).pipe(res);
+  });
+}
+(async () => {
+  if (!INFO.lazy3D) throw new Error('在线发布信息未声明 lazy3D=true');
+  const server = serve();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const url = 'http://127.0.0.1:' + port + '/';
+  const browser = await chromium.launch({ executablePath: EDGE, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
+    const errors = [], runtimeRequests = [];
+    page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+    page.on('response', r => { if (r.status() >= 400) errors.push('HTTP ' + r.status() + ': ' + r.url()); });
+    page.on('request', r => { if (/dist\/3d-runtime\..*\.js/.test(r.url())) runtimeRequests.push(r.url()); });
+    await page.goto(url, { waitUntil: 'load', timeout: 60000 });
+    await page.waitForFunction(() => window.CADAI && window.CADReview && typeof window.CADLoad3D === 'function', null, { timeout: 30000 });
+    const initial = await page.evaluate(() => ({
+      has3D: !!window.CAD3D,
+      hasKB: !!window.CADKB,
+      hasPC: !!window.CADProcessCapability,
+      hasStructured: !!window.CADStructured,
+      rules: Object.keys(window.CADReview._rules || {}).length,
+      version: document.querySelector('meta[name="cad-viewer-version"]')?.content || '',
+    }));
+    chk('在线首屏不加载 CAD3D', !initial.has3D);
+    chk('首屏未请求 3D 运行时', runtimeRequests.length === 0, runtimeRequests.join(', '));
+    chk('在线版包含知识库、工艺能力和结构化抽取', initial.hasKB && initial.hasPC && initial.hasStructured, JSON.stringify(initial));
+    chk('在线版规则 >= 70', initial.rules >= 70, initial.rules);
+    chk('在线版本元数据', initial.version === INFO.version, initial.version + ' / ' + INFO.version);
+
+    await page.setInputFiles('#fileInput', fixture('minimal.dxf'));
+    await page.waitForFunction(() => typeof state !== 'undefined' && state.drawables && state.drawables.length > 0, null, { timeout: 30000 });
+    chk('2D 图纸可在未加载 3D 时打开', runtimeRequests.length === 0, 'runtime=' + runtimeRequests.length);
+
+    await page.click('#btn3D');
+    await page.waitForFunction(() => window.CAD3D && window.CAD3D.debug && window.CAD3D.debug().glReady === true, null, { timeout: 60000 });
+    chk('首次进入 3D 后动态加载运行时', runtimeRequests.length >= 1, runtimeRequests.length);
+    chk('动态加载后 CAD3D 初始化', await page.evaluate(() => !!window.CAD3D && window.CAD3D.debug().glReady === true));
+    chk('运行过程无 JS/HTTP 错误', errors.length === 0, errors.join(' || '));
+
+    const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await mobile.goto(url, { waitUntil: 'load', timeout: 60000 });
+    await mobile.waitForFunction(() => window.CADAI && window.CADReview, null, { timeout: 30000 });
+    const mb = await mobile.evaluate(() => ({ inner: innerWidth, scroll: document.documentElement.scrollWidth, body: document.body.scrollWidth, toolbar: document.getElementById('toolbar')?.scrollWidth || 0 }));
+    chk('在线分包移动端无页面横向溢出', mb.scroll <= mb.inner + 1 && mb.body <= mb.inner + 1, JSON.stringify(mb));
+  } finally {
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+  console.log('RESULT: ' + pass + ' pass, ' + fail + ' fail');
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error('ERR', e && e.message ? e.message : e); process.exit(2); });
