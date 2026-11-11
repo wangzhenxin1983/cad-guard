@@ -153,10 +153,10 @@ function chk(name, ok, extra){ console.log((ok?'PASS':(ok===null?'SKIP':'FAIL'))
     chk('导出 GLB（内部接口）', r.exportMagic==='glTF' && r.exportBytes>200, r.exportMagic+' '+r.exportBytes+'B');
   }catch(e){ chk('编辑：内部接口断言', false, e.message.slice(0,150)); }
 
-  // ===== 工具栏「导出 GLB」触发 download 事件 =====
+  // ===== 工具栏导出下拉选择 GLB 触发 download 事件 =====
   try{
     const dlPromise=p.waitForEvent('download',{timeout:20000});
-    await p.click('.c3d-btn[data-act="export"]');
+    await p.selectOption('#c3dExportSel','glb');
     const dl=await dlPromise;
     chk('导出 GLB download 事件', /\.glb$/i.test(dl.suggestedFilename()), dl.suggestedFilename());
   }catch(e){ chk('导出 GLB download 事件', false, e.message.slice(0,120)); }

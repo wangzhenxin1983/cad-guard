@@ -1,8 +1,8 @@
 {
   "name": "cad-viewer-desktop",
-  "version": "1.4.0",
+  "version": "1.5.2",
   "private": true,
-  "description": "单文件 CAD 查看、编辑、审图与 3D 模型工具",
+  "description": "机械图纸智能审查平台——面向设计审图与制造工艺审查的一体化工具",
   "scripts": {
     "build": "node CADViewer-3D/build_single_all.cjs",
     "verify": "node scripts/verify_release.cjs",
@@ -13,15 +13,24 @@
     "test:3d": "node CADViewer-3D/test_3d_v11.cjs",
     "test:ai": "node CADViewer-3D/test_ai_v12.cjs",
     "test:aiqa": "node CADViewer-3D/qa_ai_v12.cjs",
+    "test:wb": "node CADViewer-3D/test_wb_v13.cjs",
     "test:review": "node CADViewer-3D/review_e2e.cjs",
     "test:release": "node scripts/verify_release.cjs",
     "test": "node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs",
-    "test:full": "node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs && node CADViewer-3D/test_shipped.cjs && node CADViewer-3D/e2e_merged.cjs && node CADViewer-3D/test_3d_v11.cjs && node CADViewer-3D/test_ai_v12.cjs && node CADViewer-3D/qa_ai_v12.cjs && node CADViewer-3D/review_e2e.cjs"
+    "test:full": "node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs && node CADViewer-3D/test_shipped.cjs && node CADViewer-3D/e2e_merged.cjs && node CADViewer-3D/test_3d_v11.cjs && node CADViewer-3D/test_ai_v12.cjs && node CADViewer-3D/qa_ai_v12.cjs && node CADViewer-3D/test_ai_engineer_v14.cjs && node CADViewer-3D/test_wb_v13.cjs && node CADViewer-3D/review_e2e.cjs",
+    "publish:online": "node CADViewer-3D/build_single_all.cjs --publish-online",
+    "test:online": "node scripts/check_online.cjs",
+    "test:aiengineer": "node CADViewer-3D/test_ai_engineer_v14.cjs"
   },
   "devDependencies": {
     "playwright-core": "1.62.1"
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "pixelmatch": "^8.0.0",
+    "playwright": "^1.65.0",
+    "pngjs": "^7.0.0"
   }
 }

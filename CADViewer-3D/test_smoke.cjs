@@ -32,6 +32,50 @@ function check(name, ok, extra){
   check('审图规则数量', meta.reviewRules >= 70, String(meta.reviewRules));
   check('主工具栏提供 3D 视图入口', await page.locator('#btn3D').count() === 1);
 
+  const display = await page.evaluate(() => {
+    const model = {
+      header: {}, layers: { '0': { color: 7, flags: 0, linetype: 'CONTINUOUS' } },
+      dimstyles: { STANDARD: { lineColor: 0, extColor: 0, textColor: 0 }, 'ISO-25': { lineColor: 0, extColor: 0, textColor: 6 } },
+      blocks: { DATUM: [
+        { type: 'TEXT', groups: [[1, 'B'], [10, 0], [20, 0], [40, 2.5]] },
+        { type: 'LWPOLYLINE', groups: [[70, 1], [10, -2], [20, -2], [10, 2], [20, -2], [10, 2], [20, 2], [10, -2], [20, 2]] },
+      ] },
+      entities: [ { type: 'DIMENSION', groups: [[0, 'DIMENSION'], [8, '0'], [3, 'ISO-25']] } ],
+    };
+    const hatch = { type: 'HATCH', groups: [[0, 'HATCH'], [2, 'ANSI31'], [70, 0], [91, 1], [92, 1], [72, 1], [93, 4], [10, 0], [20, 0], [42, 0], [10, 10], [20, 0], [42, 0], [10, 10], [20, 10], [42, 0], [10, 0], [20, 10], [42, 0]] };
+    const solidHatch = { type: 'HATCH', groups: [[0, 'HATCH'], [2, 'SOLID'], [70, 1], [91, 1], [92, 3], [72, 0], [73, 1], [93, 4], [10, 0], [20, 0], [10, 4], [20, 0], [10, 4], [20, 4], [10, 0], [20, 4]] };
+    const tol = { type: 'TOLERANCE', groups: [[0, 'TOLERANCE'], [8, '0'], [3, 'STANDARD'], [10, 0], [20, 0], [11, 1], [21, 0], [1, '{\\Fgdt;j}%%v{\\Fgdt;n}0.1%%v%%vA']] };
+    const datum = { type: 'INSERT', groups: [[0, 'INSERT'], [2, 'DATUM'], [10, 0], [20, 0], [8, '基准']] };
+    const oldH = state.showHatch, oldG = state.showGdt;
+    const defaults = { hatch: oldH, gdt: oldG };
+    state.showHatch = false; state.showGdt = false;
+    const hidden = [hatch, tol, datum].map(e => drawablesForEnt(e, model).length);
+    state.showHatch = true; state.showGdt = true;
+    const shown = [hatch, tol, datum].map(e => drawablesForEnt(e, model).length);
+    const hatchDraw = drawablesForEnt(hatch, model)[0];
+    const solidDraw = drawablesForEnt(solidHatch, model)[0];
+    const hatchInfo = { verts: hatchDraw ? hatchDraw.rings[0].length : 0, pattern: hatchDraw ? hatchDraw.hatchPattern : '', solid: hatchDraw ? hatchDraw.hatchSolid : null, solidFill: solidDraw ? solidDraw.hatchSolid : null };
+    const tolDraw = drawablesForEnt(tol, model)[0];
+    const tolInfo = { symCode: tolDraw && tolDraw.fcf ? tolDraw.fcf.symCode : '', textColor: tolDraw && tolDraw.fcf ? tolDraw.fcf.textColor : '', height: tolDraw ? tolDraw.height : 0, hasVector: typeof drawGdtVector === 'function' };
+    state.showHatch = oldH; state.showGdt = oldG;
+    refreshDisplayButtons();
+    return { defaults, hidden, shown, hatchInfo, tolInfo };
+  });
+  check('剖面线默认显示', display.defaults.hatch === true && display.shown[0] > 0, JSON.stringify(display));
+  check('HATCH 凸度组解析与 SOLID 区分正确', display.hatchInfo.verts >= 4 && display.hatchInfo.pattern === 'ANSI31' && display.hatchInfo.solid === false && display.hatchInfo.solidFill === true, JSON.stringify(display.hatchInfo));
+  check('形位公差保留原始符号编码并启用矢量绘制', display.tolInfo.symCode === 'j' && display.tolInfo.hasVector === true, JSON.stringify(display.tolInfo));
+  check('形位公差文字继承 DIMCLRT 且框格按图纸高度缩放', display.tolInfo.textColor === '#ff00ff' && display.tolInfo.height >= 2.5, JSON.stringify(display.tolInfo));
+  check('形位公差框格默认显示', display.defaults.gdt === true && display.shown[1] > 0, JSON.stringify(display));
+  check('基准符号默认显示', display.defaults.gdt === true && display.shown[2] > 0, JSON.stringify(display));
+  check('显示控制按钮存在且默认激活', await page.evaluate(() => !!document.getElementById('btnHatchVis') && !!document.getElementById('btnGdtVis') && state.showHatch && state.showGdt && document.getElementById('btnHatchVis').classList.contains('active') && document.getElementById('btnGdtVis').classList.contains('active')));
+  await page.click('#btnHatchVis');
+  const hatchOff = await page.evaluate(() => !state.showHatch && !document.getElementById('btnHatchVis').classList.contains('active'));
+  await page.click('#btnHatchVis');
+  await page.click('#btnGdtVis');
+  const gdtOff = await page.evaluate(() => !state.showGdt && !document.getElementById('btnGdtVis').classList.contains('active'));
+  await page.click('#btnGdtVis');
+  check('显示控制按钮可切换隐藏/显示', hatchOff && gdtOff, JSON.stringify({ hatchOff, gdtOff }));
+
   const sizeGuard = await page.evaluate(async () => {
     let called = false;
     await CAD3D.open({ name: 'huge.stl', size: 300 * 1024 * 1024, arrayBuffer(){ called = true; return new ArrayBuffer(0); } });

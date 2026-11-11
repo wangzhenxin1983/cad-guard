@@ -1,4 +1,4 @@
-// 验证发布成品：双副本一致性 + DXF/DWG 打开 + STEP 分流
+// 验证发布成品：仓库成品/版本归档一致性 + DXF/DWG 打开 + STEP 分流
 // 可选环境变量：CAD_TEST_PAGE / CAD_TEST_EDGE / CAD_TEST_PLAYWRIGHT / CAD_TEST_DWG / CAD_TEST_STEP
 const fs=require('fs');
 const path=require('path');
@@ -9,19 +9,21 @@ const EDGE=resolveEdge();
 const PAGE=pageUrl();
 const DWG=process.env.CAD_TEST_DWG||fixture('minimal.dxf');
 const STEP=process.env.CAD_TEST_STEP||sample('cube.stp');
-// 双副本（部署成品）路径：与 build_single_all.cjs 的 dest/MIRROR 一致
+// 默认构建只校验仓库内成品与版本归档；外部在线目录由 publish:online 单独校验。
 const SHIP_A=process.env.CAD_TEST_SHIP_A||path.join(projectRoot,'CADViewer-全能版.html');
-const SHIP_B=process.env.CAD_TEST_SHIP_B||path.join(projectRoot,'CAD编辑器.html');
 let pass=0, fail=0;
 function chk(name, ok, extra){ console.log((ok?'PASS':'FAIL')+' | '+name+(extra?(' | '+extra):'')); ok?pass++:fail++; }
 (async()=>{
-  // 0) 双副本 md5 比对（防手动覆盖副本无感知：不等或缺失即 fail，不启动浏览器）
+  // 0) 仓库成品与版本归档 SHA-256 比对（外部部署另由 publish/test:online 负责）
   try{
-    const md5=f=>crypto.createHash('md5').update(fs.readFileSync(f)).digest('hex');
-    const a=md5(SHIP_A), bb=md5(SHIP_B);
-    chk('双副本 md5 一致（全能版 vs CAD编辑器）', a===bb, a+' / '+bb);
+    const info=JSON.parse(fs.readFileSync(path.join(projectRoot,'release','release-info.json'),'utf8'));
+    const sha=f=>crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+    const archive=path.join(projectRoot,info.files.archive.path);
+    const a=sha(SHIP_A), b=sha(archive);
+    chk('仓库成品与版本归档 SHA-256 一致', a===b && a===info.sha256, a.slice(0,12)+' / '+b.slice(0,12));
+    chk('部署目标元数据结构有效', Array.isArray(info.deploymentTargets), 'targets='+info.deploymentTargets.length);
   }catch(e){
-    chk('双副本 md5 一致（全能版 vs CAD编辑器）', false, '文件缺失或不可读: '+e.message.slice(0,100));
+    chk('仓库成品与版本归档 SHA-256 一致', false, '文件缺失或不可读: '+e.message.slice(0,100));
   }
   const b=await chromium.launch({executablePath:EDGE,headless:true,args:['--allow-file-access-from-files']});
   const p=await b.newPage({viewport:{width:1280,height:800}});

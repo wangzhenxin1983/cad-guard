@@ -2,10 +2,13 @@
 <html lang="zh-CN" data-page-node-id="lt5H9IgJnrFxPY17BaZk8W">
 <head data-page-node-id="xIErlJB0HosXfgP2aFaVeh">
 <meta charset="UTF-8" data-page-node-id="wf7gPsUqwtOHaONsHksAHK">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" data-page-node-id="VMYtleSdGsTSBa4BWk4ZOA">
-<meta name="cad-viewer-version" content="1.4.0" data-page-node-id="v133version">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" data-page-node-id="VMYtleSdGsTSBa4BWk4ZOA">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
+<meta name="cad-viewer-version" content="1.5.2" data-page-node-id="v133version">
 <meta name="cad-viewer-build" content="__BUILD_TIME__" data-page-node-id="v130build">
-<title>CAD 全能编辑器（2D+3D）V1.4.0</title>
+<meta name="description" content="面向设计审图与制造工艺审查的一体化工具 —— 设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助">
+<title>机械图纸智能审查平台 V1.5.2</title>
 <style>
   :root{
     --bg:#1a1d23; --panel:#22272e; --panel2:#2b313a; --line:#3a414c;
@@ -15,9 +18,9 @@
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
   html,body{margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--txt);
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif; font-size:13px;}
-  #app{display:flex; flex-direction:column; height:100%;}
+  #app{display:flex; flex-direction:column; height:100%; min-width:0;}
   /* 顶部工具栏 */
-  #toolbar{display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:6px 8px;
+  #toolbar{display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:6px 8px; max-width:100vw;
     background:var(--panel); border-bottom:1px solid var(--line);}
   #toolbar .grp{display:flex; gap:4px; align-items:center; padding-right:8px; margin-right:4px; border-right:1px solid var(--line);}
   #toolbar .grp:last-child{border-right:none;}
@@ -79,9 +82,13 @@
   .card button{margin-top:12px; background:var(--accent); color:#06243f; border:none; border-radius:6px;
     padding:8px 16px; font-weight:600; cursor:pointer;}
   @media (max-width:720px){
-    #sidebar{position:absolute; z-index:20; width:200px; height:100%; transform:translateX(-100%); transition:.2s;}
+    #toolbar{flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin;}
+    #toolbar .grp{flex:0 0 auto;}
+    #sidebar{position:absolute; z-index:20; width:200px; max-width:calc(100vw - 48px); height:100%; transform:translateX(-100%); transition:.2s;}
     #sidebar.open{transform:none; box-shadow:4px 0 16px #000a;}
     #menuBtn{display:inline-block !important;}
+    #status{overflow-x:auto; scrollbar-width:none;}
+    #hint{max-width:calc(100% - 20px);}
   }
   #menuBtn{display:none;}
 </style>
@@ -100,6 +107,8 @@
       <button class="tb" id="btnZin" data-page-node-id="7Tp9KzV0URaLUbg0QHaxyp">＋</button>
       <button class="tb" id="btnZout" data-page-node-id="Defs4CBMPTNZqZVsAVpCxw">－</button>
       <button class="tb" id="btnHome" data-page-node-id="aI9CXhAsdOGiKOXekYIita">⟳</button>
+      <button class="tb" id="btnHatchVis" title="显示/隐藏剖面线，默认显示">▨ 剖面线</button>
+      <button class="tb" id="btnGdtVis" title="显示/隐藏形位公差框格和基准符号，默认显示">⌖ 形位公差</button>
     </div>
     <div class="grp" data-page-node-id="ZlHmnFhUTNvNRfzOjllYcP">
       <button class="tb active" id="tSelect" data-tool="select" data-page-node-id="6yE8ow01SULdyC4kuXn3TI">↖ 选择</button>
@@ -170,7 +179,7 @@
     <span data-page-node-id="R1UmC7kDo2zqD2UJBJEBxU">缩放 <b id="stZoom" data-page-node-id="09XIT6Hr16mCnsUAnjSF5Y">100%</b></span>
     <span data-page-node-id="XQYmhlnS84cldAfMnjxhO8">实体 <b id="stCount" data-page-node-id="lvGroIzBavWAppe29ED7q4">0</b></span>
     <span data-page-node-id="zumwo6HeDn1MAlJANDudw7">文件 <b id="stFile" data-page-node-id="1HahFUt6JPUxmVERRTOOfJ">无</b></span>
-    <span>版本 <b id="stVersion">v1.4.0</b></span>
+    <span>版本 <b id="stVersion">v1.5.2</b></span>
   </div>
 </div>
 
@@ -196,9 +205,13 @@
 <script src="deps/package/examples/js/loaders/FBXLoader.js"></script>
 <script src="deps/package/examples/js/controls/TransformControls.js"></script>
 <script src="deps/package/examples/js/exporters/GLTFExporter.js"></script>
+<script src="deps/package/examples/js/exporters/STLExporter.js"></script>
+<script src="deps/package/examples/js/exporters/OBJExporter.js"></script>
 <script src="deps/package/dist/occt-import-js.js"></script>
 <script src="deps/occt_wasm_base64.js"></script>
 <script src="c3d_module.js"></script>
+<!-- WorkBuddy 云服务 SDK（IIFE 全局 WorkBuddyCloud）：AI 面板「WorkBuddy 模型」通道依赖，必须先于 ai_module.js -->
+<script src="wbc_sdk.global.js"></script>
 <script src="ai_module.js"></script>
 <script src="review_layout.js"></script>
 <script src="review_module.js"></script>

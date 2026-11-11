@@ -60,6 +60,23 @@
     });
   }
 
+  const REVIEW_CATEGORY_LABELS = { design: '设计审图', manufacturing: '加工审图' };
+  const MANUFACTURING_RULES = new Set([
+    '工艺性-材料', '工艺性-精度', '工艺性-孔加工', '工艺性-清角',
+    '工艺性-螺纹底孔', '工艺性-倒角规范', '工艺性-焊缝规范',
+    '工艺性-沉头沉孔', '工艺性-中心孔', '工艺性-细牙螺纹',
+    '工艺性-深孔', '规范-孔间距', '规范-最小边距', '工艺性-螺纹',
+    '工艺性-激光切割', '工艺性-冲压', '工艺性-薄壁', '工艺性-圆角',
+    '规范-孔阵列', '规范-零面积轮廓', '钣金-孔到折弯距离',
+    '工艺性-焊缝标注', '激光切割-开轮廓',
+  ]);
+  function reviewCategory(issue){
+    if (issue && issue.category) return issue.category;
+    const r = String((issue && issue.rule) || '');
+    if (/^(CNC-|3D打印-|注塑-|激光切割-|钣金-)/.test(r) || MANUFACTURING_RULES.has(r)) return 'manufacturing';
+    return 'design';
+  }
+
   // 标题栏字段：机械图纸 GB/T 10609 常见栏目
   // cn 仅含中文栏目名 —— 用于判定「是否真的存在中文标题栏」；re 含英文别名，仅用于缺失检查。
   // 英文图框（SCALE/REV/DATE）不能作为中文标题栏存在的证据，否则会连报「缺少图号/材料」。
@@ -704,11 +721,44 @@
     return best;
   }
 
-  function ruleRoughness(dims, texts){
+  // 粗糙度块名识别关键词（AutoCAD 默认块名 + 各 CAD 软件常见自定义名）
+  const ROUGH_BLK = /(?:rough|roughness|ra[_-]?sym(?:bol)?|ra[_-]?val(?:ue)?|surface[_-]?(?:finish|rough)|surf[_-]?(?:rough|sym)|粗糙度(?:符号)?|表面粗糙度|Ra(?:[_\s]|$)|ROUGH|RA_SYM|RA_VALUE)/i;
+
+  function ruleRoughness(dims, texts, model){
     const list = [];
+    // 先扫所有 texts（TEXT/MTEXT + ATTRIB/ATTDEF + 块内子实体）
     for (const t of texts){
       const r = parseRoughness(t.text);
       if (r && isFinite(r.value) && r.value > 0) list.push({ ...r, ent: t.ent, raw: t.text });
+    }
+    // 额外扫 INSERT 块引用：块名匹配粗糙度关键词，且块内有标准 Ra 数值
+    if (model && model.entities){
+      const insRoughBlkNames = new Set();
+      for (const e of model.entities){
+        if (e.type !== 'INSERT') continue;
+        const bname = (e.groups || []).find(g => g[0] === 2)?.[1] || '';
+        if (ROUGH_BLK.test(bname)) insRoughBlkNames.add(bname);
+      }
+      // 进这些块找数值 ATTRIB
+      for (const bname of insRoughBlkNames){
+        const blk = model.blocks?.[bname];
+        if (!blk) continue;
+        for (const be of blk){
+          if (be.type === 'ATTRIB' || be.type === 'ATTDEF'){
+            const r = parseRoughness(
+              cleanDxfText((be.groups || []).find(g => g[0] === 2)?.[1] || '') + ' ' +
+              cleanDxfText((be.groups || []).find(g => g[0] === 1)?.[1] || '')
+            );
+            if (r && isFinite(r.value) && r.value > 0) list.push({ ...r, ent: be, raw: bname + ':' + r.value });
+          } else if (be.type === 'TEXT' || be.type === 'MTEXT'){
+            let txt = '';
+            for (const g of (be.groups || [])) if (g[0] === 3) txt += g[1];
+            txt += (be.groups || []).find(g => g[0] === 1)?.[1] || '';
+            const r = parseRoughness(cleanDxfText(txt));
+            if (r && isFinite(r.value) && r.value > 0) list.push({ ...r, ent: be, raw: bname + ':' + r.value });
+          }
+        }
+      }
     }
     const hasDecl = texts.some(t => ROUGH_DECL.test(t.text));
     const issues = [];
@@ -2038,21 +2088,43 @@
   // 孔边到最近有效轮廓线的净距应 ≥ 孔直径（冲压/激光切割保守下限）。
   // 中心线、尺寸线、隐藏线、图框和文字轮廓不是外轮廓；穿过孔内的线也必须排除，
   // 否则常见的十字中心线会让圆心距恒为 0，产生整批误报。
+  // 使用 viewIdOf 按视图分组，避免跨投影视图（主/侧/俯轮廓不同）的误匹配。
   function ruleMinEdgeDistance(texts, model){
-    // R34 暂时禁用：孔边距判断依赖视图/投影视图分组，
-    // 在纯 2D DXF 无 MVIEW/UCS 信息的情况下误报率过高（外轮廓投影圆被当成孔参与计算）。
-    // 保留函数框架，待引入视图识别后重写。
-    return [];
+    const issues = [];
+    const MIN_HOLE_R = 3;
     const ents = (model && model.entities) || [];
-    const usableLayer = e => !LOOP_SKIP_LAYER.test(String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim());
+    const _ln = e => String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim();
+    const usableLayer = e => !LOOP_SKIP_LAYER.test(_ln(e));
     const circles = [];
     for (const e of ents){
       if (e.type !== 'CIRCLE') continue;
       const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
       if (!(isFinite(cx) && isFinite(cy) && isFinite(r) && r > MIN_HOLE_R)) continue;
       if (!usableLayer(e)) continue;
-      circles.push({ x: cx, y: cy, r, layer: String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim(), e, isHole: true });
+      circles.push({ x: cx, y: cy, r, layer: _ln(e), e, view: viewIdOf(e) || 'na', isHole: true });
     }
+    // 也把 ARC 近似整圆（≥300°）加进来
+    const arcGroups = {};
+    for (const e of ents){
+      if (e.type !== 'ARC') continue;
+      const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
+      const a0 = Number(getG(e, 50)), a1 = Number(getG(e, 51));
+      if (!(isFinite(cx) && isFinite(cy) && isFinite(r) && r > MIN_HOLE_R)) continue;
+      if (!isFinite(a0) || !isFinite(a1)) continue;
+      if (!usableLayer(e)) continue;
+      let d = a1 - a0;
+      while (d < 0) d += 360;
+      while (d >= 360) d -= 360;
+      const key = Math.round(cx*100)+'|'+Math.round(cy*100)+'|'+Math.round(r*100)+'|'+_ln(e);
+      let g = arcGroups[key];
+      if (!g){ g = { x:cx, y:cy, r, layer:_ln(e), view:viewIdOf(e)||'na', sweep:0 }; arcGroups[key] = g; }
+      g.sweep += d;
+    }
+    for (const k in arcGroups) if (arcGroups[k].sweep >= 300){
+      const g = arcGroups[k];
+      circles.push({ x: g.x, y: g.y, r: g.r, layer: g.layer, e: null, view: g.view, isHole: true });
+    }
+    if (circles.length < 1) return [];
     // ========== 和 R33 一致：排除外轮廓大圆 ==========
     if (circles.length >= 5){
       const sortedByR = [...circles].sort((a, b) => b.r - a.r);
@@ -2074,28 +2146,27 @@
       }
     }
     const realHoles = circles.filter(c => c.isHole);
-    // edges 里也需要排除大轮廓圆本身（外轮廓圆当 edge 会和孔产生边距误报）
-    // 但 edges 是 LINE/LWPOLYLINE，和 CIRCLE 是不同实体类型，所以只需要让 circles 里排除大圆即可
+    // 收集外轮廓线段（LINE + LWPOLYLINE 各段），标记 view + layer
     const edges = [];
     for (const e of ents){
       if (!usableLayer(e)) continue;
+      const vk = viewIdOf(e) || 'na';
+      const ly = _ln(e);
       if (e.type === 'LINE'){
-        const seg = { x1: Number(getG(e, 10)), y1: Number(getG(e, 20)),
-                      x2: Number(getG(e, 11)), y2: Number(getG(e, 21)),
-                      layer: String(getG(e, 8) || '0').trim(), e };
-        if ([seg.x1, seg.y1, seg.x2, seg.y2].every(Number.isFinite)) edges.push(seg);
+        const x1=Number(getG(e,10)), y1=Number(getG(e,20)), x2=Number(getG(e,11)), y2=Number(getG(e,21));
+        if ([x1,y1,x2,y2].every(Number.isFinite)) edges.push({ x1, y1, x2, y2, layer: ly, view: vk, e });
       } else if (e.type === 'LWPOLYLINE'){
         const pts = polyPoints(e);
-        const layer = String(getG(e, 8) || '0').trim();
         for (let i = 1; i < pts.length; i++){
-          edges.push({ x1: pts[i-1].x, y1: pts[i-1].y, x2: pts[i].x, y2: pts[i].y, layer, e });
+          edges.push({ x1: pts[i-1].x, y1: pts[i-1].y, x2: pts[i].x, y2: pts[i].y, layer: ly, view: vk, e });
         }
         if ((Number(getG(e, 70)) & 1) === 1 && pts.length > 2){
           const a = pts[pts.length - 1], b = pts[0];
-          edges.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, layer, e });
+          edges.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, layer: ly, view: vk, e });
         }
       }
     }
+    if (!realHoles.length || !edges.length) return [];
     function ptSegDist(cx, cy, x1, y1, x2, y2){
       const dx = x2 - x1, dy = y2 - y1;
       const len2 = dx * dx + dy * dy;
@@ -2109,10 +2180,10 @@
       let minCenter = Infinity, minClear = Infinity;
       const insideEps = Math.max(1e-6, c.r * 0.02);
       for (const seg of edges){
-        // 只在**同一图层内**算孔边距——跨图层可能是不同视图
-        if (seg.layer !== c.layer) continue;
+        // 同视图 + 同图层才匹配——跨视图（不同投影视图）或跨图层（孔在"尺寸"层，轮廓在"轮廓"层）都跳过
+        if (seg.view !== c.view || seg.layer !== c.layer) continue;
         const d = ptSegDist(c.x, c.y, seg.x1, seg.y1, seg.x2, seg.y2);
-        if (d < c.r - insideEps) continue;   // 孔内部的线跳过
+        if (d < c.r - insideEps) continue;   // 孔内部的线跳过（中心线穿过孔心等）
         const clear = d - c.r;
         if (clear < minClear){ minClear = clear; minCenter = d; }
       }
@@ -2120,10 +2191,10 @@
       if (minClear < Infinity && minClear < dia){
         issues.push({
           level: 'info', rule: '规范-最小边距',
-          title: `孔边距轮廓仅 ${minClear.toFixed(2)}mm`,
-          detail: `孔边到最近有效轮廓的净距仅 ${minClear.toFixed(2)}mm（圆心距 ${minCenter.toFixed(2)}mm，半径 ${c.r.toFixed(2)}mm，直径 ${dia.toFixed(2)}mm）。` +
+          title: `孔边距轮廓仅 ${minClear.toFixed(2)}mm（≈${(minClear/dia).toFixed(2)}×Ø）`,
+          detail: `孔边到最近有效轮廓的净距仅 ${minClear.toFixed(2)}mm（圆心距 ${minCenter.toFixed(2)}mm，孔径 ${dia.toFixed(2)}mm）。` +
                   '冲压/激光切割下限通常要求孔边距 ≥ 孔径，过小会导致板材撕裂或变形。' +
-                  `（图层「${c.layer}」内检测，已排除不同视图、中心线、标注线和隐藏线）`,
+                  `（视图 ${c.view}、图层「${c.layer}」内检测，已排除中心线、隐藏线和跨视图匹配）`,
           ent: c.e || null,
         });
       }
@@ -2576,8 +2647,9 @@
   }
 
   // ---------- 规则 43：内尖角无法清根（CNC） ----------
-  // 两个相邻的 plane 面法向夹角 > 170°（几乎重合但方向相反）→ CNC 内清根困难。
-  // 只比较 plane 面之间的夹角，curved/spline 面跳过。
+  // 两个相邻 plane 面的法向夹角在中间范围（非平行、非反向）且两面质心很近 → 内尖角。
+  // angDeg 约 90°：真正两面正交相交；angDeg 接近 180° 是薄板正反两面（排除）。
+  // angDeg 接近 0° 是两面法向几乎同向（平行同侧，排除）。
   function ruleSharpInteriorCorner(meshSrcs){
     const issues = [];
     for (const src of meshSrcs || []){
@@ -2586,14 +2658,16 @@
       const bfs = src.brep_faces;
       if (!pos || !idx || !bfs || bfs.length < 2) continue;
       // 计算每个 brep_face 的类型和法向均值
+      // V0.4：三重门控彻底过滤 tessellation 噪声
+      // 1) type === 'plane'：curved/spline 面跳过（法向均值无物理意义）
+      // 2) area >= 15mm²：M4-M8 螺纹孔侧面 tessellation 每片 area≈2-12mm²，一律过滤
+      // 3) triCount >= 4（或 area >= 100mm²）：occt-import-js tessellation 面通常只有 2-3 个三角
       const faceInfos = [];
       for (let fi = 0; fi < bfs.length; fi++){
         const bf = bfs[fi];
         const fStats = faceStats(pos, idx, bf.first, bf.last);
-        if (fStats.type === 'plane'){
-          const nn = Math.hypot(fStats.centroid[0], fStats.centroid[1], fStats.centroid[2]) || 1;
-          // plane 面法向 ≈ 面质心到原点方向（简化近似，非精确）
-          // 更准确：用质心处法向均值
+        const isTess = fStats.area >= 15 && fStats.triCount < 4 && fStats.area < 100;
+        if (fStats.type === 'plane' && fStats.area >= 15 && !isTess){
           let nx = 0, ny = 0, nz = 0;
           for (let ti = bf.first; ti <= bf.last; ti++){
             const vi = idx[ti*3];
@@ -2606,20 +2680,26 @@
           faceInfos.push({ nx, ny, nz, centroid: fStats.centroid, area: fStats.area });
         }
       }
-      // 两两比较法向夹角
       for (let i = 0; i < faceInfos.length && issues.length < MAX_PER_RULE; i++){
         for (let j = i + 1; j < faceInfos.length && issues.length < MAX_PER_RULE; j++){
           const a = faceInfos[i], b = faceInfos[j];
           const dot = a.nx*b.nx + a.ny*b.ny + a.nz*b.nz;
           const angDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
-          // 法向夹角接近 180° 且两面质心很近 → 内尖角
+          // angDeg 30~150° 才是真正相交的内尖角
           const near = Math.hypot(a.centroid[0]-b.centroid[0], a.centroid[1]-b.centroid[1], a.centroid[2]-b.centroid[2]);
-          if (angDeg > 165 && angDeg < 180 && near < 500){   // 放宽质心距离，覆盖不同尺度
+          // 相邻性：near 不能超过较小面特征尺寸的 2×（否则两个大面不可能是相邻角）
+          const dimLik = Math.min(Math.sqrt(a.area), Math.sqrt(b.area)) * 2;
+          if (near > dimLik) continue;
+          // 面积比门控 ratio > 10 → 薄板/大平面 × 小薄侧面（零件边界角，不是设计缺陷），跳过
+          const ratio = Math.max(a.area,b.area)/Math.min(a.area,b.area);
+          if (ratio > 10) continue;
+          if (angDeg >= 30 && angDeg <= 150){
             issues.push({
               level: 'info', rule: 'CNC-内尖角',
               title: `检测到内尖角（${angDeg.toFixed(0)}°）可能无法清根`,
-              detail: `「${src.name || '零件'}」两个相邻平面法向夹角 ${angDeg.toFixed(1)}°（接近 180°）。` +
-                      'CNC 铣削时内尖角处刀具无法完全清根，会残留材料。建议增加 ≥R0.5 的圆角过渡。',
+              detail: `「${src.name || '零件'}」两个相邻平面法向夹角 ${angDeg.toFixed(1)}°。` +
+                      'CNC 铣削时内尖角处刀具无法完全清根，会残留材料。建议增加 ≥R0.5 的圆角过渡。' +
+                      `【诊断】areaA=${a.area.toFixed(0)} areaB=${b.area.toFixed(0)} 比=${ratio.toFixed(0)}:1 near=${near.toFixed(0)}mm dimLik=${dimLik.toFixed(0)}mm`,
             });
           }
         }
@@ -3046,38 +3126,43 @@
       const idx = src.index?.array;
       const bfs = src.brep_faces;
       if (!pos || !idx || !bfs || bfs.length < 2) continue;
+      // V0.4：三重门控彻底过滤 tessellation 噪声（与 R43 对齐）
       const planeInfos = [];
       for (let fi = 0; fi < bfs.length; fi++){
         const bf = bfs[fi];
-        let nx = 0, ny = 0, nz = 0, cx = 0, cy = 0, cz = 0;
+        const fStats = faceStats(pos, idx, bf.first, bf.last);
+        const isTess = fStats.area >= 15 && fStats.triCount < 4 && fStats.area < 100;
+        if (fStats.type !== 'plane' || fStats.area < 15 || isTess) continue;
+        let nx = 0, ny = 0, nz = 0;
         for (let ti = bf.first; ti <= bf.last; ti++){
           const vi = idx[ti*3];
           nx += src.attributes.normal.array[vi*3];
           ny += src.attributes.normal.array[vi*3+1];
           nz += src.attributes.normal.array[vi*3+2];
-          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
-          const p1 = [pos[idx[ti*3+1]*3],pos[idx[ti*3+1]*3+1],pos[idx[ti*3+1]*3+2]];
-          const p2 = [pos[idx[ti*3+2]*3],pos[idx[ti*3+2]*3+1],pos[idx[ti*3+2]*3+2]];
-          cx += (p0[0]+p1[0]+p2[0])/3; cy += (p0[1]+p1[1]+p2[1])/3; cz += (p0[2]+p1[2]+p2[2])/3;
         }
         const nl = Math.hypot(nx, ny, nz) || 1;
-        const cnt = bf.last - bf.first + 1;
-        planeInfos.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, cx: cx/cnt, cy: cy/cnt, cz: cz/cnt });
+        planeInfos.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, cx: fStats.centroid[0], cy: fStats.centroid[1], cz: fStats.centroid[2], area: fStats.area });
       }
       for (let i = 0; i < planeInfos.length && issues.length < MAX_PER_RULE; i++){
         for (let j = i + 1; j < planeInfos.length && issues.length < MAX_PER_RULE; j++){
           const a = planeInfos[i], b = planeInfos[j];
           const dot = a.nx*b.nx + a.ny*b.ny + a.nz*b.nz;
           const angDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
-          if (angDeg <= 165 || angDeg >= 180) continue;
+          if (angDeg < 30 || angDeg > 150) continue;
           const near = Math.hypot(a.cx-b.cx, a.cy-b.cy, a.cz-b.cz);
-          if (near > 200) continue;
+          // 相邻性：near 不能超过较小面特征尺寸的 2× + near 下限防 tessellation 邻居
+          const dimLik = Math.min(Math.sqrt(a.area), Math.sqrt(b.area)) * 2;
+          if (near > dimLik || near > 200) continue;
+          // 面积比门控 ratio > 10 → 薄板/大平面 × 小薄侧面（零件边界角，不是设计缺陷），跳过
+          const ratio = Math.max(a.area,b.area)/Math.min(a.area,b.area);
+          if (ratio > 10) continue;
           issues.push({
             level: 'warn', rule: 'CNC-内尖角清根',
             title: `${src.name || '零件'} 内尖角 ${angDeg.toFixed(0)}°（刀具 R${CUTTER_R} 无法清根）`,
             detail: `CNC 铣削时两个近乎垂直的平面夹角（${angDeg.toFixed(0)}°）处，常规 Ø6 立铣刀（R${CUTTER_R}）无法完全清根，会残留材料。` +
                     `建议在设计时增加 ≥ R${CUTTER_R+0.5} 的圆角过渡，或选用更小直径立铣刀（加工时间会增加）。` +
-                    `（阈值来源：Hubs CNC 铣削设计指南）`,
+                    `（阈值来源：Hubs CNC 铣削设计指南）` +
+                    `【诊断】areaA=${a.area.toFixed(0)} areaB=${b.area.toFixed(0)} 比=${ratio.toFixed(0)}:1 near=${near.toFixed(0)}mm dimLik=${dimLik.toFixed(0)}mm`,
           });
         }
       }
@@ -3237,23 +3322,22 @@
       const idx = src.index?.array;
       const bfs = src.brep_faces;
       if (!pos || !idx || !bfs || bfs.length < 2) continue;
+      // V0.4：三重门控彻底过滤 tessellation 噪声（与 R43/R53 对齐）
       const planeInfos = [];
       for (let fi = 0; fi < bfs.length; fi++){
         const bf = bfs[fi];
-        let nx = 0, ny = 0, nz = 0, cx = 0, cy = 0, cz = 0;
+        const fStats = faceStats(pos, idx, bf.first, bf.last);
+        const isTess = fStats.area >= 15 && fStats.triCount < 4 && fStats.area < 100;
+        if (fStats.type !== 'plane' || fStats.area < 15 || isTess) continue;
+        let nx = 0, ny = 0, nz = 0;
         for (let ti = bf.first; ti <= bf.last; ti++){
           const vi = idx[ti*3];
           nx += src.attributes.normal.array[vi*3];
           ny += src.attributes.normal.array[vi*3+1];
           nz += src.attributes.normal.array[vi*3+2];
-          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
-          const p1 = [pos[idx[ti*3+1]*3],pos[idx[ti*3+1]*3+1],pos[idx[ti*3+1]*3+2]];
-          const p2 = [pos[idx[ti*3+2]*3],pos[idx[ti*3+2]*3+1],pos[idx[ti*3+2]*3+2]];
-          cx += (p0[0]+p1[0]+p2[0])/3; cy += (p0[1]+p1[1]+p2[1])/3; cz += (p0[2]+p1[2]+p2[2])/3;
         }
         const nl = Math.hypot(nx, ny, nz) || 1;
-        const cnt = bf.last - bf.first + 1;
-        planeInfos.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, cx: cx/cnt, cy: cy/cnt, cz: cz/cnt });
+        planeInfos.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, cx: fStats.centroid[0], cy: fStats.centroid[1], cz: fStats.centroid[2], area: fStats.area });
       }
       for (let i = 0; i < planeInfos.length && issues.length < MAX_PER_RULE; i++){
         for (let j = i + 1; j < planeInfos.length && issues.length < MAX_PER_RULE; j++){
@@ -3262,7 +3346,8 @@
           const angDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
           if (angDeg >= 60) continue;   // 夹角不够小
           const near = Math.hypot(a.cx-b.cx, a.cy-b.cy, a.cz-b.cz);
-          if (near > 200) continue;
+          const dimLik = Math.min(Math.sqrt(a.area), Math.sqrt(b.area)) * 2;
+          if (near > dimLik || near > 200) continue;
           issues.push({
             level: 'info', rule: 'CNC-外尖角无圆角',
             title: `${src.name || '零件'} 外尖角 ${angDeg.toFixed(0)}°`,
@@ -4375,7 +4460,7 @@
       '#rvSidebar{position:fixed;top:0;right:0;bottom:0;width:380px;max-width:92vw;' +
       'background:var(--rv-bg,#1e2228);color:var(--rv-fg,#e5e7eb);' +
       'border-left:1px solid rgba(128,128,128,.25);box-shadow:-4px 0 20px rgba(0,0,0,.35);' +
-      'z-index:9999;display:flex;flex-direction:column;transform:translateX(0);transition:transform .2s ease;}',
+      'z-index:10001;display:flex;flex-direction:column;transform:translateX(0);transition:transform .2s ease;}',
       '#rvSidebar.hidden{transform:translateX(100%);pointer-events:none}',
       '#rvSidebar.collapsed{height:42px;bottom:auto}',
       '#rvSidebar.collapsed #rvTabs,#rvSidebar.collapsed #rvPaneRules,#rvSidebar.collapsed #rvPaneAI{display:none}',
@@ -4384,6 +4469,12 @@
       'font-size:12.5px;font-weight:600;flex:0 0 auto;cursor:pointer;user-select:none}',
       '#rvHead .rvSub{opacity:.55;font-weight:400;margin-left:auto;font-size:11.5px}',
       '#rvTabs{display:flex;gap:0;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.06);flex:0 0 auto}',
+      '#rvCategoryBar{display:flex;gap:5px;padding:7px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.04);flex:0 0 auto}' +
+      '.rvCatBtn{flex:1;background:transparent;border:1px solid rgba(128,128,128,.3);border-radius:5px;color:inherit;padding:4px 6px;font-size:11px;cursor:pointer;opacity:.72}' +
+      '.rvCatBtn.active{opacity:1;background:rgba(74,158,255,.14);border-color:rgba(74,158,255,.55);color:#8dc4ff}' +
+      '.rvCatBtn[data-cat=manufacturing].active{background:rgba(245,165,36,.13);border-color:rgba(245,165,36,.55);color:#f7bd61}' +
+      '.rvCatBadge{display:inline-block;margin-left:5px;padding:0 5px;border-radius:3px;font-size:9.5px;font-weight:400;vertical-align:1px;background:rgba(74,158,255,.15);color:#8dc4ff}' +
+      '.rvCatBadge.manufacturing{background:rgba(245,165,36,.15);color:#f7bd61}',
       '.rvTab{flex:1;background:none;border:none;color:var(--txt,#e6e9ef);opacity:.55;font-size:12.5px;padding:7px 0;cursor:pointer;border-bottom:2px solid transparent;transition:all .15s}' +
       '.rvTab b{margin-left:3px;color:#3b9dff;font-weight:600}' +
       '.rvTab.active{opacity:1;border-bottom-color:#4a9eff}' +
@@ -4650,28 +4741,33 @@
   function buildReportHTML(issues, img){
     const cnt = { error: 0, warn: 0, info: 0 };
     for (const i of issues) cnt[i.level] = (cnt[i.level] || 0) + 1;
-    const groups = new Map();
-    for (const i of issues){
-      if (!groups.has(i.rule)) groups.set(i.rule, []);
-      groups.get(i.rule).push(i);
-    }
-
     let rows = '';
-    for (const [rule, list] of groups){
-      rows += '<h2>' + escapeHtml(rule) + ' <span class="n">' + list.length + '</span></h2>' +
-              '<table><thead><tr><th style="width:42px">#</th><th style="width:52px">等级</th>' +
-              '<th>问题</th><th style="width:120px">坐标</th></tr></thead><tbody>';
-      for (const it of list){
-        const [x, y] = entXY(it.ent);
-        rows += '<tr><td>' + (it.no || 0) + '</td>' +
-                '<td><span class="lv ' + it.level + '">' + LEVEL[it.level] + '</span></td>' +
-                '<td><div class="t">' + escapeHtml(it.title) + '</div>' +
-                '<div class="d">' + escapeHtml(it.detail) + '</div></td>' +
-                '<td class="xy">' + (x ? 'X ' + x + '<br>Y ' + y : '整图级') + '</td></tr>';
+    const catCounts = { design: 0, manufacturing: 0 };
+    for (const i of issues) catCounts[reviewCategory(i)]++;
+    for (const cat of ['design', 'manufacturing']){
+      const catIssues = issues.filter(i => reviewCategory(i) === cat);
+      if (!catIssues.length) continue;
+      rows += '<h2 class="catHeader ' + cat + '">' + REVIEW_CATEGORY_LABELS[cat] + ' <span class="n">' + catIssues.length + '</span></h2>';
+      const groups = new Map();
+      for (const i of catIssues){
+        if (!groups.has(i.rule)) groups.set(i.rule, []);
+        groups.get(i.rule).push(i);
       }
-      rows += '</tbody></table>';
+      for (const [rule, list] of groups){
+        rows += '<h3>' + escapeHtml(rule) + ' <span class="n">' + list.length + '</span></h3>' +
+                '<table><thead><tr><th style="width:42px">#</th><th style="width:52px">等级</th>' +
+                '<th>问题</th><th style="width:120px">坐标</th></tr></thead><tbody>';
+        for (const it of list){
+          const [x, y] = entXY(it.ent);
+          rows += '<tr><td>' + (it.no || 0) + '</td>' +
+                  '<td><span class="lv ' + it.level + '">' + LEVEL[it.level] + '</span></td>' +
+                  '<td><div class="t">' + escapeHtml(it.title) + '</div>' +
+                  '<div class="d">' + escapeHtml(it.detail) + '</div></td>' +
+                  '<td class="xy">' + (x ? 'X ' + x + '<br>Y ' + y : '整图级') + '</td></tr>';
+        }
+        rows += '</tbody></table>';
+      }
     }
-
     return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
       '<title>审图报告 - ' + escapeHtml(baseName()) + '</title><style>' +
       'body{margin:0;padding:32px 36px 48px;font:13.5px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#22292f;background:#fff}' +
@@ -4680,6 +4776,12 @@
       '.sum{display:flex;gap:10px;margin-bottom:22px}' +
       '.badge{padding:4px 12px;border-radius:4px;font-size:12.5px;color:#fff}' +
       '.badge.error{background:#d9534f}.badge.warn{background:#e0a03a}.badge.info{background:#4a9eff}' +
+      '.badge.cat-design{background:#2f6fb0}.badge.cat-mfg{background:#a66b16}' +
+      'h2.catHeader{font-size:17px;margin:30px 0 8px;padding:8px 12px;border-radius:6px;border:none}' +
+      'h2.catHeader.design{background:#eaf3fc;color:#235d94}' +
+      'h2.catHeader.manufacturing{background:#fff4e3;color:#89570e}' +
+      'h3{font-size:13px;margin:18px 0 7px;padding-bottom:4px;border-bottom:1px solid #e3e6ea;font-weight:600}' +
+      'h3 .n{font-weight:400;color:#8b949c;font-size:11.5px}' +
       'h2{font-size:14px;margin:26px 0 9px;padding-bottom:5px;border-bottom:1px solid #e3e6ea;font-weight:600}' +
       'h2 .n{font-weight:400;color:#8b949c;font-size:12px}' +
       'table{width:100%;border-collapse:collapse}' +
@@ -4705,7 +4807,9 @@
       '<div class="sum">' +
       '<span class="badge error">错误 ' + cnt.error + '</span>' +
       '<span class="badge warn">警告 ' + cnt.warn + '</span>' +
-      '<span class="badge info">提示 ' + cnt.info + '</span></div>' +
+      '<span class="badge info">提示 ' + cnt.info + '</span>' +
+      '<span class="badge cat-design">设计审图 ' + catCounts.design + '</span>' +
+      '<span class="badge cat-mfg">加工审图 ' + catCounts.manufacturing + '</span></div>' +
       (img ? '<div class="shot"><img src="' + img + '" alt="图面"></div>' +
              '<div class="cap">图面快照（生成时的视图状态，仅供参考定位）</div>' : '') +
       (issues.length ? rows : '<div class="none">未发现规则问题。</div>') +
@@ -4726,11 +4830,11 @@
     return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
   }
   function buildCSV(issues){
-    const head = ['序号', '等级', '规则', '问题', '详情', 'X', 'Y'];
+    const head = ['序号', '分类', '等级', '规则', '问题', '详情', 'X', 'Y'];
     const lines = [head.map(csvCell).join(',')];
     issues.forEach((it, i) => {
       const [x, y] = entXY(it.ent);
-      lines.push([i + 1, LEVEL[it.level], it.rule, it.title, it.detail, x, y].map(csvCell).join(','));
+      lines.push([i + 1, REVIEW_CATEGORY_LABELS[reviewCategory(it)], LEVEL[it.level], it.rule, it.title, it.detail, x, y].map(csvCell).join(','));
     });
     return '\uFEFF' + lines.join('\r\n');
   }
@@ -4749,6 +4853,7 @@
   }
 
   let _rvFilter = 'all';
+  let _rvCategory = 'all';
   let _rvQuery = '';
   let _rvCollapsed = false;
   let _rvTab = 'rules';   // 'rules' | 'ai'
@@ -4769,16 +4874,21 @@
       '</div>' +
       '<div id="rvTabs">' +
         '<button class="rvTab active" data-tab="rules">硬规则 <b id="rvTabCnt">0</b></button>' +
-        '<button class="rvTab" data-tab="ai">✨ AI 解读</button>' +
+        '<button class="rvTab" data-tab="ai">✨ AI 审图</button>' +
       '</div>' +
       '<div id="rvPaneRules">' +
+        '<div id="rvCategoryBar">' +
+          '<button class="rvCatBtn active" data-cat="all">全部 <b id="rvCatAll">0</b></button>' +
+          '<button class="rvCatBtn" data-cat="design">设计审图 <b id="rvCatDesign">0</b></button>' +
+          '<button class="rvCatBtn" data-cat="manufacturing">加工审图 <b id="rvCatMfg">0</b></button>' +
+        '</div>' +
         '<div id="rvStats">' +
           '<div id="rvPie">' +
             '<div id="rvPieInner"></div>' +
           '</div>' +
           '<div id="rvStatsBody">' +
             '<div id="rvGrade">--</div>' +
-            '<div id="rvGradeSub">点击 ✨ AI 解读 获取评分</div>' +
+            '<div id="rvGradeSub">点击 ✨ AI 审图 获取评分</div>' +
             '<div id="rvCountRow">' +
               '<span class="rvStatDot rvStatE"></span><span id="rvStatE">0</span>' +
               '<span class="rvStatDot rvStatW"></span><span id="rvStatW">0</span>' +
@@ -4808,10 +4918,10 @@
             '<div id="rvAIRing"><div id="rvAIRingInner"><div id="rvAIRingVal">--</div><div class="rvAIRingLab">总评</div></div></div>' +
             '<div id="rvAIBars"></div>' +
           '</div>' +
-          '<div id="rvAIEmpty" class="rvNone">点击「✨ AI 解读」tab 后自动调用大模型，' +
+          '<div id="rvAIEmpty" class="rvNone">点击「✨ AI 审图」tab 后自动调用大模型，' +
           '把硬规则命中清单翻译为自然语言评估 + 工艺性评分 + 优先修复清单。' +
-          '<br><br>需在 ✨ AI 绘图 面板里先配置好 API Key。</div>' +
-          '<div id="rvAILoading" style="display:none" class="rvNone">⏳ 正在调用大模型解读…<br><br>首次使用需在 ✨ AI 绘图 面板配置 API Key。</div>' +
+          '<br><br>需在 ✨ AI 工程助手 面板里先配置模型来源。</div>' +
+          '<div id="rvAILoading" style="display:none" class="rvNone">⏳ 正在调用大模型解读…<br><br>首次使用需在 ✨ AI 工程助手 面板配置模型来源。</div>' +
           '<div id="rvAIErr" style="display:none" class="rvNone" style="color:#e5484d"></div>' +
           '<div id="rvAIRaw" style="display:none"></div>' +
         '</div>' +
@@ -4834,6 +4944,15 @@
         if (_rvTab === 'ai' && !_aiCached){
           _triggerAIReview();
         }
+      });
+    });
+    // 分类筛选事件
+    sb.querySelectorAll('.rvCatBtn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        sb.querySelectorAll('.rvCatBtn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        _rvCategory = btn.dataset.cat;
+        applySidebarFilter();
       });
     });
     // 筛选按钮事件
@@ -4920,7 +5039,7 @@
       $err.style.display = '';
       $err.innerHTML = '<b>❌ AI 解读失败</b><br><br>' +
         escapeHtml(e && e.message ? e.message : String(e)) +
-        '<br><br>检查：① ✨ AI 绘图 面板配置是否完整 ② 网络/CORS ③ API Key 是否有效';
+        '<br><br>检查：① ✨ AI 工程助手 面板配置是否完整 ② 网络/CORS ③ 模型服务是否可用';
     }
   }
 
@@ -4994,9 +5113,10 @@
       const lv = el.dataset.lv;
       const text = (el.dataset.text || '').toLowerCase();
       const lvOk = (_rvFilter === 'all' || _rvFilter === lv);
+      const catOk = (_rvCategory === 'all' || _rvCategory === el.dataset.cat);
       const qOk = (!_rvQuery || text.includes(_rvQuery));
-      el.classList.toggle('hide', !(lvOk && qOk));
-      if (lvOk && qOk) visible++;
+      el.classList.toggle('hide', !(lvOk && catOk && qOk));
+      if (lvOk && catOk && qOk) visible++;
     }
     // 标题栏显示剩余条目
     sb.querySelector('#rvSub').textContent =
@@ -5022,6 +5142,11 @@
     sb.querySelector('#rvCntW').textContent = cnt.warn;
     sb.querySelector('#rvCntI').textContent = cnt.info;
     sb.querySelector('#rvTabCnt').textContent = issues.length;
+    const designCount = issues.filter(i => i.category === 'design').length;
+    const mfgCount = issues.filter(i => i.category === 'manufacturing').length;
+    sb.querySelector('#rvCatAll').textContent = issues.length;
+    sb.querySelector('#rvCatDesign').textContent = designCount;
+    sb.querySelector('#rvCatMfg').textContent = mfgCount;
     // 统计面板（conic-gradient 饼图 + 级别徽章）
     sb.querySelector('#rvStatE').textContent = cnt.error;
     sb.querySelector('#rvStatW').textContent = cnt.warn;
@@ -5064,11 +5189,14 @@
     const list = sb.querySelector('#rvList');
     list.innerHTML = issues.length
       ? issues.map((it, i) => {
-          const blob = (escapeHtml(it.title) + ' ' + escapeHtml(it.rule) + ' ' + escapeHtml(it.detail)).toLowerCase();
-          return '<div class="rvItem" data-rv="' + i + '" data-lv="' + it.level +
+          const cat = it.category || 'design';
+          const catLabel = REVIEW_CATEGORY_LABELS[cat] || REVIEW_CATEGORY_LABELS.design;
+          const blob = (escapeHtml(it.title) + ' ' + escapeHtml(it.rule) + ' ' + escapeHtml(it.detail) + ' ' + catLabel).toLowerCase();
+          return '<div class="rvItem" data-rv="' + i + '" data-lv="' + it.level + '" data-cat="' + cat +
                  '" data-text="' + blob + '">' +
             '<span class="rvTag" style="background:' + COLOR[it.level] + '">' + LEVEL[it.level] + '</span>' +
             '<div><div class="rvT">' + escapeHtml(it.title) +
+              ' <span class="rvCatBadge ' + cat + '">' + catLabel + '</span>' +
               ' <span class="rvRule">· ' + escapeHtml(it.rule) + '</span></div>' +
               '<div class="rvD">' + escapeHtml(it.detail) + '</div></div>' +
             '<button class="rvIgnore" data-ignore="' + i + '" title="忽略此类问题，可在恢复误报中找回">忽略</button>' +
@@ -5134,7 +5262,7 @@
           ruleDimChains(dims),
           ruleMissingTolerance(dims, texts),
           ruleDimValueMatch(dims),
-          ruleRoughness(dims, texts),
+          ruleRoughness(dims, texts, state.model),
           ruleMaterial(texts),
           ruleTitleBlock(texts),
           ruleDatumRefs(state.model),
@@ -5215,6 +5343,7 @@
       }
       issues = filterIssuesByProcess(issues, selectedProcesses);
       issues = issues.filter(it => !_ignored.has(issueKey(it)));
+      issues.forEach(it => { it.category = reviewCategory(it); });
       const order = { error: 0, warn: 1, info: 2 };
       issues.sort((a, b) => order[a.level] - order[b.level]);
       numberIssues(issues);
@@ -5269,7 +5398,25 @@
     processSummary,
     _filterIssuesByProcess: filterIssuesByProcess,
     _issueProcesses: issueProcesses,
+    _reviewCategory: reviewCategory,
     getIssues: () => _issues,
+    hasRun: () => _hasRun,
+    getTextSnapshot: (limit) => {
+      if (!state.model) return [];
+      const max = Math.max(1, Math.min(500, Number(limit) || 200));
+      const seen = new Set();
+      const out = [];
+      for (const t of collectTexts(state.model)){
+        const text = String(t.text || '').replace(/\s+/g, ' ').trim();
+        if (!text) continue;
+        const key = text + '|' + (t.tag || '');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ text: text.slice(0, 500), tag: String(t.tag || '').slice(0, 120), value: String(t.val || '').slice(0, 300), layer: getG(t.ent, 8) || '0' });
+        if (out.length >= max) break;
+      }
+      return out;
+    },
     isMarking: () => _markOn,
     _drawMarks: drawMarks,
     _blkOfEnt: (e) => _blkOf.get(e) || null,

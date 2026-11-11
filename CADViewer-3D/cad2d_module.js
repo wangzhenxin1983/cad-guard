@@ -1,9 +1,10 @@
 "use strict";
 /* ============================================================
- *  CADViewer —— 单文件、无后端 DXF/DWG 查看/简单编辑工具
+ *  机械图纸智能审查平台 —— 面向设计审图与制造工艺审查的一体化工具
+ *  （单文件、无后端；设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助）
  *  纯 Canvas2D 渲染，无外部依赖。
  * ============================================================ */
-window.CAD_APP_VERSION = '1.3.3';
+window.CAD_APP_VERSION = '1.5.2';
 
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
@@ -35,6 +36,8 @@ const state = {
   selection: [],        // 多选集合：所有选中实体的 source 引用（state.selected 恒等于最后一个，向后兼容）
   selBox: null,         // 框选矩形（世界坐标 [x0,y0,x1,y1]），用于渲染高亮预览
   aiPreview: [],        // AI 2D 生成结果的临时图面预览，不进入 model
+  showHatch: true,      // 默认显示剖面填充/边界
+  showGdt: true,        // 默认显示形位公差框格与基准符号
 };
 
 // ---------- 工具函数 ----------
@@ -46,6 +49,13 @@ function fmt(v){
     return s;
   }
   return String(v);
+}
+// 获取 drawable 的「选中级实体」：块内子实体提升到所属 INSERT，否则直接返回 source
+function selectTarget(d){ return d ? (d.parentInsert || d.source) : null; }
+// 在 drawables 中查找某个实体对应的 drawable（同时查 source 和 parentInsert）
+function findDrawableForEntity(ent){
+  if (!ent) return null;
+  return state.drawables.find(x => x.source===ent || x.parentInsert===ent) || null;
 }
 function getG(ent, code){
   for (const g of ent.groups) if (g[0] === code) return g[1];
@@ -233,7 +243,7 @@ function readEntity(pairs, start){
 function parseDXF(text){
   const pairs = parsePairs(text);
   const model = {
-    header:{}, layers:{}, blocks:{}, blockBase:{}, entities:[], linetypes:{}
+    header:{}, layers:{}, blocks:{}, blockBase:{}, entities:[], linetypes:{}, dimstyles:{}
   };
   let i = 0;
   while (i < pairs.length){
@@ -251,7 +261,26 @@ function parseDXF(text){
       } else if (secName === 'TABLES'){
         // 解析 LAYER 与 LTYPE 表
         while (i < pairs.length && !(pairs[i][0]===0 && pairs[i][1]==='ENDSEC')){
-          if (pairs[i][0]===0 && (pairs[i][1]==='LAYER' || pairs[i][1]==='LTYPE')){
+          if (pairs[i][0]===0 && pairs[i][1]==='DIMSTYLE'){
+            let j=i+1, name=null, lineColor=0, extColor=0, textColor=0;
+            // 关键 DIMSTYLE 变量（AutoCAD DIMSTYLE table record）
+            let dimscale=null, dimasz=null, dimtxt=null, dimmtxt=null;
+            while (j<pairs.length){
+              const [cc,vv]=pairs[j];
+              if (cc===0 && (vv==='ENDTAB'||vv==='DIMSTYLE')) break;
+              if (cc===2) name=vv;
+              else if (cc===176) lineColor=parseInt(vv,10)||0;
+              else if (cc===177) extColor=parseInt(vv,10)||0;
+              else if (cc===178) textColor=parseInt(vv,10)||0;
+              else if (cc===40) dimscale=parseFloat(vv)||null;   // DIMSCALE
+              else if (cc===41) dimasz=parseFloat(vv)||null;     // DIMASZ
+              else if (cc===140) dimtxt=parseFloat(vv)||null;    // DIMTXT ← 框格文字高度！
+              else if (cc===147) dimmtxt=parseFloat(vv)||null;   // DIMTFAC (tolerance text scale)
+              j++;
+            }
+            if (name) model.dimstyles[String(name).toUpperCase()] = { name, lineColor, extColor, textColor, dimscale, dimasz, dimtxt, dimmtxt };
+            i=j;
+          } else if (pairs[i][0]===0 && (pairs[i][1]==='LAYER' || pairs[i][1]==='LTYPE')){
             const isLT = pairs[i][1]==='LTYPE';
             let j=i+1;
             if (isLT){
@@ -333,8 +362,24 @@ function parseDXF(text){
   }
   if (Object.keys(model.layers).length === 0) model.layers['0'] = { color:7, flags:0, linetype:'CONTINUOUS' };
   // 标注文字高度（DIMTXT）/箭头尺寸（DIMASZ）/全局线型比例（LTSCALE），供渲染缩放使用
-  model.dimtxt = parseFloat(model.header['$DIMTXT']) || null;
-  model.dimasz = parseFloat(model.header['$DIMASZ']) || null;
+  // AutoCAD 惯例：DIMSTYLE table record 覆盖 HEADER 里的旧变量
+  // STANDARD 常是占位符，值可能是脏数据（比如默认 35）。优先取有意义的具体样式。
+  let bestDimStyle = null;
+  if (model.dimstyles){
+    const styles = Object.values(model.dimstyles);
+    // 优先级：有意义的具体样式 → 任意有 dimtxt 的 → STANDARD 最后
+    const meaningful = styles.filter(s => !/^STANDARD$/i.test(s.name) && s.dimtxt != null && s.dimtxt > 0.01);
+    bestDimStyle = meaningful.find(s => /ISO|GB|DIN|ANSI|公制|米制/i.test(s.name))
+                || meaningful.find(s => s.dimtxt >= 0.5 && s.dimtxt <= 10)   // 合理范围 0.5-10mm
+                || meaningful[0]
+                || styles.find(s => /^STANDARD$/i.test(s.name))
+                || styles[0]
+                || null;
+  }
+  model.dimtxt = bestDimStyle?.dimtxt || parseFloat(model.header['$DIMTXT']) || null;
+  model.dimasz = bestDimStyle?.dimasz || parseFloat(model.header['$DIMASZ']) || null;
+  model.dimscale = bestDimStyle?.dimscale || parseFloat(model.header['$DIMSCALE']) || 1;
+  model.dimmtxt = bestDimStyle?.dimmtxt || null;  // 公差文字比例 (DIMTFAC)
   model.ltscale = parseFloat(model.header['$LTSCALE']) || 1;
   return model;
 }
@@ -397,21 +442,47 @@ function rebuildDrawablesFor(ents){
   for (const ent of ents) state.drawables.push(...drawablesForEnt(ent, state.model));
 }
 
+function isGdtLikeInsert(ent, bname, blk){
+  const layer = fixGbkMojibake(getG(ent, 8)) || '0';
+  const tag = String(bname || '') + ' ' + String(layer || '');
+  if (/gdt|fcf|datum|tol|形位|基准/i.test(tag)) return true;
+  if (!blk || !blk.length) return false;
+  let singleLetter = false, frame = false;
+  for (const be of blk){
+    if (be.type === 'TEXT' || be.type === 'MTEXT'){
+      let txt = '';
+      for (const g of (be.groups || [])) if (g[0] === 3) txt += g[1];
+      txt += getG(be, 1) || '';
+      const clean = cleanDxfText(txt).replace(/[^A-Za-z]/g, '');
+      if (clean.length === 1) singleLetter = true;
+    }
+    if (be.type === 'LWPOLYLINE' || be.type === 'SOLID') frame = true;
+  }
+  return singleLetter && frame;
+}
+
 function drawablesForEnt(ent, model){
   const list = [];
   const type = ent.type;
   const layer = fixGbkMojibake(getG(ent, 8)) || '0';
+  if (type === 'HATCH' && !state.showHatch) return list;
+  if (type === 'TOLERANCE' && !state.showGdt) return list;
   if (type === 'INSERT'){
     const bname = getG(ent, 2);
     // 跳过匿名块（*D0 等由 CAD 自动生成的标注块），其几何由 DIMENSION 实体另行渲染，避免重复/错乱
     if (bname && bname[0] === '*') return list;
     const blk = model.blocks[bname];
+    if (!state.showGdt && isGdtLikeInsert(ent, bname, blk)) return list;
     if (blk){
       const ix=getG(ent,10)||0, iy=getG(ent,20)||0, iz=getG(ent,30)||0;
       const sx=getG(ent,41)||1, sy=getG(ent,42)||1, sz=getG(ent,43)||1;
       const rot=(getG(ent,50)||0)*Math.PI/180;
       const cos=Math.cos(rot), sin=Math.sin(rot);
       for (const be of blk){
+        if (!state.showHatch && be.type === 'HATCH') continue;
+        if (!state.showGdt && be.type === 'TOLERANCE') continue;
+        // layer 保持用 INSERT 的 layer（保证可见性一致），但 source 保留 be 自己
+        // 这样 entColor 能正确取 be 的颜色，而 d.layer 不会被 LOOP_SKIP_LAYER / layerVisible 跳过
         const d = makeDrawable(be, layer, model);
         if (!d) continue;
         // 应用变换：缩放->旋转->平移
@@ -427,7 +498,7 @@ function drawablesForEnt(ent, model){
         }
         if (d.radius!=null) d.radius*=Math.max(Math.abs(sx),Math.abs(sy));
         if (d.height!=null) d.height*=Math.max(Math.abs(sx),Math.abs(sy)); // 块缩放同步作用于文字高度
-        d.source = ent; // 选中/编辑作用到 INSERT
+        d.parentInsert = ent; // 追踪所属 INSERT（用于选中提升），但不覆盖 source
         list.push(d);
       }
     }
@@ -522,6 +593,26 @@ function resolvedLinetypeName(d, model){
   if (!ltName || ltName==='CONTINUOUS' || ltName==='BYLAYER' || ltName==='BYBLOCK') return null;
   const M = model.linetypes||{};
   return (M[ltName] || M[ltName.toUpperCase()]) ? ltName : null;
+}
+
+function resolveDimStyleColor(model, ent, code, fallback){
+  const styleName = String(getG(ent, 3) || '').toUpperCase();
+  const style = model && model.dimstyles && model.dimstyles[styleName];
+  let color = style ? Number(style[code === 176 ? 'lineColor' : code === 177 ? 'extColor' : 'textColor']) || 0 : 0;
+  if (color <= 0 && model && model.entities){
+    const sameLayer = String(getG(ent, 8) || '0');
+    const counts = new Map();
+    for (const de of model.entities){
+      if (!de || de.type !== 'DIMENSION' || String(getG(de, 8) || '0') !== sameLayer) continue;
+      const ds = model.dimstyles && model.dimstyles[String(getG(de, 3) || '').toUpperCase()];
+      const c = ds ? Number(code === 176 ? ds.lineColor : code === 177 ? ds.extColor : ds.textColor) || 0 : 0;
+      if (c > 0) counts.set(c, (counts.get(c) || 0) + 1);
+    }
+    let best = 0, bestN = 0;
+    for (const [c,n] of counts) if (n > bestN){ best=c; bestN=n; }
+    color = best;
+  }
+  return color > 0 ? (aciColor(color) || fallback) : fallback;
 }
 
 function makeDrawable(ent, layer, model){
@@ -691,10 +782,29 @@ function makeDrawable(ent, layer, model){
       break;
     }
     case 'HATCH':{
-      // DXF HATCH：91=边界环数，每个环：92=类型(1=polyline),93=顶点数,72=闭合,10/20=顶点
-      // 简化版只解析 polyline 边界，画外轮廓 + 浅灰填充（真正剖面线图案太复杂）
+      // DXF HATCH 边界环解析：
+      //   91 = 边界环数量
+      //   每个环：
+      //     92 = 边界类型  1=polyline, 2=circle, 3=ellipse, 4=spline
+      //                   5=spline(polyline格式), 6=region(XREF外), 7=region(polyline格式inline)
+      //     72 = polyline 闭合标志（polyline 格式类型都可能带）
+      //     73 = 曲线数（circle/ellipse/spline 时忽略）
+      //     --- polyline 格式 (92=1,5,7) ---
+      //       93 = 顶点数 N
+      //       10/20 × N = 顶点坐标
+      //     --- circle (92=2) ---
+      //       10/20 = 圆心
+      //       40 = 半径
+      //       50/51 = 起/止角度（默认 0/360 即整圆）
+      //     --- ellipse (92=3) ---
+      //       10/20 = 圆心
+      //       11/21 = 长轴端点向量
+      //       40 = 短轴/长轴比
+      //       50/51 = 起/止角度
       const groups = ent.groups;
       const rings = [];
+      const patternName = String(getG(ent, 2) || '').toUpperCase();
+      const solidFill = ((parseInt(getG(ent, 70), 10) || 0) & 1) !== 0 || patternName === 'SOLID';
       let i = 1;   // 跳过 [0, 'HATCH']
       while (i < groups.length){
         const [cc, vv] = groups[i];
@@ -702,37 +812,95 @@ function makeDrawable(ent, layer, model){
           const ringCount = parseInt(vv, 10);
           i++;
           for (let r = 0; r < ringCount && i < groups.length; r++){
-            // 每个环前有 92（类型）+ 可选 72/73 标志
-            if (groups[i][0] === 92) i++;  // boundary type (1=polyline)
-            let closed = false;
+            let btype = 1, closed = true;
+            // 跳过 78(evaluation data count) 等非 92 的 group，直到找到下一个 boundary path 标记
+            while (i < groups.length && groups[i][0] !== 92 && groups[i][0] !== 91 && groups[i][0] !== 100 && groups[i][0] !== 0) i++;
+            // 92 = 边界类型
+            if (groups[i] && groups[i][0] === 92){
+              btype = parseInt(groups[i][1], 10) || 1; i++;
+            }
+            // 72 = polyline 闭合标志（只有 polyline 格式类型才会带）
             if (groups[i] && groups[i][0] === 72){
               closed = (parseInt(groups[i][1],10)||0) & 1; i++;
             }
-            if (groups[i] && groups[i][0] === 73) i++;  // curve count (polyline ignore)
-            if (!groups[i] || groups[i][0] !== 93) break;
-            const vertCount = parseInt(groups[i][1], 10);
-            i++;
-            const ring = [];
-            for (let v = 0; v < vertCount && i < groups.length; v++){
-              if (groups[i][0] !== 10) break;
-              const x = parseFloat(groups[i][1])||0;
-              const y = (groups[i+1] && groups[i+1][0] === 20) ? parseFloat(groups[i+1][1])||0 : 0;
-              ring.push([x, y]);
+            // 73 = curve count（跳过）
+            if (groups[i] && groups[i][0] === 73) i++;
+
+            // ====== 关键修复：不依赖 btype 标签，用后续实际 group code 判断格式 ======
+            // 某些转换器（dwg→dxf）把 ellipse/spline boundary 炸开成 polyline 顶点，
+            // 但忘了改 btype（仍然是 3 或 4）。所以这里不看 btype，看下一个 group code：
+            const nextCode = groups[i] ? groups[i][0] : -1;
+            const isCircleFmt = (nextCode === 10 && btype === 2);    // 10=center 说明是真 circle
+            const isPolyFmt   = (nextCode === 93 || nextCode === 10); // 93=vertex count 或 10=顶点（跳过 72/73 后）
+            // ellipse(3)/spline(4) 但后面跟着 93 或连续 10 → 按 polyline 处理
+
+            if (isCircleFmt){
+              // circle 边界
+              const cx = parseFloat(groups[i][1])||0;
+              const cy = (groups[i+1] && groups[i+1][0] === 20) ? parseFloat(groups[i+1][1])||0 : 0;
               i += 2;
-            }
-            if (ring.length >= 3){
-              if (closed) ring.push(ring[0].slice());   // 闭合
-              rings.push(ring);
+              let radius = 0, startAng = 0, endAng = 360;
+              while (groups[i] && (groups[i][0] === 40 || groups[i][0] === 50 || groups[i][0] === 51)){
+                if (groups[i][0] === 40) radius = parseFloat(groups[i][1])||0;
+                else if (groups[i][0] === 50) startAng = parseFloat(groups[i][1])||0;
+                else if (groups[i][0] === 51) endAng = parseFloat(groups[i][1])||360;
+                i++;
+              }
+              if (radius > 0){
+                const ring = [];
+                const steps = 32;
+                const dAng = ((endAng - startAng) * Math.PI / 180) / steps;
+                const baseAng = startAng * Math.PI / 180;
+                for (let s = 0; s <= steps; s++){
+                  const ang = baseAng + dAng * s;
+                  ring.push([cx + radius * Math.cos(ang), cy + radius * Math.sin(ang)]);
+                }
+                rings.push(ring);
+              }
+              // 跳过 circle boundary 后可能残留的额外 group
+              while (i < groups.length && groups[i][0] !== 92 && groups[i][0] !== 91 && groups[i][0] !== 100 && groups[i][0] !== 0) i++;
+            } else if (groups[i] && groups[i][0] === 93){
+              // polyline 顶点格式（不管 btype 是几，只要有 93 就是 polyline 顶点数据）
+              const vertCount = parseInt(groups[i][1], 10); i++;
+              const ring = [];
+              for (let v = 0; v < vertCount && i < groups.length; v++){
+                if (groups[i][0] !== 10) break;
+                const x = parseFloat(groups[i][1])||0;
+                const y = (groups[i+1] && groups[i+1][0] === 20) ? parseFloat(groups[i+1][1])||0 : 0;
+                ring.push([x, y]);
+                i += 2;
+                // 10/20 后面可能紧跟 42 凸度值；必须跳过，否则会中断后续顶点解析
+                if (groups[i] && groups[i][0] === 42) i++;
+              }
+              if (ring.length >= 3){
+                if (closed) ring.push(ring[0].slice());
+                rings.push(ring);
+              }
+              // 关键！跳过 polyline 顶点后可能残留的额外 group（如 ellipse data 11/21/40/50/51）
+              // 否则 i 会卡在 11 上，下一个 ring 的 92 找不到
+              while (i < groups.length && groups[i][0] !== 92 && groups[i][0] !== 91 && groups[i][0] !== 100 && groups[i][0] !== 0) i++;
+            } else {
+              // 真 ellipse / spline — 跳过当前 boundary path，找下一个 92
+              let skip = 0;
+              while (i + skip < groups.length){
+                const cc = groups[i + skip][0];
+                if (cc === 91 || cc === 92 || cc === 100 || cc === 0) break;
+                skip++;
+                if (skip > 500) break;
+              }
+              i += skip;
             }
           }
         } else i++;
       }
       if (rings.length > 0){
-        d.pts = rings[0];                     // 主外轮廓
-        d.rings = rings;                      // 所有环（含孔）
+        d.pts = rings[0];
+        d.rings = rings;
         d.hatch = true;
+        d.hatchSolid = solidFill;
+        d.hatchPattern = patternName;
       } else {
-        d.pts = null;   // 没解析出来，跳过
+        d.pts = null;
       }
       break;
     }
@@ -750,7 +918,7 @@ function makeDrawable(ent, layer, model){
         // 仅 AcDbAlignedDimension → 真·对齐标注，尺寸线沿 p13→p14。
         isRotated: subcls.includes('AcDbRotatedDimension'),
         isAligned: subcls.includes('AcDbAlignedDimension'),
-        txtH: (model && model.dimtxt) ? model.dimtxt : 2.5, // 标注文字世界高度，随缩放
+        txtH: (model.dimtxt || 2.5) * (model.dimscale || 1), // 标注文字世界高度 = DIMTXT × DIMSCALE
         p10:[getG(ent,10)||0,getG(ent,20)||0],  // 尺寸线点 / 直径端点1 / 半径圆上点
         p11:[getG(ent,11),getG(ent,21)],        // 文字中点（可能为 undefined）
         p13:[getG(ent,13)||0,getG(ent,23)||0],  // 延伸线1原点
@@ -776,7 +944,9 @@ function makeDrawable(ent, layer, model){
       if (!lead && cells.length && cells[0].length<=2 && !/\d/.test(cells[0])){
         symRaw=cells[0]; cells=cells.slice(1);   // 兜底：符号与值同格时的纯字母首格
       }
-      d.fcf = { sym: symRaw? gdtSymbol(symRaw):'', cells };
+      d.fcf = { sym: symRaw? gdtSymbol(symRaw):'', symCode: symRaw || '', cells };
+      d.fcf.lineColor = resolveDimStyleColor(model, ent, 176, null);
+      d.fcf.textColor = resolveDimStyleColor(model, ent, 178, null);
       d.pts=[[getG(ent,10)||0, getG(ent,20)||0]];   // 框格插入点（引线终点）
       // 延伸方向来自 11/21（方向向量）；个别转换器只写 50 旋转角，用三角函数兜底
       let vx=getG(ent,11), vy=getG(ent,21);
@@ -785,7 +955,11 @@ function makeDrawable(ent, layer, model){
         vx=Math.cos(rot); vy=Math.sin(rot);
       }
       d.dir=[vx==null?1:vx, vy==null?0:vy]; // 延伸方向（非定位点！）
-      d.height=getG(ent,40)|| (model && model.dimtxt) || 2.5;
+      // TOLERANCE 实体的 group 40 已经是最终世界高度（CAD 保存时已乘 DIMSCALE）
+      // 只有实体没写时，才 fallback 到 DIMSTYLE.DIMTXT × DIMSCALE
+      const _fcfEntH = parseFloat(getG(ent, 40)) || 0;
+      const _ds = model.dimscale || 1;
+      d.height = _fcfEntH > 0 ? _fcfEntH : ((model.dimtxt || 2.5) * _ds);
       d.text=[d.fcf.sym].concat(cells).filter(Boolean).join(' ');
       break;
     }
@@ -1042,6 +1216,302 @@ function drawGlyphClusters(){
 
 // rAF 合帧：同一帧内多次 render() 只真正绘制一次，避免 mousemove 风暴下重复全图绘制
 let _rafPending=false;
+// Shift+D 内建诊断：HATCH 边界 + 真彩色 + 图层 + 视图识别
+function showDiagnostic(){
+  const m = state.model;
+  if (!m){ alert('还没有加载图纸'); return; }
+  const lines = [];
+  const add = (s) => lines.push(s);
+
+  add('═══════════════════════════════════════');
+  add('  CAD 诊断报告（Shift+D）');
+  add('═══════════════════════════════════════');
+
+  // 1. 视图识别
+  if (window.CADReviewLayout){
+    try {
+      const layout = window.CADReviewLayout.build(m);
+      add('');
+      add('【视图识别】');
+      add('  版本: ' + (layout.version || 'na'));
+      add('  视图数: ' + (layout.views?.length || 0));
+      add('  页面: ' + (layout.page ? layout.page.map(n=>n.toFixed(1)).join(',') : 'null'));
+      (layout.views || []).forEach(v => {
+        add(`    ${v.id}: bbox=[${v.bbox.map(n=>n.toFixed(1)).join(',')}], 几何=${v.geometryCount}, 标注=${v.annotationCount}, 文字=${v.textCount}`);
+      });
+    } catch(e){ add('  视图识别异常: ' + e.message); }
+  }
+
+  // 2. HATCH 诊断
+  add('');
+  add('【HATCH 剖面线】');
+  const hatches = (m.entities || []).filter(e => e.type === 'HATCH');
+  add(`  HATCH 实体数: ${hatches.length}`);
+  hatches.forEach((h, i) => {
+    const g = h.groups || [];
+    const codes = g.map(x=>x[0]).join(',');
+    const ring91 = g.find(x=>x[0]===91)?.[1] || '?';
+    const btypes = [];
+    for (let j=0;j<g.length;j++) if (g[j][0]===92) btypes.push(g[j][1]);
+    const has330 = g.some(x=>x[0]===330);
+    const groupSample = g.slice(0, 20).map(x=>x[0]).join(',');
+    add(`  #${i}: rings=${ring91}, boundaryTypes=[${btypes.join(',')}], hasRef(330)=${has330}`);
+    add(`    codes(前20): ${groupSample}`);
+    add(`    hasInlineBoundary(92+93+10)? ${g.some(x=>x[0]===92) && g.some(x=>x[0]===10) ? 'YES' : 'NO'}`);
+    // 检查 makeDrawable 是否能解析
+    try {
+      // 手动跑 makeDrawable 逻辑
+      let rings = []; let idx = 1;
+      while (idx < g.length){
+        const [cc, vv] = g[idx];
+        if (cc === 91){
+          const ringCount = parseInt(vv,10); idx++;
+          for (let r=0; r<ringCount && idx<g.length; r++){
+            let btype = 1;
+            while (idx<g.length && g[idx][0]!==92 && g[idx][0]!==91 && g[idx][0]!==100 && g[idx][0]!==0) idx++;
+            if (g[idx] && g[idx][0]===92){ btype = parseInt(g[idx][1],10)||1; idx++; }
+            if (g[idx] && g[idx][0]===72) idx++;
+            if (g[idx] && g[idx][0]===73) idx++;
+            // 和主解析一致：用后续 group code 判断，不依赖 btype
+            const nextC = g[idx] ? g[idx][0] : -1;
+            if (nextC === 10 && btype === 2){
+              // circle
+              const cx = parseFloat(g[idx][1])||0, cy = parseFloat(g[idx+1]?.[1])||0; idx+=2;
+              let rad=0;
+              while (g[idx] && (g[idx][0]===40||g[idx][0]===50||g[idx][0]===51)){
+                if (g[idx][0]===40) rad = parseFloat(g[idx][1])||0;
+                idx++;
+              }
+              if (rad>0){
+                const ring=[];
+                for (let s=0;s<=32;s++){
+                  const ang = s/32*Math.PI*2;
+                  ring.push([cx+rad*Math.cos(ang), cy+rad*Math.sin(ang)]);
+                }
+                rings.push(ring);
+              }
+              while (idx<g.length && g[idx][0]!==92 && g[idx][0]!==91 && g[idx][0]!==100 && g[idx][0]!==0) idx++;
+            } else if (g[idx] && g[idx][0]===93){
+              // polyline 顶点格式（不管 btype 是几）
+              const vc = parseInt(g[idx][1],10); idx++;
+              const ring = [];
+              for (let v=0; v<vc && idx<g.length; v++){
+                if (g[idx][0]!==10) break;
+                ring.push([parseFloat(g[idx][1])||0, parseFloat(g[idx+1]?.[1])||0]);
+                idx += 2;
+                if (g[idx] && g[idx][0]===42) idx++;
+              }
+              if (ring.length>=3) rings.push(ring);
+              while (idx<g.length && g[idx][0]!==92 && g[idx][0]!==91 && g[idx][0]!==100 && g[idx][0]!==0) idx++;
+            } else {
+              let skip=0;
+              while (idx+skip<g.length){
+                const c=g[idx+skip][0];
+                if (c===91||c===92||c===100||c===0) break;
+                skip++; if (skip>500) break;
+              }
+              idx += skip;
+            }
+          }
+        } else idx++;
+      }
+      add(`    解析结果: rings.length=${rings.length} ${rings.length>0?'✅ 可渲染':'❌ 无环'}`);
+      // HATCH 详细 trace：逐环打印 btype/isPolyFmt/找到 93/顶点数
+      add(`    --- 详细 trace (groups.length=${g.length}) ---`);
+      let tIdx = 1;
+      while (tIdx < g.length){
+        const [cc, vv] = g[tIdx];
+        if (cc === 91){
+          const rc = parseInt(vv,10); tIdx++;
+          for (let tr=0; tr<rc && tIdx<g.length; tr++){
+            const btypeHere = g[tIdx]?.[0]===92 ? parseInt(g[tIdx][1],10)||1 : 1;
+            const foundBtype = g[tIdx]?.[0]===92;
+            tIdx += foundBtype ? 1 : 0;
+            const has72 = g[tIdx]?.[0]===72;
+            if (has72) tIdx++;
+            const has73 = g[tIdx]?.[0]===73;
+            if (has73) tIdx++;
+            const isPF = (btypeHere !== 2 && btypeHere !== 3 && btypeHere !== 4);
+            const has93 = g[tIdx]?.[0]===93;
+            let vc = 0;
+            if (has93){ vc = parseInt(g[tIdx][1],10); tIdx++; tIdx += vc*2; }
+            add(`    ring#${tr}: btype=${btypeHere}(foundBtype=${foundBtype}) isPolyFmt=${isPF} has93=${has93} verts=${vc} nextCode=${g[tIdx]?.[0]||'end'}`);
+            if (!foundBtype) break;
+          }
+        } else tIdx++;
+      }
+    } catch(e){ add(`    解析异常: ${e.message}`); }
+  });
+
+  // 3. 真彩色诊断
+  add('');
+  add('【真彩色（group 420）】');
+  const ents = m.entities || [];
+  const has420 = ents.filter(e => (e.groups||[]).some(g=>g[0]===420));
+  const has62 = ents.filter(e => (e.groups||[]).some(g=>g[0]===62));
+  add(`  总实体: ${ents.length}`);
+  add(`  有 group 420 真彩色: ${has420.length}`);
+  add(`  有 group 62 ACI: ${has62.length}`);
+  // 按类型分组
+  const byType = {};
+  has420.forEach(e => {
+    const t = e.type;
+    if (!byType[t]) byType[t] = [];
+    if (byType[t].length < 3){
+      const c420 = e.groups.find(g=>g[0]===420)[1];
+      const v = parseInt(c420,10);
+      const r=v&0xff, gg=(v>>8)&0xff, b=(v>>16)&0xff;
+      const layer = e.groups.find(g=>g[0]===8)?.[1]||'?';
+      byType[t].push(`#${c420}→#${[r,gg,b].map(x=>x.toString(16).padStart(2,'0')).join('')} layer="${layer}"`);
+    }
+  });
+  for (const [t, samples] of Object.entries(byType)){
+    add(`  ${t} (${has420.filter(e=>e.type===t).length}):`);
+    samples.forEach(s => add(`    ${s}`));
+  }
+
+  // 4. 图层真彩色
+  add('');
+  add('【图层】');
+  for (const [name, L] of Object.entries(m.layers || {})){
+    const tc = L.trueColor != null ? parseInt(L.trueColor,10) : null;
+    if (tc != null){
+      const r=tc&0xff, g=(tc>>8)&0xff, b=(tc>>16)&0xff;
+      add(`  ${name}: ACI=${L.color}, trueColor=420#${L.trueColor}→rgb(${r},${g},${b})`);
+    } else if (L.color != null){
+      add(`  ${name}: ACI=${L.color}`);
+    }
+  }
+
+  // 5. 全局颜色计算测试
+  add('');
+  add('【颜色抽样测试】前 100 个实体的 entColor()');
+  let ok420=0, ok62=0, fail=0;
+  for (const e of ents.slice(0,200)){
+    try {
+      const c = entColor(m, e);
+      if (!c){ fail++; continue; }
+      if ((e.groups||[]).some(g=>g[0]===420)) ok420++;
+      else ok62++;
+    } catch(ex){ fail++; }
+  }
+  add(`  group420 实体拿到颜色: ${ok420}`);
+  add(`  group62/层继承 实体拿到颜色: ${ok62}`);
+  add(`  失败/返回null: ${fail}`);
+
+  // 6. DIMSTYLE 关键参数（诊断世界高度计算是否正确）
+  add('');
+  add('【DIMSTYLE / 渲染尺寸关键值】');
+  add(`  model.dimtxt=${m.dimtxt} dimasz=${m.dimasz} dimscale=${m.dimscale} dimmtxt=${m.dimmtxt}`);
+  add(`  header.$DIMTXT=${m.header['$DIMTXT']} $DIMASZ=${m.header['$DIMASZ']} $DIMSCALE=${m.header['$DIMSCALE']} $LTSCALE=${m.header['$LTSCALE']}`);
+  if (m.dimstyles){
+    for (const [k, v] of Object.entries(m.dimstyles)){
+      add(`  DIMSTYLE "${k}": dimtxt=${v.dimtxt} dimasz=${v.dimasz} dimscale=${v.dimscale} dimmtxt=${v.dimmtxt}`);
+    }
+  }
+  // 快速 sanity check：DIMTXT(图纸)×DIMSCALE 应该 ≈ TOLERANCE group 40 的典型值
+  const _ts = m.dimscale || 1, _tt = m.dimtxt || 2.5;
+  add(`  → 预期 TOLERANCE 世界高度 ≈ DIMTXT×DIMSCALE = ${_tt}×${_ts} = ${(_tt*_ts).toFixed(3)}`);
+
+  // 7. TOLERANCE / DIMENSION（形位公差标注）颜色详细分析
+  add('');
+  add('【形位公差/标注 颜色分析】');
+  const tolEnts = ents.filter(e => e.type === 'TOLERANCE');
+  const dimEnts = ents.filter(e => e.type === 'DIMENSION');
+  add(`  TOLERANCE 实体数: ${tolEnts.length}`);
+  add(`  DIMENSION 实体数: ${dimEnts.length}`);
+  tolEnts.slice(0, 5).forEach((e,i) => {
+    const g62 = (e.groups||[]).find(g=>g[0]===62)?.[1];
+    const g420 = (e.groups||[]).find(g=>g[0]===420)?.[1];
+    const ly = getG(e, 8);
+    const c = entColor(m, e);
+    // TOLERANCE 关键 group（AutoCAD TOLERANCE entity spec）
+    const g40_h = parseFloat(getG(e, 40)) || 0;     // 实体声明的框格高度
+    const g10_x = parseFloat(getG(e, 10)) || 0;     // 插入点 X
+    const g11_x = parseFloat(getG(e, 11)) || 0;     // 方向向量 X
+    const g21_y = parseFloat(getG(e, 21)) || 0;      // 方向向量 Y
+    const g50_r = parseFloat(getG(e, 50)) || 0;     // 旋转角（兜底用）
+    const g71 = parseInt(getG(e, 71)) || 0;          // 符号代码 (1=position ⊕, 2=concentricity ◎, ...)
+    const g72 = parseInt(getG(e, 72)) || 0;          // 后续格模式
+    const text = getG(e, 1) || '';                   // 框格文字（MTEXT 格式）
+    const dimtxt = m.dimtxt, dimscale = m.dimscale;
+    // 模拟我们的 d.height 计算
+    const hCalc = Math.max(2.5, g40_h, (dimtxt||0) * (dimscale||1));
+    add(`  TOL#${i}: layer="${ly}" color=${c||'null'}`);
+    add(`     关键 group: h=40:${g40_h} pos=10:(${g10_x.toFixed(1)}) dir=11/21:(${g11_x},${g21_y}) rot=50:${g50_r} sym=71:${g71} pat=72:${g72}`);
+    add(`     原始文字: "${text}"`);
+    add(`     model: dimtxt=${dimtxt} dimscale=${dimscale}`);
+    add(`     → 最终 d.height=${hCalc.toFixed(3)}px  框高 fh≈${(hCalc*2.35).toFixed(3)}px @scale=1.0`);
+  });
+  // DIMENSION 里的匿名块子实体颜色
+  add('  --- DIMENSION 匿名块子实体颜色 ---');
+  dimEnts.slice(0, 3).forEach((de, i) => {
+    const blkName = getG(de, 2);
+    const blk = m.blocks?.[blkName];
+    const ly = getG(de, 8);
+    add(`  DIM#${i}: layer="${ly}" blk="${blkName}" blkEnts=${blk?.length || 0}`);
+    if (blk){
+      let hasNonDim = false;
+      for (const be of blk){
+        if (be.type === 'TOLERANCE' || be.type === 'TEXT' || be.type === 'MTEXT' || be.type === 'LINE' || be.type === 'SOLID'){
+          const bg62 = getG(be, 62);
+          const bg420 = getG(be, 420);
+          const bly = getG(be, 8);
+          add(`    BLOCK ${be.type}: layer="${bly}" g62=${bg62} g420=${bg420} → 颜色=${entColor(m,be)}`);
+          if (be.type === 'TOLERANCE' || be.type === 'TEXT') hasNonDim = true;
+          if (hasNonDim) break;
+        }
+      }
+    }
+  });
+  // INSERT 块引用子实体颜色分析
+  add('  --- INSERT 块引用子实体颜色（前 3 个）---');
+  const insEnts = ents.filter(e => e.type === 'INSERT' && getG(e,2) && getG(e,2)[0] !== '*');
+  insEnts.slice(0, 3).forEach((ie, i) => {
+    const bname = getG(ie, 2);
+    const blk = m.blocks?.[bname];
+    const layer = getG(ie, 8);
+    const myColor = entColor(m, ie);
+    add(`  INS#${i}: blk="${bname}" layer="${layer}" 自身颜色=${myColor}`);
+    if (blk){
+      for (const be of blk.slice(0, 4)){
+        if (!be || !be.type) continue;
+        const bg62 = getG(be, 62);
+        const bly = getG(be, 8);
+        const bc = entColor(m, be);
+        add(`    SUB ${be.type}: layer="${bly}" g62=${bg62} → 颜色=${bc}`);
+      }
+    }
+  });
+  // 7. drawables 实际渲染颜色抽样（TOLERANCE/DIMENSION/HATCH）
+  add('');
+  add('【drawables 实际渲染抽样】');
+  const drawTol = state.drawables.filter(d => d.fcf);
+  const drawHatch = state.drawables.filter(d => d.hatch);
+  const drawDim = state.drawables.filter(d => d.sub || d.dim);
+  add(`  可渲染 TOLERANCE 框格: ${drawTol.length}`);
+  add(`  可渲染 HATCH: ${drawHatch.length}  rings合计=${drawHatch.reduce((s,d)=>s+(d.rings?.length||0),0)}`);
+  add(`  可渲染 DIMENSION: ${drawDim.length}`);
+  drawTol.slice(0, 3).forEach((d,i) => {
+    const col = d.source ? entColor(m, d.source) : null;
+    add(`  TOLdraw#${i}: sourceLayer="${d.layer}" → 颜色=${col||'#cccccc'}`);
+  });
+  drawHatch.forEach((d,i) => {
+    const col = d.source ? entColor(m, d.source) : null;
+    add(`  HATCHdraw#${i}: rings=${d.rings?.length||0} pts数=${d.pts?.length||0} → 边框颜色=${col||'#cccccc'} 填充=rgba(128,128,128,0.22)`);
+  });
+
+  // 弹窗
+  const txt = lines.join('\n');
+  const w = window.open('', 'CADDiagnostic', 'width=720,height=560');
+  if (!w){
+    alert('诊断窗口被浏览器拦截了——请允许弹窗，或直接看 Console。\n\n' + txt.slice(0,2000));
+    console.log('CAD DIAGNOSTIC:\n' + txt);
+    return;
+  }
+  w.document.write(`<pre style="font-family:Consolas,monospace;font-size:11px;padding:8px;margin:0;background:#1e1e1e;color:#e0e0e0;white-space:pre-wrap">${txt.replace(/[<>&]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[c])}</pre>`);
+}
+
 function render(){
   if (_rafPending) return;
   _rafPending=true;
@@ -1064,7 +1534,7 @@ function renderNow(){
   }
   // 选中高亮（支持多选）
   for (const ent of state.selection){
-    const sel = state.drawables.find(x=>x.source===ent);
+    const sel = findDrawableForEntity(ent);
     if (sel) drawHighlight(sel);
   }
   // 框选矩形预览
@@ -1113,6 +1583,83 @@ function renderNow(){
     }
   }
 }
+function drawGdtVector(code, cx, cy, size, color){
+  const s = Math.max(4, size || 8);
+  const half = s * 0.5;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1, s * 0.09);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const line = (x1,y1,x2,y2) => { ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); };
+  const circle = r => { ctx.beginPath(); ctx.arc(0,0,r,0,Math.PI*2); ctx.stroke(); };
+  switch (String(code || '').toLowerCase()){
+    case 'j':
+      circle(s * 0.24);
+      line(-half,0,half,0); line(0,-half,0,half);
+      break;
+    case 'n':
+      circle(s * 0.25); line(-s*0.18,-s*0.18,s*0.18,s*0.18);
+      break;
+    case 'f':
+      line(-s*0.30,-s*0.34,s*0.12,s*0.34);
+      line(s*0.08,-s*0.34,s*0.50,s*0.34);
+      break;
+    case 'b':
+      line(0,-s*0.36,0,s*0.28); line(-s*0.36,s*0.28,s*0.36,s*0.28);
+      break;
+    case 'a':
+      line(-s*0.38,s*0.30,s*0.38,s*0.30); line(-s*0.38,s*0.30,s*0.30,-s*0.32);
+      break;
+    case 'r':
+      circle(s*0.34); circle(s*0.16);
+      break;
+    case 'i':
+      line(-s*0.34,-s*0.24,s*0.34,-s*0.24);
+      line(-s*0.34,s*0.24,s*0.34,s*0.24);
+      line(0,-s*0.38,0,s*0.38);
+      break;
+    case 'c':
+      ctx.beginPath();
+      ctx.moveTo(-s*0.34,s*0.25); ctx.lineTo(-s*0.12,-s*0.25);
+      ctx.lineTo(s*0.34,-s*0.25); ctx.lineTo(s*0.12,s*0.25);
+      ctx.closePath(); ctx.stroke();
+      break;
+    case 'e':
+      circle(s*0.30);
+      break;
+    case 'u':
+      line(-s*0.38,0,s*0.38,0);
+      break;
+    case 'd':
+    case 'k':
+      ctx.beginPath(); ctx.arc(0,s*0.18,s*0.34,Math.PI*1.05,Math.PI*1.95); ctx.stroke();
+      break;
+    case 'h':
+      line(-s*0.32,s*0.32,s*0.30,-s*0.28);
+      ctx.beginPath(); ctx.arc(s*0.30,-s*0.28,s*0.17,Math.PI*0.15,Math.PI*1.45); ctx.stroke();
+      break;
+    case 't':
+      line(-s*0.34,s*0.32,s*0.04,-s*0.22); line(-s*0.05,s*0.32,s*0.33,-s*0.22);
+      break;
+    case 'm': case 'l': case 's': case 'p': {
+      const txt = String(code || '').toUpperCase();
+      circle(s*0.36);
+      ctx.font = (s*0.52) + 'px "Segoe UI Symbol","Microsoft YaHei",sans-serif';
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(txt,0,s*0.03);
+      break;
+    }
+    default:
+      ctx.font = (s*0.68) + 'px "Segoe UI Symbol","Microsoft YaHei",sans-serif';
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(gdtSymbol(code),0,s*0.03);
+  }
+  ctx.restore();
+}
+
 function drawDrawable(d, color, _sel){
   // 标注块展开：逐个子图元按「自己的颜色/线型/图层」绘制，完整还原原图观感
   if (d.sub){
@@ -1148,22 +1695,59 @@ function drawDrawable(d, color, _sel){
       const a=d.pts[0], b=d.pts[1];
       const ang=-Math.atan2(b[1]-a[1], b[0]-a[0]);   // 屏幕角（y 翻转取负）
       const pa=W2S(a[0],a[1]);
-      drawArrow(pa[0],pa[1], ang, color, 9);
+      const _asz = Math.max(4, (state.model?.dimasz || 2.5) * state.view.scale * 0.5);
+      drawArrow(pa[0],pa[1], ang, color, _asz);
     }
   } else if (d.hatch && d.rings && d.rings.length){
-    // HATCH 剖面线：画所有环 evenodd 填充（外轮廓 + 孔）
-    ctx.setLineDash([]);   // 剖面线不要虚线
-    ctx.beginPath();
-    for (const ring of d.rings){
-      const p0 = W2S(ring[0][0], ring[0][1]);
-      ctx.moveTo(p0[0], p0[1]);
-      for (let i = 1; i < ring.length; i++){
-        const p = W2S(ring[i][0], ring[i][1]); ctx.lineTo(p[0], p[1]);
-      }
+    // HATCH：浅底色 + 45° 剖面线，确保暗色背景下也能清晰识别
+    ctx.setLineDash([]);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const ring of d.rings) for (const pt of ring){
+      x0 = Math.min(x0, pt[0]); y0 = Math.min(y0, pt[1]);
+      x1 = Math.max(x1, pt[0]); y1 = Math.max(y1, pt[1]);
     }
-    ctx.fillStyle = 'rgba(128,128,128,0.22)';   // 浅灰半透明（不遮挡线框）
-    ctx.fill('evenodd');
-    ctx.strokeStyle = color; ctx.lineWidth = 0.6;   // 剖面线边框（细线）
+    if (![x0,y0,x1,y1].every(Number.isFinite)) return;
+    const s0 = W2S(x0, y1), s1 = W2S(x1, y0);
+    const addRingsPath = () => {
+      ctx.beginPath();
+      for (const ring of d.rings){
+        if (!ring || !ring.length) continue;
+        const p0 = W2S(ring[0][0], ring[0][1]);
+        ctx.moveTo(p0[0], p0[1]);
+        for (let i = 1; i < ring.length; i++){
+          const p = W2S(ring[i][0], ring[i][1]);
+          ctx.lineTo(p[0], p[1]);
+        }
+        ctx.closePath();
+      }
+    };
+    addRingsPath();
+    if (d.hatchSolid){
+      ctx.globalAlpha = 0.82;
+      ctx.fillStyle = color;
+      ctx.fill('evenodd');
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.fillStyle = 'rgba(128,128,128,0.10)';
+      ctx.fill('evenodd');
+      ctx.save();
+      ctx.clip('evenodd');
+      const left = Math.min(s0[0], s1[0]), right = Math.max(s0[0], s1[0]);
+      const top = Math.min(s0[1], s1[1]), bottom = Math.max(s0[1], s1[1]);
+      const step = 7;
+      ctx.beginPath();
+      for (let x = left - (bottom-top); x <= right + (bottom-top); x += step){
+        ctx.moveTo(x, bottom);
+        ctx.lineTo(x + (bottom-top), top);
+      }
+      ctx.strokeStyle = 'rgba(180,190,205,0.62)';
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+      ctx.restore();
+    }
+    addRingsPath();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 0.7;
     ctx.stroke();
   } else if (d.type==='LWPOLYLINE' && d.pts && d.pts.length){
     ctx.beginPath();
@@ -1175,12 +1759,16 @@ function drawDrawable(d, color, _sel){
     const p=W2S(d.pts[0][0],d.pts[0][1]);
     ctx.beginPath(); ctx.arc(p[0],p[1],3,0,Math.PI*2); ctx.fill();
   } else if (d.fcf && d.pts && d.pts.length){
-    // 形位公差框格：首格符号 + 若干内容格，从插入点沿延伸方向排布。
-    // 11/21 是方向向量（不是定位点）：原图竖向放置的框格必须整框旋转绘制，
-    // 否则会被拉成横向（此前只取了 ddx 的左右方向，忽略了 ddy）。
+    // 形位公差框格（Feature Control Frame）—— 严格按 AutoCAD 标准绘制
+    // 参考 CADCraft bracket 渲染：每格是正方形（宽=高=fh），首格 GDT 符号居中，
+    // 后续数值/基准字母独立一格，每格有清晰竖线分隔。
     const hW=d.height||2.5;
     const px=Math.max(0.5, hW*state.view.scale);
-    const fh=px*1.6;                       // 框高（屏幕 px）
+    const fh=px*2.35;                       // 框高 ≈ 2.35 × 字高（AutoCAD 标准：0.75+1+0.75 三部分）
+    const cellW=fh;                         // 每格 = 正方形
+    const fcfLineColor = d.fcf.lineColor || color;
+    const fcfTextColor = d.fcf.textColor || color;
+    ctx.strokeStyle = fcfLineColor; ctx.lineWidth = Math.max(1.2, px*0.08);
     ctx.setLineDash([]);
     ctx.font=`${px}px "Microsoft YaHei",sans-serif`;
     ctx.textAlign='center'; ctx.textBaseline='middle';
@@ -1189,26 +1777,29 @@ function drawDrawable(d, color, _sel){
     if (d.dir){ const L=Math.hypot(d.dir[0],d.dir[1])||1; ddx=d.dir[0]/L; ddy=-d.dir[1]/L; } // 屏幕 y 翻转
     const ang=Math.atan2(ddy,ddx);
     const cells=[d.fcf.sym, ...d.fcf.cells];
-    const widths=cells.map((c,i)=>{
-      if (i===0) return fh*(c?0.95:0.5);   // 符号格
-      return Math.max(fh*0.5, ctx.measureText(c||'').width + fh*0.35);
-    });
-    const total=widths.reduce((a,b)=>a+b,0);
-    const top=-fh/2;
+    const n=cells.length;
+    const total=cellW*n;
     ctx.save();
     ctx.translate(start[0], start[1]);
-    ctx.rotate(ang);                       // 整框（含文字）随方向向量旋转
-    ctx.strokeRect(0, top, total, fh);
-    let acc=0;
-    for (let i=0;i<widths.length-1;i++){
-      acc+=widths[i];
-      ctx.beginPath(); ctx.moveTo(acc, top); ctx.lineTo(acc, top+fh); ctx.stroke();
+    ctx.rotate(ang);
+    // 外框（插入点在首格左边缘，框格沿方向向量延伸）
+    ctx.strokeRect(0, -fh/2, total, fh);
+    // 内部分隔竖线（每格之间）
+    for (let i=1; i<n; i++){
+      const x = cellW*i;
+      ctx.beginPath(); ctx.moveTo(x, -fh/2); ctx.lineTo(x, fh/2); ctx.stroke();
     }
-    acc=0;
-    for (let i=0;i<cells.length;i++){
-      const c=cells[i];
-      if (c) ctx.fillText(c, acc+widths[i]/2, fh*0.05);
-      acc+=widths[i];
+    // 每格内容
+    for (let i=0; i<n; i++){
+      const cx = cellW*i + cellW/2;   // 每格中心 x（0=首格中心, cellW=第二格中心）
+      const cy = 0;                     // 整框中心 y
+      const c = cells[i];
+      if (i === 0 && d.fcf.symCode){
+        drawGdtVector(d.fcf.symCode, cx, cy, px*0.95, fcfTextColor);
+      } else if (c){
+        ctx.fillStyle = fcfTextColor;
+        ctx.fillText(c, cx, cy);
+      }
     }
     ctx.restore();
   } else if (d.text!=null && d.pts && d.pts.length){
@@ -1225,9 +1816,10 @@ function drawDrawable(d, color, _sel){
     ctx.textAlign=align; ctx.textBaseline=base;
     const lh=txtPx*1.1;
     if (d.runs && d.runs.length){
-      // 堆叠公差渲染：普通段按主字号行内排布；stack 段画上下两行小字（0.62×），
-      // 整体锚点与单行文本一致（top/middle/bottom/基线）
-      const ssz=txtPx*0.62;
+      // 堆叠公差渲染：普通段按主字号行内排布；stack 段画上下两行小字，
+      // 小字比例用 DIMTFAC (model.dimmtxt)，AutoCAD 默认 0.625
+      const _tfac = (state.model && state.model.dimmtxt && state.model.dimmtxt > 0) ? state.model.dimmtxt : 0.625;
+      const ssz=txtPx*_tfac;
       const mainFont=`${txtPx}px "Microsoft YaHei",sans-serif`;
       const smallFont=`${ssz}px "Microsoft YaHei",sans-serif`;
       ctx.textAlign='left'; ctx.textBaseline='alphabetic';
@@ -1250,8 +1842,10 @@ function drawDrawable(d, color, _sel){
           ctx.font=smallFont;
           const up=(r.stack[0]||''), dn=(r.stack[1]||'');
           const cx0=x;
-          if (up) ctx.fillText(up, cx0, baseY - txtPx*0.33);
-          if (dn) ctx.fillText(dn, cx0, baseY + txtPx*0.32);
+          // 上下偏移也按小字比例：小字行间距 = ssz * 1.0
+          const _halfGap = ssz * 0.55;  // AutoCAD 默认公差间约 1×小字行高
+          if (up) ctx.fillText(up, cx0, baseY - _halfGap);
+          if (dn) ctx.fillText(dn, cx0, baseY + _halfGap);
           x+=widths[i]+txtPx*0.08;
         }
       }
@@ -1308,9 +1902,12 @@ function drawDimension(d, color){
   ctx.setLineDash([]);
   ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=1.2;
   // 标注文字/箭头尺寸随视图缩放（世界高度 × scale）；箭头长取图纸 DIMASZ
-  const dwH = (m.txtH && m.txtH>0) ? m.txtH : (state.model.dimtxt || 2.5);
+  const dwH = (m.txtH && m.txtH>0) ? m.txtH : ((state.model.dimtxt || 2.5) * (state.model.dimscale || 1));
   const dpx = Math.max(0.5, dwH * state.view.scale);
-  const asz = Math.max(3, Math.min(100, (state.model.dimasz||2.5) * state.view.scale));
+  // DIMASZ × DIMSCALE 得到最终箭头世界长度
+  const _ds = state.model.dimscale || 1;
+  const _aszWorld = ((state.model.dimasz || 2.5) * _ds);
+  const asz = Math.max(3, Math.min(100, _aszWorld * state.view.scale));
   const dt = m.dimtype;
   // 角度标注（dt=2 三点角度 / dt=5 两点角度）：几何布局各家不一，参数化推导风险高，
   // 这里只落文字与引线（绝不画错方向的弧）；有匿名块时早已走块渲染，不会到这里。
@@ -2022,7 +2619,7 @@ function clearProp(){
 }
 // 单选某个 drawable
 function selectEntity(d){
-  state.selected = d ? d.source : null;
+  state.selected = selectTarget(d);
   state.selection = state.selected ? [state.selected] : [];
   if (!d){ clearProp(); state.selGrips=null; return; }
   state.selGrips = computeGrips(d);
@@ -2291,7 +2888,7 @@ function startArray(){
     if (hint){ hint.textContent='▦ 列阵：请先选中对象（单击 / 框选 / Shift+点击 多选）'; hint.style.display='block'; }
     return;
   }
-  const draws=state.selection.map(e=>state.drawables.find(d=>d.source===e)).filter(Boolean);
+  const draws=state.selection.map(e=>findDrawableForEntity(e)).filter(Boolean);
   const bb=bboxOfDraws(draws);
   const w=Math.max(bb[2]-bb[0], 5), hh=Math.max(bb[3]-bb[1], 5);
   showModal('▦ 列阵（矩形阵列）',
@@ -2779,8 +3376,11 @@ function extLineGroups(p, A, layer, txtH){
   const exo=Math.min(txtH*0.64, L*0.3), exe=txtH*0.4;
   return lineGroups([p[0]+dx/L*exo, p[1]+dy/L*exo], [A[0]+dx/L*exe, A[1]+dy/L*exe], layer);
 }
-// 箭头长度 = DIMASZ（缺省同文字高）
-function dimAsz(txtH){ return (state.model && state.model.dimasz) || txtH || 2.5; }
+// 箭头长度 = DIMASZ × DIMSCALE（缺省同文字高）
+function dimAsz(txtH){
+  const _ds = state.model.dimscale || 1;
+  return ((state.model && state.model.dimasz) || txtH || 2.5) * _ds;
+}
 
 function addDim(p1,p2,p3){
   const dx=p2[0]-p1[0], dy=p2[1]-p1[1];
@@ -2792,7 +3392,8 @@ function addDim(p1,p2,p3){
   const B=[p2[0]+n[0]*off, p2[1]+n[1]*off];
   const mid=[(A[0]+B[0])/2, (A[1]+B[1])/2];
   const ang=Math.atan2(dir[1], dir[0]);                   // 尺寸线世界角
-  const txtH=(state.model && state.model.dimtxt)? state.model.dimtxt : 2.5;
+  const _ds = state.model.dimscale || 1;
+  const txtH=(state.model && state.model.dimtxt)? (state.model.dimtxt * _ds) : 2.5;
   const s=dimAsz(txtH);
   const rotDeg=ang*180/Math.PI;
   const tp=dimTextPos(mid, rotDeg, txtH);
@@ -3136,13 +3737,14 @@ cv.addEventListener('pointerdown',e=>{
   if (state.tool==='matchProp'){
     const hit=hitTest(wx,wy);
     if (hit){
+      const hitEnt = selectTarget(hit);
       if (!state.brush.src){
-        state.brush.src=hit.source; selectEntity(hit);
+        state.brush.src=hitEnt; selectEntity(hit);
         setBrushHint('已拾取源：'+hit.type+'　→　点击目标对象应用格式（可连续；Esc 退出）');
-      } else if (hit.source===state.brush.src){
+      } else if (hitEnt===state.brush.src){
         setBrushHint('不能把源刷给自己，点击其他目标对象');
       } else {
-        applyBrush(hit.source);
+        applyBrush(hitEnt);
       }
     } else {
       setBrushHint(state.brush.src ? '未命中实体，源已保留　→　点击目标应用' : '请点击源对象拾取格式');
@@ -3153,7 +3755,8 @@ cv.addEventListener('pointerdown',e=>{
   if (state.tool==='offset'){
     const hit=hitTest(wx,wy);
     if (hit){
-      const i=state.offset.ents.indexOf(hit.source);
+      const hitEnt = selectTarget(hit);
+      const i=state.offset.ents.indexOf(hitEnt);
       if (i>=0){
         if (e.shiftKey){
           state.offset.ents.splice(i,1);
@@ -3162,7 +3765,7 @@ cv.addEventListener('pointerdown',e=>{
         }
         commitOffset(); return;                // 点击已是源的对象=按当前光标位置应用偏移（圆内缩等场景）
       }
-      state.offset.ents.push(hit.source);
+      state.offset.ents.push(hitEnt);
       setOffsetHint('已添加源：'+hit.type+'　→　当前 '+state.offset.ents.length+' 个源；移动鼠标预览（橙色 ghost），点空白/源对象或键入距离后 Enter 应用；Shift+点击源可移除');
       render(); return;
     }
@@ -3203,12 +3806,12 @@ cv.addEventListener('pointerdown',e=>{
   } else {
     if (e.shiftKey){
       // Shift+点击：在选集中切换该实体（增减多选）
-      const src=hit.source; const idx=state.selection.indexOf(src);
+      const src=selectTarget(hit); const idx=state.selection.indexOf(src);
       if (idx>=0){
         state.selection.splice(idx,1);
         state.selected = state.selection.length ? state.selection[state.selection.length-1] : null;
         state.selGrips=null;
-        const d=state.selected ? state.drawables.find(x=>x.source===state.selected) : null;
+        const d=state.selected ? findDrawableForEntity(state.selected) : null;
         if (d) fillProp(d); else clearProp();
       } else {
         state.selection.push(src); state.selected=src; state.selGrips=null; fillProp(hit);
@@ -3292,7 +3895,10 @@ function endPointer(e){
         const list=[];
         for (const d of state.drawables){
           if (state.layerVisible[d.layer]===false) continue;
-          if (entInBox(d,x0,y0,x1,y1)) list.push(d.source);
+          if (entInBox(d,x0,y0,x1,y1)){
+            const tgt = selectTarget(d);
+            if (tgt && !list.includes(tgt)) list.push(tgt);  // 去重（同一 INSERT 的多个子实体）
+          }
         }
         setSelection(list);
       } else { clearSelection(); }
@@ -3355,6 +3961,8 @@ window.addEventListener('keydown',e=>{
   if (mod && e.key.toLowerCase()==='z'){ e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if (mod && e.key.toLowerCase()==='y'){ e.preventDefault(); redo(); return; }
   if (mod && e.key.toLowerCase()==='d'){ e.preventDefault(); duplicateSelected(); return; }
+  // Shift+D = 内建诊断（HATCH 边界 + 真彩色 + 图层 + 视图识别）
+  if (e.shiftKey && !mod && e.key.toLowerCase()==='d'){ e.preventDefault(); showDiagnostic(); return; }
   if (mod && e.key.toLowerCase()==='c'){ e.preventDefault(); copyClip(); return; }
   if (mod && e.key.toLowerCase()==='v'){ e.preventDefault(); startPaste(); return; }
   // 偏移距离 / 旋转角度 的键盘输入（必须在 Delete 分支前拦截 Backspace）
@@ -3459,6 +4067,22 @@ function setTool(t){
   render();
 }
 document.querySelectorAll('[data-tool]').forEach(b=> b.onclick=()=>setTool(b.dataset.tool));
+// --- UI 整理：btn3D 从"文件组"移到"视图组"（它是视图切换，不是打开文件）---
+(function reposition3DButton(){
+  const btn3 = document.getElementById('btn3D');
+  if (!btn3) return;
+  btn3.title = '🧊 切换 3D 视图（打开 .step/.stp/.iges/.stl 等 3D 文件会自动进入 3D 模式）';
+  btn3.textContent = '🧊 3D';
+  btn3.style.borderColor = '#ff9f43';
+  btn3.style.color = '#ff9f43';
+  const btnHome = document.getElementById('btnHome');
+  if (btnHome){
+    // 从当前 grp 摘出，插到 btnHome 后面（视图操作组）
+    btn3.remove();
+    btnHome.after(btn3);
+  }
+})();
+
 document.getElementById('btnOpen').onclick=()=>document.getElementById('fileInput').click();
 document.getElementById('btn3D').onclick=()=>{ if(window.CAD3D) CAD3D.show(); else showModal('3D 模块未就绪','<p>请使用最新单文件成品，或在开发版中确认依赖已加载。</p>'); };
 function confirm2DFileSize(f){
@@ -3485,6 +4109,24 @@ document.getElementById('btnFit').onclick=fitView;
 document.getElementById('btnZin').onclick=()=>{const r=stage.getBoundingClientRect();zoomAt(r.width/2,r.height/2,1.25);};
 document.getElementById('btnZout').onclick=()=>{const r=stage.getBoundingClientRect();zoomAt(r.width/2,r.height/2,1/1.25);};
 document.getElementById('btnHome').onclick=()=>{ if(state.bounds) fitView(); };
+function refreshDisplayButtons(){
+  const hb=document.getElementById('btnHatchVis'), gb=document.getElementById('btnGdtVis');
+  if (hb) hb.classList.toggle('active', !!state.showHatch);
+  if (gb) gb.classList.toggle('active', !!state.showGdt);
+}
+function rebuildAfterDisplayToggle(){
+  if (state.model){
+    state.drawables=buildDrawables(state.model);
+    computeBounds();
+    clearSelection();
+    const cc=document.getElementById('stCount'); if (cc) cc.textContent=state.drawables.length;
+  }
+  refreshDisplayButtons();
+  render();
+}
+document.getElementById('btnHatchVis').onclick=()=>{ state.showHatch=!state.showHatch; rebuildAfterDisplayToggle(); };
+document.getElementById('btnGdtVis').onclick=()=>{ state.showGdt=!state.showGdt; rebuildAfterDisplayToggle(); };
+refreshDisplayButtons();
 // ⧉ 复制按钮：复制选中 → 进入放置模式，落点由鼠标点击确定（Ctrl+D 仍是快速复制偏移）
 document.getElementById('btnDup').onclick=()=>{
   if (!state.selection.length){
@@ -3555,8 +4197,9 @@ document.getElementById('btnSnap').onclick=function(){
   render();
 };
 document.getElementById('menuBtn').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
-document.getElementById('btnHelp').onclick=()=>showModal('使用帮助 · V1.3.3',
-  `<p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg 拖入窗口。</p>
+document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.5.2',
+  `<p><b>机械图纸智能审查平台</b>——面向设计审图与制造工艺审查的一体化工具。<br>设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助</p>
+   <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg 拖入窗口。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
    <p><b>选择</b>：单击对象，右侧显示属性，可改图层 / 线型 / 颜色。</p>
    <p><b>夹点修改</b>：选中后实体上出现方块夹点，拖动端点/圆心/半径即可改形（Ctrl+Z 撤销）。</p>
@@ -3578,7 +4221,8 @@ document.getElementById('btnHelp').onclick=()=>showModal('使用帮助 · V1.3.3
    <p><b>图层</b>：单击图层名切换显示/隐藏，双击设为当前层（新实体归入该层）；点「图层/属性」标题可<b>折叠/展开</b>面板（状态自动记忆）；标题右侧 👁/🚫 一键<b>显示/隐藏全部图层</b>。工具栏「绘图」组有图层下拉框与「＋层」新建按钮，画图时可直接切换图层。点击图层行左侧的<b>颜色方块</b>弹出 AutoCAD 标准色板（ACI 1-255），点色块即应用为该图层颜色。</p>
    <p><b>DWG</b>：浏览器内 acadrust(WASM) 转 DXF，支持 R13~R2018。</p>
    <p><b>3D 模式（V1.3.3）</b>：工具栏「🧊 3D 视图」可随时切回当前模型；支持前/后/左/右/俯视与等轴测、PNG 截图，支持 STEP/STP · IGES/IGS · STL · OBJ · GLTF/GLB · PLY · DAE · 3MF · FBX。点选模型后可 移动(M)/旋转(R)/缩放(S)、改色、复制、删除、重置（↺），Ctrl+Z 撤销；编辑完成点「⬇ 导出 GLB」保存为通用格式。注意：.gltf 需内嵌资源（推荐 GLB）。</p>
-   <p><b>AI 绘图（V1.3.3）</b>：点工具栏「✨ AI 绘图」打开面板，填入任意 OpenAI 兼容端点的 Base URL / API Key / 模型名（保存在本机 localStorage）。</p>
+   <p><b>AI 工程助手</b>：点工具栏「✨ AI 工程助手」打开面板，可解释当前审图问题、汇总设计与工艺风险、生成整改清单、解析技术要求和标题栏；草图与 3D 生成保留为 Beta。工艺相关分析只使用审图侧栏明确勾选的加工方式。</p>
+   <p>— <b>WorkBuddy 模型</b>：免配置，打开面板即用。在线版锁定平台指定模型 <b>Hy3（混元思考）</b>，无需选择；生成走流式返回。仅<b>在线版</b>（cad-editor.app.workbuddy.host）可用——本地 file:// 打开时该选项置灰（服务端按来源域名校验）。使用即表示知悉提示词会发送至 WorkBuddy 云服务。</p>
    <p>— <b>2D 绘图</b>：输入文字描述 → 大模型输出几何 JSON → 自动插入当前图纸的 <b>AI_GEN</b> 图层（未打开文件时自动新建图纸），随后可用 偏移/列阵/标注/导出DXF 全套能力。</p>
    <p>— <b>3D 建模</b>：输入形体描述 → 生成 基本图元（box/cylinder/sphere/cone/torus）与 轮廓挤出（extrude）实体 → 加入 3D 场景（命名 AI_GEN_*），可 点选/变换/改色/导出 GLB。</p>
    <p>— <b>CORS 提示</b>：file:// 本地页面请求第三方 API 时 Origin 为 null，部分服务商可能拒绝；若报错请换支持 CORS 的服务商，或使用本地 Ollama（设置 <code>OLLAMA_ORIGINS=*</code>，Base URL 填 <code>http://localhost:11434/v1</code>）。AI 生成结果以 JSON 校验后入库，非法内容会被拦截并在面板中显示原始返回供调试。</p>`);

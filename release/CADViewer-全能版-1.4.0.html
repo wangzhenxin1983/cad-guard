@@ -4,7 +4,7 @@
 <meta charset="UTF-8" data-page-node-id="wf7gPsUqwtOHaONsHksAHK">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" data-page-node-id="VMYtleSdGsTSBa4BWk4ZOA">
 <meta name="cad-viewer-version" content="1.4.0" data-page-node-id="v133version">
-<meta name="cad-viewer-build" content="2026-11-10T06:21:01.488Z" data-page-node-id="v130build">
+<meta name="cad-viewer-build" content="2026-11-11T01:11:46.971Z" data-page-node-id="v130build">
 <title>CAD 全能编辑器（2D+3D）V1.4.0</title>
 <style>
   :root{
@@ -100,6 +100,8 @@
       <button class="tb" id="btnZin" data-page-node-id="7Tp9KzV0URaLUbg0QHaxyp">＋</button>
       <button class="tb" id="btnZout" data-page-node-id="Defs4CBMPTNZqZVsAVpCxw">－</button>
       <button class="tb" id="btnHome" data-page-node-id="aI9CXhAsdOGiKOXekYIita">⟳</button>
+      <button class="tb" id="btnHatchVis" title="显示/隐藏剖面线，默认显示">▨ 剖面线</button>
+      <button class="tb" id="btnGdtVis" title="显示/隐藏形位公差框格和基准符号，默认显示">⌖ 形位公差</button>
     </div>
     <div class="grp" data-page-node-id="ZlHmnFhUTNvNRfzOjllYcP">
       <button class="tb active" id="tSelect" data-tool="select" data-page-node-id="6yE8ow01SULdyC4kuXn3TI">↖ 选择</button>
@@ -220,6 +222,8 @@ const state = {
   selection: [],        // 多选集合：所有选中实体的 source 引用（state.selected 恒等于最后一个，向后兼容）
   selBox: null,         // 框选矩形（世界坐标 [x0,y0,x1,y1]），用于渲染高亮预览
   aiPreview: [],        // AI 2D 生成结果的临时图面预览，不进入 model
+  showHatch: true,      // 默认显示剖面填充/边界
+  showGdt: true,        // 默认显示形位公差框格与基准符号
 };
 
 // ---------- 工具函数 ----------
@@ -231,6 +235,13 @@ function fmt(v){
     return s;
   }
   return String(v);
+}
+// 获取 drawable 的「选中级实体」：块内子实体提升到所属 INSERT，否则直接返回 source
+function selectTarget(d){ return d ? (d.parentInsert || d.source) : null; }
+// 在 drawables 中查找某个实体对应的 drawable（同时查 source 和 parentInsert）
+function findDrawableForEntity(ent){
+  if (!ent) return null;
+  return state.drawables.find(x => x.source===ent || x.parentInsert===ent) || null;
 }
 function getG(ent, code){
   for (const g of ent.groups) if (g[0] === code) return g[1];
@@ -418,7 +429,7 @@ function readEntity(pairs, start){
 function parseDXF(text){
   const pairs = parsePairs(text);
   const model = {
-    header:{}, layers:{}, blocks:{}, blockBase:{}, entities:[], linetypes:{}
+    header:{}, layers:{}, blocks:{}, blockBase:{}, entities:[], linetypes:{}, dimstyles:{}
   };
   let i = 0;
   while (i < pairs.length){
@@ -436,7 +447,26 @@ function parseDXF(text){
       } else if (secName === 'TABLES'){
         // 解析 LAYER 与 LTYPE 表
         while (i < pairs.length && !(pairs[i][0]===0 && pairs[i][1]==='ENDSEC')){
-          if (pairs[i][0]===0 && (pairs[i][1]==='LAYER' || pairs[i][1]==='LTYPE')){
+          if (pairs[i][0]===0 && pairs[i][1]==='DIMSTYLE'){
+            let j=i+1, name=null, lineColor=0, extColor=0, textColor=0;
+            // 关键 DIMSTYLE 变量（AutoCAD DIMSTYLE table record）
+            let dimscale=null, dimasz=null, dimtxt=null, dimmtxt=null;
+            while (j<pairs.length){
+              const [cc,vv]=pairs[j];
+              if (cc===0 && (vv==='ENDTAB'||vv==='DIMSTYLE')) break;
+              if (cc===2) name=vv;
+              else if (cc===176) lineColor=parseInt(vv,10)||0;
+              else if (cc===177) extColor=parseInt(vv,10)||0;
+              else if (cc===178) textColor=parseInt(vv,10)||0;
+              else if (cc===40) dimscale=parseFloat(vv)||null;   // DIMSCALE
+              else if (cc===41) dimasz=parseFloat(vv)||null;     // DIMASZ
+              else if (cc===140) dimtxt=parseFloat(vv)||null;    // DIMTXT ← 框格文字高度！
+              else if (cc===147) dimmtxt=parseFloat(vv)||null;   // DIMTFAC (tolerance text scale)
+              j++;
+            }
+            if (name) model.dimstyles[String(name).toUpperCase()] = { name, lineColor, extColor, textColor, dimscale, dimasz, dimtxt, dimmtxt };
+            i=j;
+          } else if (pairs[i][0]===0 && (pairs[i][1]==='LAYER' || pairs[i][1]==='LTYPE')){
             const isLT = pairs[i][1]==='LTYPE';
             let j=i+1;
             if (isLT){
@@ -518,8 +548,24 @@ function parseDXF(text){
   }
   if (Object.keys(model.layers).length === 0) model.layers['0'] = { color:7, flags:0, linetype:'CONTINUOUS' };
   // 标注文字高度（DIMTXT）/箭头尺寸（DIMASZ）/全局线型比例（LTSCALE），供渲染缩放使用
-  model.dimtxt = parseFloat(model.header['$DIMTXT']) || null;
-  model.dimasz = parseFloat(model.header['$DIMASZ']) || null;
+  // AutoCAD 惯例：DIMSTYLE table record 覆盖 HEADER 里的旧变量
+  // STANDARD 常是占位符，值可能是脏数据（比如默认 35）。优先取有意义的具体样式。
+  let bestDimStyle = null;
+  if (model.dimstyles){
+    const styles = Object.values(model.dimstyles);
+    // 优先级：有意义的具体样式 → 任意有 dimtxt 的 → STANDARD 最后
+    const meaningful = styles.filter(s => !/^STANDARD$/i.test(s.name) && s.dimtxt != null && s.dimtxt > 0.01);
+    bestDimStyle = meaningful.find(s => /ISO|GB|DIN|ANSI|公制|米制/i.test(s.name))
+                || meaningful.find(s => s.dimtxt >= 0.5 && s.dimtxt <= 10)   // 合理范围 0.5-10mm
+                || meaningful[0]
+                || styles.find(s => /^STANDARD$/i.test(s.name))
+                || styles[0]
+                || null;
+  }
+  model.dimtxt = bestDimStyle?.dimtxt || parseFloat(model.header['$DIMTXT']) || null;
+  model.dimasz = bestDimStyle?.dimasz || parseFloat(model.header['$DIMASZ']) || null;
+  model.dimscale = bestDimStyle?.dimscale || parseFloat(model.header['$DIMSCALE']) || 1;
+  model.dimmtxt = bestDimStyle?.dimmtxt || null;  // 公差文字比例 (DIMTFAC)
   model.ltscale = parseFloat(model.header['$LTSCALE']) || 1;
   return model;
 }
@@ -582,21 +628,47 @@ function rebuildDrawablesFor(ents){
   for (const ent of ents) state.drawables.push(...drawablesForEnt(ent, state.model));
 }
 
+function isGdtLikeInsert(ent, bname, blk){
+  const layer = fixGbkMojibake(getG(ent, 8)) || '0';
+  const tag = String(bname || '') + ' ' + String(layer || '');
+  if (/gdt|fcf|datum|tol|形位|基准/i.test(tag)) return true;
+  if (!blk || !blk.length) return false;
+  let singleLetter = false, frame = false;
+  for (const be of blk){
+    if (be.type === 'TEXT' || be.type === 'MTEXT'){
+      let txt = '';
+      for (const g of (be.groups || [])) if (g[0] === 3) txt += g[1];
+      txt += getG(be, 1) || '';
+      const clean = cleanDxfText(txt).replace(/[^A-Za-z]/g, '');
+      if (clean.length === 1) singleLetter = true;
+    }
+    if (be.type === 'LWPOLYLINE' || be.type === 'SOLID') frame = true;
+  }
+  return singleLetter && frame;
+}
+
 function drawablesForEnt(ent, model){
   const list = [];
   const type = ent.type;
   const layer = fixGbkMojibake(getG(ent, 8)) || '0';
+  if (type === 'HATCH' && !state.showHatch) return list;
+  if (type === 'TOLERANCE' && !state.showGdt) return list;
   if (type === 'INSERT'){
     const bname = getG(ent, 2);
     // 跳过匿名块（*D0 等由 CAD 自动生成的标注块），其几何由 DIMENSION 实体另行渲染，避免重复/错乱
     if (bname && bname[0] === '*') return list;
     const blk = model.blocks[bname];
+    if (!state.showGdt && isGdtLikeInsert(ent, bname, blk)) return list;
     if (blk){
       const ix=getG(ent,10)||0, iy=getG(ent,20)||0, iz=getG(ent,30)||0;
       const sx=getG(ent,41)||1, sy=getG(ent,42)||1, sz=getG(ent,43)||1;
       const rot=(getG(ent,50)||0)*Math.PI/180;
       const cos=Math.cos(rot), sin=Math.sin(rot);
       for (const be of blk){
+        if (!state.showHatch && be.type === 'HATCH') continue;
+        if (!state.showGdt && be.type === 'TOLERANCE') continue;
+        // layer 保持用 INSERT 的 layer（保证可见性一致），但 source 保留 be 自己
+        // 这样 entColor 能正确取 be 的颜色，而 d.layer 不会被 LOOP_SKIP_LAYER / layerVisible 跳过
         const d = makeDrawable(be, layer, model);
         if (!d) continue;
         // 应用变换：缩放->旋转->平移
@@ -612,7 +684,7 @@ function drawablesForEnt(ent, model){
         }
         if (d.radius!=null) d.radius*=Math.max(Math.abs(sx),Math.abs(sy));
         if (d.height!=null) d.height*=Math.max(Math.abs(sx),Math.abs(sy)); // 块缩放同步作用于文字高度
-        d.source = ent; // 选中/编辑作用到 INSERT
+        d.parentInsert = ent; // 追踪所属 INSERT（用于选中提升），但不覆盖 source
         list.push(d);
       }
     }
@@ -707,6 +779,26 @@ function resolvedLinetypeName(d, model){
   if (!ltName || ltName==='CONTINUOUS' || ltName==='BYLAYER' || ltName==='BYBLOCK') return null;
   const M = model.linetypes||{};
   return (M[ltName] || M[ltName.toUpperCase()]) ? ltName : null;
+}
+
+function resolveDimStyleColor(model, ent, code, fallback){
+  const styleName = String(getG(ent, 3) || '').toUpperCase();
+  const style = model && model.dimstyles && model.dimstyles[styleName];
+  let color = style ? Number(style[code === 176 ? 'lineColor' : code === 177 ? 'extColor' : 'textColor']) || 0 : 0;
+  if (color <= 0 && model && model.entities){
+    const sameLayer = String(getG(ent, 8) || '0');
+    const counts = new Map();
+    for (const de of model.entities){
+      if (!de || de.type !== 'DIMENSION' || String(getG(de, 8) || '0') !== sameLayer) continue;
+      const ds = model.dimstyles && model.dimstyles[String(getG(de, 3) || '').toUpperCase()];
+      const c = ds ? Number(code === 176 ? ds.lineColor : code === 177 ? ds.extColor : ds.textColor) || 0 : 0;
+      if (c > 0) counts.set(c, (counts.get(c) || 0) + 1);
+    }
+    let best = 0, bestN = 0;
+    for (const [c,n] of counts) if (n > bestN){ best=c; bestN=n; }
+    color = best;
+  }
+  return color > 0 ? (aciColor(color) || fallback) : fallback;
 }
 
 function makeDrawable(ent, layer, model){
@@ -876,10 +968,29 @@ function makeDrawable(ent, layer, model){
       break;
     }
     case 'HATCH':{
-      // DXF HATCH：91=边界环数，每个环：92=类型(1=polyline),93=顶点数,72=闭合,10/20=顶点
-      // 简化版只解析 polyline 边界，画外轮廓 + 浅灰填充（真正剖面线图案太复杂）
+      // DXF HATCH 边界环解析：
+      //   91 = 边界环数量
+      //   每个环：
+      //     92 = 边界类型  1=polyline, 2=circle, 3=ellipse, 4=spline
+      //                   5=spline(polyline格式), 6=region(XREF外), 7=region(polyline格式inline)
+      //     72 = polyline 闭合标志（polyline 格式类型都可能带）
+      //     73 = 曲线数（circle/ellipse/spline 时忽略）
+      //     --- polyline 格式 (92=1,5,7) ---
+      //       93 = 顶点数 N
+      //       10/20 × N = 顶点坐标
+      //     --- circle (92=2) ---
+      //       10/20 = 圆心
+      //       40 = 半径
+      //       50/51 = 起/止角度（默认 0/360 即整圆）
+      //     --- ellipse (92=3) ---
+      //       10/20 = 圆心
+      //       11/21 = 长轴端点向量
+      //       40 = 短轴/长轴比
+      //       50/51 = 起/止角度
       const groups = ent.groups;
       const rings = [];
+      const patternName = String(getG(ent, 2) || '').toUpperCase();
+      const solidFill = ((parseInt(getG(ent, 70), 10) || 0) & 1) !== 0 || patternName === 'SOLID';
       let i = 1;   // 跳过 [0, 'HATCH']
       while (i < groups.length){
         const [cc, vv] = groups[i];
@@ -887,37 +998,95 @@ function makeDrawable(ent, layer, model){
           const ringCount = parseInt(vv, 10);
           i++;
           for (let r = 0; r < ringCount && i < groups.length; r++){
-            // 每个环前有 92（类型）+ 可选 72/73 标志
-            if (groups[i][0] === 92) i++;  // boundary type (1=polyline)
-            let closed = false;
+            let btype = 1, closed = true;
+            // 跳过 78(evaluation data count) 等非 92 的 group，直到找到下一个 boundary path 标记
+            while (i < groups.length && groups[i][0] !== 92 && groups[i][0] !== 91 && groups[i][0] !== 100 && groups[i][0] !== 0) i++;
+            // 92 = 边界类型
+            if (groups[i] && groups[i][0] === 92){
+              btype = parseInt(groups[i][1], 10) || 1; i++;
+            }
+            // 72 = polyline 闭合标志（只有 polyline 格式类型才会带）
             if (groups[i] && groups[i][0] === 72){
               closed = (parseInt(groups[i][1],10)||0) & 1; i++;
             }
-            if (groups[i] && groups[i][0] === 73) i++;  // curve count (polyline ignore)
-            if (!groups[i] || groups[i][0] !== 93) break;
-            const vertCount = parseInt(groups[i][1], 10);
-            i++;
-            const ring = [];
-            for (let v = 0; v < vertCount && i < groups.length; v++){
-              if (groups[i][0] !== 10) break;
-              const x = parseFloat(groups[i][1])||0;
-              const y = (groups[i+1] && groups[i+1][0] === 20) ? parseFloat(groups[i+1][1])||0 : 0;
-              ring.push([x, y]);
+            // 73 = curve count（跳过）
+            if (groups[i] && groups[i][0] === 73) i++;
+
+            // ====== 关键修复：不依赖 btype 标签，用后续实际 group code 判断格式 ======
+            // 某些转换器（dwg→dxf）把 ellipse/spline boundary 炸开成 polyline 顶点，
+            // 但忘了改 btype（仍然是 3 或 4）。所以这里不看 btype，看下一个 group code：
+            const nextCode = groups[i] ? groups[i][0] : -1;
+            const isCircleFmt = (nextCode === 10 && btype === 2);    // 10=center 说明是真 circle
+            const isPolyFmt   = (nextCode === 93 || nextCode === 10); // 93=vertex count 或 10=顶点（跳过 72/73 后）
+            // ellipse(3)/spline(4) 但后面跟着 93 或连续 10 → 按 polyline 处理
+
+            if (isCircleFmt){
+              // circle 边界
+              const cx = parseFloat(groups[i][1])||0;
+              const cy = (groups[i+1] && groups[i+1][0] === 20) ? parseFloat(groups[i+1][1])||0 : 0;
               i += 2;
-            }
-            if (ring.length >= 3){
-              if (closed) ring.push(ring[0].slice());   // 闭合
-              rings.push(ring);
+              let radius = 0, startAng = 0, endAng = 360;
+              while (groups[i] && (groups[i][0] === 40 || groups[i][0] === 50 || groups[i][0] === 51)){
+                if (groups[i][0] === 40) radius = parseFloat(groups[i][1])||0;
+                else if (groups[i][0] === 50) startAng = parseFloat(groups[i][1])||0;
+                else if (groups[i][0] === 51) endAng = parseFloat(groups[i][1])||360;
+                i++;
+              }
+              if (radius > 0){
+                const ring = [];
+                const steps = 32;
+                const dAng = ((endAng - startAng) * Math.PI / 180) / steps;
+                const baseAng = startAng * Math.PI / 180;
+                for (let s = 0; s <= steps; s++){
+                  const ang = baseAng + dAng * s;
+                  ring.push([cx + radius * Math.cos(ang), cy + radius * Math.sin(ang)]);
+                }
+                rings.push(ring);
+              }
+              // 跳过 circle boundary 后可能残留的额外 group
+              while (i < groups.length && groups[i][0] !== 92 && groups[i][0] !== 91 && groups[i][0] !== 100 && groups[i][0] !== 0) i++;
+            } else if (groups[i] && groups[i][0] === 93){
+              // polyline 顶点格式（不管 btype 是几，只要有 93 就是 polyline 顶点数据）
+              const vertCount = parseInt(groups[i][1], 10); i++;
+              const ring = [];
+              for (let v = 0; v < vertCount && i < groups.length; v++){
+                if (groups[i][0] !== 10) break;
+                const x = parseFloat(groups[i][1])||0;
+                const y = (groups[i+1] && groups[i+1][0] === 20) ? parseFloat(groups[i+1][1])||0 : 0;
+                ring.push([x, y]);
+                i += 2;
+                // 10/20 后面可能紧跟 42 凸度值；必须跳过，否则会中断后续顶点解析
+                if (groups[i] && groups[i][0] === 42) i++;
+              }
+              if (ring.length >= 3){
+                if (closed) ring.push(ring[0].slice());
+                rings.push(ring);
+              }
+              // 关键！跳过 polyline 顶点后可能残留的额外 group（如 ellipse data 11/21/40/50/51）
+              // 否则 i 会卡在 11 上，下一个 ring 的 92 找不到
+              while (i < groups.length && groups[i][0] !== 92 && groups[i][0] !== 91 && groups[i][0] !== 100 && groups[i][0] !== 0) i++;
+            } else {
+              // 真 ellipse / spline — 跳过当前 boundary path，找下一个 92
+              let skip = 0;
+              while (i + skip < groups.length){
+                const cc = groups[i + skip][0];
+                if (cc === 91 || cc === 92 || cc === 100 || cc === 0) break;
+                skip++;
+                if (skip > 500) break;
+              }
+              i += skip;
             }
           }
         } else i++;
       }
       if (rings.length > 0){
-        d.pts = rings[0];                     // 主外轮廓
-        d.rings = rings;                      // 所有环（含孔）
+        d.pts = rings[0];
+        d.rings = rings;
         d.hatch = true;
+        d.hatchSolid = solidFill;
+        d.hatchPattern = patternName;
       } else {
-        d.pts = null;   // 没解析出来，跳过
+        d.pts = null;
       }
       break;
     }
@@ -935,7 +1104,7 @@ function makeDrawable(ent, layer, model){
         // 仅 AcDbAlignedDimension → 真·对齐标注，尺寸线沿 p13→p14。
         isRotated: subcls.includes('AcDbRotatedDimension'),
         isAligned: subcls.includes('AcDbAlignedDimension'),
-        txtH: (model && model.dimtxt) ? model.dimtxt : 2.5, // 标注文字世界高度，随缩放
+        txtH: (model.dimtxt || 2.5) * (model.dimscale || 1), // 标注文字世界高度 = DIMTXT × DIMSCALE
         p10:[getG(ent,10)||0,getG(ent,20)||0],  // 尺寸线点 / 直径端点1 / 半径圆上点
         p11:[getG(ent,11),getG(ent,21)],        // 文字中点（可能为 undefined）
         p13:[getG(ent,13)||0,getG(ent,23)||0],  // 延伸线1原点
@@ -961,7 +1130,9 @@ function makeDrawable(ent, layer, model){
       if (!lead && cells.length && cells[0].length<=2 && !/\d/.test(cells[0])){
         symRaw=cells[0]; cells=cells.slice(1);   // 兜底：符号与值同格时的纯字母首格
       }
-      d.fcf = { sym: symRaw? gdtSymbol(symRaw):'', cells };
+      d.fcf = { sym: symRaw? gdtSymbol(symRaw):'', symCode: symRaw || '', cells };
+      d.fcf.lineColor = resolveDimStyleColor(model, ent, 176, null);
+      d.fcf.textColor = resolveDimStyleColor(model, ent, 178, null);
       d.pts=[[getG(ent,10)||0, getG(ent,20)||0]];   // 框格插入点（引线终点）
       // 延伸方向来自 11/21（方向向量）；个别转换器只写 50 旋转角，用三角函数兜底
       let vx=getG(ent,11), vy=getG(ent,21);
@@ -970,7 +1141,11 @@ function makeDrawable(ent, layer, model){
         vx=Math.cos(rot); vy=Math.sin(rot);
       }
       d.dir=[vx==null?1:vx, vy==null?0:vy]; // 延伸方向（非定位点！）
-      d.height=getG(ent,40)|| (model && model.dimtxt) || 2.5;
+      // TOLERANCE 实体的 group 40 已经是最终世界高度（CAD 保存时已乘 DIMSCALE）
+      // 只有实体没写时，才 fallback 到 DIMSTYLE.DIMTXT × DIMSCALE
+      const _fcfEntH = parseFloat(getG(ent, 40)) || 0;
+      const _ds = model.dimscale || 1;
+      d.height = _fcfEntH > 0 ? _fcfEntH : ((model.dimtxt || 2.5) * _ds);
       d.text=[d.fcf.sym].concat(cells).filter(Boolean).join(' ');
       break;
     }
@@ -1227,6 +1402,302 @@ function drawGlyphClusters(){
 
 // rAF 合帧：同一帧内多次 render() 只真正绘制一次，避免 mousemove 风暴下重复全图绘制
 let _rafPending=false;
+// Shift+D 内建诊断：HATCH 边界 + 真彩色 + 图层 + 视图识别
+function showDiagnostic(){
+  const m = state.model;
+  if (!m){ alert('还没有加载图纸'); return; }
+  const lines = [];
+  const add = (s) => lines.push(s);
+
+  add('═══════════════════════════════════════');
+  add('  CAD 诊断报告（Shift+D）');
+  add('═══════════════════════════════════════');
+
+  // 1. 视图识别
+  if (window.CADReviewLayout){
+    try {
+      const layout = window.CADReviewLayout.build(m);
+      add('');
+      add('【视图识别】');
+      add('  版本: ' + (layout.version || 'na'));
+      add('  视图数: ' + (layout.views?.length || 0));
+      add('  页面: ' + (layout.page ? layout.page.map(n=>n.toFixed(1)).join(',') : 'null'));
+      (layout.views || []).forEach(v => {
+        add(`    ${v.id}: bbox=[${v.bbox.map(n=>n.toFixed(1)).join(',')}], 几何=${v.geometryCount}, 标注=${v.annotationCount}, 文字=${v.textCount}`);
+      });
+    } catch(e){ add('  视图识别异常: ' + e.message); }
+  }
+
+  // 2. HATCH 诊断
+  add('');
+  add('【HATCH 剖面线】');
+  const hatches = (m.entities || []).filter(e => e.type === 'HATCH');
+  add(`  HATCH 实体数: ${hatches.length}`);
+  hatches.forEach((h, i) => {
+    const g = h.groups || [];
+    const codes = g.map(x=>x[0]).join(',');
+    const ring91 = g.find(x=>x[0]===91)?.[1] || '?';
+    const btypes = [];
+    for (let j=0;j<g.length;j++) if (g[j][0]===92) btypes.push(g[j][1]);
+    const has330 = g.some(x=>x[0]===330);
+    const groupSample = g.slice(0, 20).map(x=>x[0]).join(',');
+    add(`  #${i}: rings=${ring91}, boundaryTypes=[${btypes.join(',')}], hasRef(330)=${has330}`);
+    add(`    codes(前20): ${groupSample}`);
+    add(`    hasInlineBoundary(92+93+10)? ${g.some(x=>x[0]===92) && g.some(x=>x[0]===10) ? 'YES' : 'NO'}`);
+    // 检查 makeDrawable 是否能解析
+    try {
+      // 手动跑 makeDrawable 逻辑
+      let rings = []; let idx = 1;
+      while (idx < g.length){
+        const [cc, vv] = g[idx];
+        if (cc === 91){
+          const ringCount = parseInt(vv,10); idx++;
+          for (let r=0; r<ringCount && idx<g.length; r++){
+            let btype = 1;
+            while (idx<g.length && g[idx][0]!==92 && g[idx][0]!==91 && g[idx][0]!==100 && g[idx][0]!==0) idx++;
+            if (g[idx] && g[idx][0]===92){ btype = parseInt(g[idx][1],10)||1; idx++; }
+            if (g[idx] && g[idx][0]===72) idx++;
+            if (g[idx] && g[idx][0]===73) idx++;
+            // 和主解析一致：用后续 group code 判断，不依赖 btype
+            const nextC = g[idx] ? g[idx][0] : -1;
+            if (nextC === 10 && btype === 2){
+              // circle
+              const cx = parseFloat(g[idx][1])||0, cy = parseFloat(g[idx+1]?.[1])||0; idx+=2;
+              let rad=0;
+              while (g[idx] && (g[idx][0]===40||g[idx][0]===50||g[idx][0]===51)){
+                if (g[idx][0]===40) rad = parseFloat(g[idx][1])||0;
+                idx++;
+              }
+              if (rad>0){
+                const ring=[];
+                for (let s=0;s<=32;s++){
+                  const ang = s/32*Math.PI*2;
+                  ring.push([cx+rad*Math.cos(ang), cy+rad*Math.sin(ang)]);
+                }
+                rings.push(ring);
+              }
+              while (idx<g.length && g[idx][0]!==92 && g[idx][0]!==91 && g[idx][0]!==100 && g[idx][0]!==0) idx++;
+            } else if (g[idx] && g[idx][0]===93){
+              // polyline 顶点格式（不管 btype 是几）
+              const vc = parseInt(g[idx][1],10); idx++;
+              const ring = [];
+              for (let v=0; v<vc && idx<g.length; v++){
+                if (g[idx][0]!==10) break;
+                ring.push([parseFloat(g[idx][1])||0, parseFloat(g[idx+1]?.[1])||0]);
+                idx += 2;
+                if (g[idx] && g[idx][0]===42) idx++;
+              }
+              if (ring.length>=3) rings.push(ring);
+              while (idx<g.length && g[idx][0]!==92 && g[idx][0]!==91 && g[idx][0]!==100 && g[idx][0]!==0) idx++;
+            } else {
+              let skip=0;
+              while (idx+skip<g.length){
+                const c=g[idx+skip][0];
+                if (c===91||c===92||c===100||c===0) break;
+                skip++; if (skip>500) break;
+              }
+              idx += skip;
+            }
+          }
+        } else idx++;
+      }
+      add(`    解析结果: rings.length=${rings.length} ${rings.length>0?'✅ 可渲染':'❌ 无环'}`);
+      // HATCH 详细 trace：逐环打印 btype/isPolyFmt/找到 93/顶点数
+      add(`    --- 详细 trace (groups.length=${g.length}) ---`);
+      let tIdx = 1;
+      while (tIdx < g.length){
+        const [cc, vv] = g[tIdx];
+        if (cc === 91){
+          const rc = parseInt(vv,10); tIdx++;
+          for (let tr=0; tr<rc && tIdx<g.length; tr++){
+            const btypeHere = g[tIdx]?.[0]===92 ? parseInt(g[tIdx][1],10)||1 : 1;
+            const foundBtype = g[tIdx]?.[0]===92;
+            tIdx += foundBtype ? 1 : 0;
+            const has72 = g[tIdx]?.[0]===72;
+            if (has72) tIdx++;
+            const has73 = g[tIdx]?.[0]===73;
+            if (has73) tIdx++;
+            const isPF = (btypeHere !== 2 && btypeHere !== 3 && btypeHere !== 4);
+            const has93 = g[tIdx]?.[0]===93;
+            let vc = 0;
+            if (has93){ vc = parseInt(g[tIdx][1],10); tIdx++; tIdx += vc*2; }
+            add(`    ring#${tr}: btype=${btypeHere}(foundBtype=${foundBtype}) isPolyFmt=${isPF} has93=${has93} verts=${vc} nextCode=${g[tIdx]?.[0]||'end'}`);
+            if (!foundBtype) break;
+          }
+        } else tIdx++;
+      }
+    } catch(e){ add(`    解析异常: ${e.message}`); }
+  });
+
+  // 3. 真彩色诊断
+  add('');
+  add('【真彩色（group 420）】');
+  const ents = m.entities || [];
+  const has420 = ents.filter(e => (e.groups||[]).some(g=>g[0]===420));
+  const has62 = ents.filter(e => (e.groups||[]).some(g=>g[0]===62));
+  add(`  总实体: ${ents.length}`);
+  add(`  有 group 420 真彩色: ${has420.length}`);
+  add(`  有 group 62 ACI: ${has62.length}`);
+  // 按类型分组
+  const byType = {};
+  has420.forEach(e => {
+    const t = e.type;
+    if (!byType[t]) byType[t] = [];
+    if (byType[t].length < 3){
+      const c420 = e.groups.find(g=>g[0]===420)[1];
+      const v = parseInt(c420,10);
+      const r=v&0xff, gg=(v>>8)&0xff, b=(v>>16)&0xff;
+      const layer = e.groups.find(g=>g[0]===8)?.[1]||'?';
+      byType[t].push(`#${c420}→#${[r,gg,b].map(x=>x.toString(16).padStart(2,'0')).join('')} layer="${layer}"`);
+    }
+  });
+  for (const [t, samples] of Object.entries(byType)){
+    add(`  ${t} (${has420.filter(e=>e.type===t).length}):`);
+    samples.forEach(s => add(`    ${s}`));
+  }
+
+  // 4. 图层真彩色
+  add('');
+  add('【图层】');
+  for (const [name, L] of Object.entries(m.layers || {})){
+    const tc = L.trueColor != null ? parseInt(L.trueColor,10) : null;
+    if (tc != null){
+      const r=tc&0xff, g=(tc>>8)&0xff, b=(tc>>16)&0xff;
+      add(`  ${name}: ACI=${L.color}, trueColor=420#${L.trueColor}→rgb(${r},${g},${b})`);
+    } else if (L.color != null){
+      add(`  ${name}: ACI=${L.color}`);
+    }
+  }
+
+  // 5. 全局颜色计算测试
+  add('');
+  add('【颜色抽样测试】前 100 个实体的 entColor()');
+  let ok420=0, ok62=0, fail=0;
+  for (const e of ents.slice(0,200)){
+    try {
+      const c = entColor(m, e);
+      if (!c){ fail++; continue; }
+      if ((e.groups||[]).some(g=>g[0]===420)) ok420++;
+      else ok62++;
+    } catch(ex){ fail++; }
+  }
+  add(`  group420 实体拿到颜色: ${ok420}`);
+  add(`  group62/层继承 实体拿到颜色: ${ok62}`);
+  add(`  失败/返回null: ${fail}`);
+
+  // 6. DIMSTYLE 关键参数（诊断世界高度计算是否正确）
+  add('');
+  add('【DIMSTYLE / 渲染尺寸关键值】');
+  add(`  model.dimtxt=${m.dimtxt} dimasz=${m.dimasz} dimscale=${m.dimscale} dimmtxt=${m.dimmtxt}`);
+  add(`  header.$DIMTXT=${m.header['$DIMTXT']} $DIMASZ=${m.header['$DIMASZ']} $DIMSCALE=${m.header['$DIMSCALE']} $LTSCALE=${m.header['$LTSCALE']}`);
+  if (m.dimstyles){
+    for (const [k, v] of Object.entries(m.dimstyles)){
+      add(`  DIMSTYLE "${k}": dimtxt=${v.dimtxt} dimasz=${v.dimasz} dimscale=${v.dimscale} dimmtxt=${v.dimmtxt}`);
+    }
+  }
+  // 快速 sanity check：DIMTXT(图纸)×DIMSCALE 应该 ≈ TOLERANCE group 40 的典型值
+  const _ts = m.dimscale || 1, _tt = m.dimtxt || 2.5;
+  add(`  → 预期 TOLERANCE 世界高度 ≈ DIMTXT×DIMSCALE = ${_tt}×${_ts} = ${(_tt*_ts).toFixed(3)}`);
+
+  // 7. TOLERANCE / DIMENSION（形位公差标注）颜色详细分析
+  add('');
+  add('【形位公差/标注 颜色分析】');
+  const tolEnts = ents.filter(e => e.type === 'TOLERANCE');
+  const dimEnts = ents.filter(e => e.type === 'DIMENSION');
+  add(`  TOLERANCE 实体数: ${tolEnts.length}`);
+  add(`  DIMENSION 实体数: ${dimEnts.length}`);
+  tolEnts.slice(0, 5).forEach((e,i) => {
+    const g62 = (e.groups||[]).find(g=>g[0]===62)?.[1];
+    const g420 = (e.groups||[]).find(g=>g[0]===420)?.[1];
+    const ly = getG(e, 8);
+    const c = entColor(m, e);
+    // TOLERANCE 关键 group（AutoCAD TOLERANCE entity spec）
+    const g40_h = parseFloat(getG(e, 40)) || 0;     // 实体声明的框格高度
+    const g10_x = parseFloat(getG(e, 10)) || 0;     // 插入点 X
+    const g11_x = parseFloat(getG(e, 11)) || 0;     // 方向向量 X
+    const g21_y = parseFloat(getG(e, 21)) || 0;      // 方向向量 Y
+    const g50_r = parseFloat(getG(e, 50)) || 0;     // 旋转角（兜底用）
+    const g71 = parseInt(getG(e, 71)) || 0;          // 符号代码 (1=position ⊕, 2=concentricity ◎, ...)
+    const g72 = parseInt(getG(e, 72)) || 0;          // 后续格模式
+    const text = getG(e, 1) || '';                   // 框格文字（MTEXT 格式）
+    const dimtxt = m.dimtxt, dimscale = m.dimscale;
+    // 模拟我们的 d.height 计算
+    const hCalc = Math.max(2.5, g40_h, (dimtxt||0) * (dimscale||1));
+    add(`  TOL#${i}: layer="${ly}" color=${c||'null'}`);
+    add(`     关键 group: h=40:${g40_h} pos=10:(${g10_x.toFixed(1)}) dir=11/21:(${g11_x},${g21_y}) rot=50:${g50_r} sym=71:${g71} pat=72:${g72}`);
+    add(`     原始文字: "${text}"`);
+    add(`     model: dimtxt=${dimtxt} dimscale=${dimscale}`);
+    add(`     → 最终 d.height=${hCalc.toFixed(3)}px  框高 fh≈${(hCalc*2.35).toFixed(3)}px @scale=1.0`);
+  });
+  // DIMENSION 里的匿名块子实体颜色
+  add('  --- DIMENSION 匿名块子实体颜色 ---');
+  dimEnts.slice(0, 3).forEach((de, i) => {
+    const blkName = getG(de, 2);
+    const blk = m.blocks?.[blkName];
+    const ly = getG(de, 8);
+    add(`  DIM#${i}: layer="${ly}" blk="${blkName}" blkEnts=${blk?.length || 0}`);
+    if (blk){
+      let hasNonDim = false;
+      for (const be of blk){
+        if (be.type === 'TOLERANCE' || be.type === 'TEXT' || be.type === 'MTEXT' || be.type === 'LINE' || be.type === 'SOLID'){
+          const bg62 = getG(be, 62);
+          const bg420 = getG(be, 420);
+          const bly = getG(be, 8);
+          add(`    BLOCK ${be.type}: layer="${bly}" g62=${bg62} g420=${bg420} → 颜色=${entColor(m,be)}`);
+          if (be.type === 'TOLERANCE' || be.type === 'TEXT') hasNonDim = true;
+          if (hasNonDim) break;
+        }
+      }
+    }
+  });
+  // INSERT 块引用子实体颜色分析
+  add('  --- INSERT 块引用子实体颜色（前 3 个）---');
+  const insEnts = ents.filter(e => e.type === 'INSERT' && getG(e,2) && getG(e,2)[0] !== '*');
+  insEnts.slice(0, 3).forEach((ie, i) => {
+    const bname = getG(ie, 2);
+    const blk = m.blocks?.[bname];
+    const layer = getG(ie, 8);
+    const myColor = entColor(m, ie);
+    add(`  INS#${i}: blk="${bname}" layer="${layer}" 自身颜色=${myColor}`);
+    if (blk){
+      for (const be of blk.slice(0, 4)){
+        if (!be || !be.type) continue;
+        const bg62 = getG(be, 62);
+        const bly = getG(be, 8);
+        const bc = entColor(m, be);
+        add(`    SUB ${be.type}: layer="${bly}" g62=${bg62} → 颜色=${bc}`);
+      }
+    }
+  });
+  // 7. drawables 实际渲染颜色抽样（TOLERANCE/DIMENSION/HATCH）
+  add('');
+  add('【drawables 实际渲染抽样】');
+  const drawTol = state.drawables.filter(d => d.fcf);
+  const drawHatch = state.drawables.filter(d => d.hatch);
+  const drawDim = state.drawables.filter(d => d.sub || d.dim);
+  add(`  可渲染 TOLERANCE 框格: ${drawTol.length}`);
+  add(`  可渲染 HATCH: ${drawHatch.length}  rings合计=${drawHatch.reduce((s,d)=>s+(d.rings?.length||0),0)}`);
+  add(`  可渲染 DIMENSION: ${drawDim.length}`);
+  drawTol.slice(0, 3).forEach((d,i) => {
+    const col = d.source ? entColor(m, d.source) : null;
+    add(`  TOLdraw#${i}: sourceLayer="${d.layer}" → 颜色=${col||'#cccccc'}`);
+  });
+  drawHatch.forEach((d,i) => {
+    const col = d.source ? entColor(m, d.source) : null;
+    add(`  HATCHdraw#${i}: rings=${d.rings?.length||0} pts数=${d.pts?.length||0} → 边框颜色=${col||'#cccccc'} 填充=rgba(128,128,128,0.22)`);
+  });
+
+  // 弹窗
+  const txt = lines.join('\n');
+  const w = window.open('', 'CADDiagnostic', 'width=720,height=560');
+  if (!w){
+    alert('诊断窗口被浏览器拦截了——请允许弹窗，或直接看 Console。\n\n' + txt.slice(0,2000));
+    console.log('CAD DIAGNOSTIC:\n' + txt);
+    return;
+  }
+  w.document.write(`<pre style="font-family:Consolas,monospace;font-size:11px;padding:8px;margin:0;background:#1e1e1e;color:#e0e0e0;white-space:pre-wrap">${txt.replace(/[<>&]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[c])}</pre>`);
+}
+
 function render(){
   if (_rafPending) return;
   _rafPending=true;
@@ -1249,7 +1720,7 @@ function renderNow(){
   }
   // 选中高亮（支持多选）
   for (const ent of state.selection){
-    const sel = state.drawables.find(x=>x.source===ent);
+    const sel = findDrawableForEntity(ent);
     if (sel) drawHighlight(sel);
   }
   // 框选矩形预览
@@ -1298,6 +1769,83 @@ function renderNow(){
     }
   }
 }
+function drawGdtVector(code, cx, cy, size, color){
+  const s = Math.max(4, size || 8);
+  const half = s * 0.5;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1, s * 0.09);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const line = (x1,y1,x2,y2) => { ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); };
+  const circle = r => { ctx.beginPath(); ctx.arc(0,0,r,0,Math.PI*2); ctx.stroke(); };
+  switch (String(code || '').toLowerCase()){
+    case 'j':
+      circle(s * 0.24);
+      line(-half,0,half,0); line(0,-half,0,half);
+      break;
+    case 'n':
+      circle(s * 0.25); line(-s*0.18,-s*0.18,s*0.18,s*0.18);
+      break;
+    case 'f':
+      line(-s*0.30,-s*0.34,s*0.12,s*0.34);
+      line(s*0.08,-s*0.34,s*0.50,s*0.34);
+      break;
+    case 'b':
+      line(0,-s*0.36,0,s*0.28); line(-s*0.36,s*0.28,s*0.36,s*0.28);
+      break;
+    case 'a':
+      line(-s*0.38,s*0.30,s*0.38,s*0.30); line(-s*0.38,s*0.30,s*0.30,-s*0.32);
+      break;
+    case 'r':
+      circle(s*0.34); circle(s*0.16);
+      break;
+    case 'i':
+      line(-s*0.34,-s*0.24,s*0.34,-s*0.24);
+      line(-s*0.34,s*0.24,s*0.34,s*0.24);
+      line(0,-s*0.38,0,s*0.38);
+      break;
+    case 'c':
+      ctx.beginPath();
+      ctx.moveTo(-s*0.34,s*0.25); ctx.lineTo(-s*0.12,-s*0.25);
+      ctx.lineTo(s*0.34,-s*0.25); ctx.lineTo(s*0.12,s*0.25);
+      ctx.closePath(); ctx.stroke();
+      break;
+    case 'e':
+      circle(s*0.30);
+      break;
+    case 'u':
+      line(-s*0.38,0,s*0.38,0);
+      break;
+    case 'd':
+    case 'k':
+      ctx.beginPath(); ctx.arc(0,s*0.18,s*0.34,Math.PI*1.05,Math.PI*1.95); ctx.stroke();
+      break;
+    case 'h':
+      line(-s*0.32,s*0.32,s*0.30,-s*0.28);
+      ctx.beginPath(); ctx.arc(s*0.30,-s*0.28,s*0.17,Math.PI*0.15,Math.PI*1.45); ctx.stroke();
+      break;
+    case 't':
+      line(-s*0.34,s*0.32,s*0.04,-s*0.22); line(-s*0.05,s*0.32,s*0.33,-s*0.22);
+      break;
+    case 'm': case 'l': case 's': case 'p': {
+      const txt = String(code || '').toUpperCase();
+      circle(s*0.36);
+      ctx.font = (s*0.52) + 'px "Segoe UI Symbol","Microsoft YaHei",sans-serif';
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(txt,0,s*0.03);
+      break;
+    }
+    default:
+      ctx.font = (s*0.68) + 'px "Segoe UI Symbol","Microsoft YaHei",sans-serif';
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(gdtSymbol(code),0,s*0.03);
+  }
+  ctx.restore();
+}
+
 function drawDrawable(d, color, _sel){
   // 标注块展开：逐个子图元按「自己的颜色/线型/图层」绘制，完整还原原图观感
   if (d.sub){
@@ -1333,22 +1881,59 @@ function drawDrawable(d, color, _sel){
       const a=d.pts[0], b=d.pts[1];
       const ang=-Math.atan2(b[1]-a[1], b[0]-a[0]);   // 屏幕角（y 翻转取负）
       const pa=W2S(a[0],a[1]);
-      drawArrow(pa[0],pa[1], ang, color, 9);
+      const _asz = Math.max(4, (state.model?.dimasz || 2.5) * state.view.scale * 0.5);
+      drawArrow(pa[0],pa[1], ang, color, _asz);
     }
   } else if (d.hatch && d.rings && d.rings.length){
-    // HATCH 剖面线：画所有环 evenodd 填充（外轮廓 + 孔）
-    ctx.setLineDash([]);   // 剖面线不要虚线
-    ctx.beginPath();
-    for (const ring of d.rings){
-      const p0 = W2S(ring[0][0], ring[0][1]);
-      ctx.moveTo(p0[0], p0[1]);
-      for (let i = 1; i < ring.length; i++){
-        const p = W2S(ring[i][0], ring[i][1]); ctx.lineTo(p[0], p[1]);
-      }
+    // HATCH：浅底色 + 45° 剖面线，确保暗色背景下也能清晰识别
+    ctx.setLineDash([]);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const ring of d.rings) for (const pt of ring){
+      x0 = Math.min(x0, pt[0]); y0 = Math.min(y0, pt[1]);
+      x1 = Math.max(x1, pt[0]); y1 = Math.max(y1, pt[1]);
     }
-    ctx.fillStyle = 'rgba(128,128,128,0.22)';   // 浅灰半透明（不遮挡线框）
-    ctx.fill('evenodd');
-    ctx.strokeStyle = color; ctx.lineWidth = 0.6;   // 剖面线边框（细线）
+    if (![x0,y0,x1,y1].every(Number.isFinite)) return;
+    const s0 = W2S(x0, y1), s1 = W2S(x1, y0);
+    const addRingsPath = () => {
+      ctx.beginPath();
+      for (const ring of d.rings){
+        if (!ring || !ring.length) continue;
+        const p0 = W2S(ring[0][0], ring[0][1]);
+        ctx.moveTo(p0[0], p0[1]);
+        for (let i = 1; i < ring.length; i++){
+          const p = W2S(ring[i][0], ring[i][1]);
+          ctx.lineTo(p[0], p[1]);
+        }
+        ctx.closePath();
+      }
+    };
+    addRingsPath();
+    if (d.hatchSolid){
+      ctx.globalAlpha = 0.82;
+      ctx.fillStyle = color;
+      ctx.fill('evenodd');
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.fillStyle = 'rgba(128,128,128,0.10)';
+      ctx.fill('evenodd');
+      ctx.save();
+      ctx.clip('evenodd');
+      const left = Math.min(s0[0], s1[0]), right = Math.max(s0[0], s1[0]);
+      const top = Math.min(s0[1], s1[1]), bottom = Math.max(s0[1], s1[1]);
+      const step = 7;
+      ctx.beginPath();
+      for (let x = left - (bottom-top); x <= right + (bottom-top); x += step){
+        ctx.moveTo(x, bottom);
+        ctx.lineTo(x + (bottom-top), top);
+      }
+      ctx.strokeStyle = 'rgba(180,190,205,0.62)';
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+      ctx.restore();
+    }
+    addRingsPath();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 0.7;
     ctx.stroke();
   } else if (d.type==='LWPOLYLINE' && d.pts && d.pts.length){
     ctx.beginPath();
@@ -1360,12 +1945,16 @@ function drawDrawable(d, color, _sel){
     const p=W2S(d.pts[0][0],d.pts[0][1]);
     ctx.beginPath(); ctx.arc(p[0],p[1],3,0,Math.PI*2); ctx.fill();
   } else if (d.fcf && d.pts && d.pts.length){
-    // 形位公差框格：首格符号 + 若干内容格，从插入点沿延伸方向排布。
-    // 11/21 是方向向量（不是定位点）：原图竖向放置的框格必须整框旋转绘制，
-    // 否则会被拉成横向（此前只取了 ddx 的左右方向，忽略了 ddy）。
+    // 形位公差框格（Feature Control Frame）—— 严格按 AutoCAD 标准绘制
+    // 参考 CADCraft bracket 渲染：每格是正方形（宽=高=fh），首格 GDT 符号居中，
+    // 后续数值/基准字母独立一格，每格有清晰竖线分隔。
     const hW=d.height||2.5;
     const px=Math.max(0.5, hW*state.view.scale);
-    const fh=px*1.6;                       // 框高（屏幕 px）
+    const fh=px*2.35;                       // 框高 ≈ 2.35 × 字高（AutoCAD 标准：0.75+1+0.75 三部分）
+    const cellW=fh;                         // 每格 = 正方形
+    const fcfLineColor = d.fcf.lineColor || color;
+    const fcfTextColor = d.fcf.textColor || color;
+    ctx.strokeStyle = fcfLineColor; ctx.lineWidth = Math.max(1.2, px*0.08);
     ctx.setLineDash([]);
     ctx.font=`${px}px "Microsoft YaHei",sans-serif`;
     ctx.textAlign='center'; ctx.textBaseline='middle';
@@ -1374,26 +1963,29 @@ function drawDrawable(d, color, _sel){
     if (d.dir){ const L=Math.hypot(d.dir[0],d.dir[1])||1; ddx=d.dir[0]/L; ddy=-d.dir[1]/L; } // 屏幕 y 翻转
     const ang=Math.atan2(ddy,ddx);
     const cells=[d.fcf.sym, ...d.fcf.cells];
-    const widths=cells.map((c,i)=>{
-      if (i===0) return fh*(c?0.95:0.5);   // 符号格
-      return Math.max(fh*0.5, ctx.measureText(c||'').width + fh*0.35);
-    });
-    const total=widths.reduce((a,b)=>a+b,0);
-    const top=-fh/2;
+    const n=cells.length;
+    const total=cellW*n;
     ctx.save();
     ctx.translate(start[0], start[1]);
-    ctx.rotate(ang);                       // 整框（含文字）随方向向量旋转
-    ctx.strokeRect(0, top, total, fh);
-    let acc=0;
-    for (let i=0;i<widths.length-1;i++){
-      acc+=widths[i];
-      ctx.beginPath(); ctx.moveTo(acc, top); ctx.lineTo(acc, top+fh); ctx.stroke();
+    ctx.rotate(ang);
+    // 外框（插入点在首格左边缘，框格沿方向向量延伸）
+    ctx.strokeRect(0, -fh/2, total, fh);
+    // 内部分隔竖线（每格之间）
+    for (let i=1; i<n; i++){
+      const x = cellW*i;
+      ctx.beginPath(); ctx.moveTo(x, -fh/2); ctx.lineTo(x, fh/2); ctx.stroke();
     }
-    acc=0;
-    for (let i=0;i<cells.length;i++){
-      const c=cells[i];
-      if (c) ctx.fillText(c, acc+widths[i]/2, fh*0.05);
-      acc+=widths[i];
+    // 每格内容
+    for (let i=0; i<n; i++){
+      const cx = cellW*i + cellW/2;   // 每格中心 x（0=首格中心, cellW=第二格中心）
+      const cy = 0;                     // 整框中心 y
+      const c = cells[i];
+      if (i === 0 && d.fcf.symCode){
+        drawGdtVector(d.fcf.symCode, cx, cy, px*0.95, fcfTextColor);
+      } else if (c){
+        ctx.fillStyle = fcfTextColor;
+        ctx.fillText(c, cx, cy);
+      }
     }
     ctx.restore();
   } else if (d.text!=null && d.pts && d.pts.length){
@@ -1410,9 +2002,10 @@ function drawDrawable(d, color, _sel){
     ctx.textAlign=align; ctx.textBaseline=base;
     const lh=txtPx*1.1;
     if (d.runs && d.runs.length){
-      // 堆叠公差渲染：普通段按主字号行内排布；stack 段画上下两行小字（0.62×），
-      // 整体锚点与单行文本一致（top/middle/bottom/基线）
-      const ssz=txtPx*0.62;
+      // 堆叠公差渲染：普通段按主字号行内排布；stack 段画上下两行小字，
+      // 小字比例用 DIMTFAC (model.dimmtxt)，AutoCAD 默认 0.625
+      const _tfac = (state.model && state.model.dimmtxt && state.model.dimmtxt > 0) ? state.model.dimmtxt : 0.625;
+      const ssz=txtPx*_tfac;
       const mainFont=`${txtPx}px "Microsoft YaHei",sans-serif`;
       const smallFont=`${ssz}px "Microsoft YaHei",sans-serif`;
       ctx.textAlign='left'; ctx.textBaseline='alphabetic';
@@ -1435,8 +2028,10 @@ function drawDrawable(d, color, _sel){
           ctx.font=smallFont;
           const up=(r.stack[0]||''), dn=(r.stack[1]||'');
           const cx0=x;
-          if (up) ctx.fillText(up, cx0, baseY - txtPx*0.33);
-          if (dn) ctx.fillText(dn, cx0, baseY + txtPx*0.32);
+          // 上下偏移也按小字比例：小字行间距 = ssz * 1.0
+          const _halfGap = ssz * 0.55;  // AutoCAD 默认公差间约 1×小字行高
+          if (up) ctx.fillText(up, cx0, baseY - _halfGap);
+          if (dn) ctx.fillText(dn, cx0, baseY + _halfGap);
           x+=widths[i]+txtPx*0.08;
         }
       }
@@ -1493,9 +2088,12 @@ function drawDimension(d, color){
   ctx.setLineDash([]);
   ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=1.2;
   // 标注文字/箭头尺寸随视图缩放（世界高度 × scale）；箭头长取图纸 DIMASZ
-  const dwH = (m.txtH && m.txtH>0) ? m.txtH : (state.model.dimtxt || 2.5);
+  const dwH = (m.txtH && m.txtH>0) ? m.txtH : ((state.model.dimtxt || 2.5) * (state.model.dimscale || 1));
   const dpx = Math.max(0.5, dwH * state.view.scale);
-  const asz = Math.max(3, Math.min(100, (state.model.dimasz||2.5) * state.view.scale));
+  // DIMASZ × DIMSCALE 得到最终箭头世界长度
+  const _ds = state.model.dimscale || 1;
+  const _aszWorld = ((state.model.dimasz || 2.5) * _ds);
+  const asz = Math.max(3, Math.min(100, _aszWorld * state.view.scale));
   const dt = m.dimtype;
   // 角度标注（dt=2 三点角度 / dt=5 两点角度）：几何布局各家不一，参数化推导风险高，
   // 这里只落文字与引线（绝不画错方向的弧）；有匿名块时早已走块渲染，不会到这里。
@@ -2215,7 +2813,7 @@ function clearProp(){
 }
 // 单选某个 drawable
 function selectEntity(d){
-  state.selected = d ? d.source : null;
+  state.selected = selectTarget(d);
   state.selection = state.selected ? [state.selected] : [];
   if (!d){ clearProp(); state.selGrips=null; return; }
   state.selGrips = computeGrips(d);
@@ -2484,7 +3082,7 @@ function startArray(){
     if (hint){ hint.textContent='▦ 列阵：请先选中对象（单击 / 框选 / Shift+点击 多选）'; hint.style.display='block'; }
     return;
   }
-  const draws=state.selection.map(e=>state.drawables.find(d=>d.source===e)).filter(Boolean);
+  const draws=state.selection.map(e=>findDrawableForEntity(e)).filter(Boolean);
   const bb=bboxOfDraws(draws);
   const w=Math.max(bb[2]-bb[0], 5), hh=Math.max(bb[3]-bb[1], 5);
   showModal('▦ 列阵（矩形阵列）',
@@ -2972,8 +3570,11 @@ function extLineGroups(p, A, layer, txtH){
   const exo=Math.min(txtH*0.64, L*0.3), exe=txtH*0.4;
   return lineGroups([p[0]+dx/L*exo, p[1]+dy/L*exo], [A[0]+dx/L*exe, A[1]+dy/L*exe], layer);
 }
-// 箭头长度 = DIMASZ（缺省同文字高）
-function dimAsz(txtH){ return (state.model && state.model.dimasz) || txtH || 2.5; }
+// 箭头长度 = DIMASZ × DIMSCALE（缺省同文字高）
+function dimAsz(txtH){
+  const _ds = state.model.dimscale || 1;
+  return ((state.model && state.model.dimasz) || txtH || 2.5) * _ds;
+}
 
 function addDim(p1,p2,p3){
   const dx=p2[0]-p1[0], dy=p2[1]-p1[1];
@@ -2985,7 +3586,8 @@ function addDim(p1,p2,p3){
   const B=[p2[0]+n[0]*off, p2[1]+n[1]*off];
   const mid=[(A[0]+B[0])/2, (A[1]+B[1])/2];
   const ang=Math.atan2(dir[1], dir[0]);                   // 尺寸线世界角
-  const txtH=(state.model && state.model.dimtxt)? state.model.dimtxt : 2.5;
+  const _ds = state.model.dimscale || 1;
+  const txtH=(state.model && state.model.dimtxt)? (state.model.dimtxt * _ds) : 2.5;
   const s=dimAsz(txtH);
   const rotDeg=ang*180/Math.PI;
   const tp=dimTextPos(mid, rotDeg, txtH);
@@ -3329,13 +3931,14 @@ cv.addEventListener('pointerdown',e=>{
   if (state.tool==='matchProp'){
     const hit=hitTest(wx,wy);
     if (hit){
+      const hitEnt = selectTarget(hit);
       if (!state.brush.src){
-        state.brush.src=hit.source; selectEntity(hit);
+        state.brush.src=hitEnt; selectEntity(hit);
         setBrushHint('已拾取源：'+hit.type+'　→　点击目标对象应用格式（可连续；Esc 退出）');
-      } else if (hit.source===state.brush.src){
+      } else if (hitEnt===state.brush.src){
         setBrushHint('不能把源刷给自己，点击其他目标对象');
       } else {
-        applyBrush(hit.source);
+        applyBrush(hitEnt);
       }
     } else {
       setBrushHint(state.brush.src ? '未命中实体，源已保留　→　点击目标应用' : '请点击源对象拾取格式');
@@ -3346,7 +3949,8 @@ cv.addEventListener('pointerdown',e=>{
   if (state.tool==='offset'){
     const hit=hitTest(wx,wy);
     if (hit){
-      const i=state.offset.ents.indexOf(hit.source);
+      const hitEnt = selectTarget(hit);
+      const i=state.offset.ents.indexOf(hitEnt);
       if (i>=0){
         if (e.shiftKey){
           state.offset.ents.splice(i,1);
@@ -3355,7 +3959,7 @@ cv.addEventListener('pointerdown',e=>{
         }
         commitOffset(); return;                // 点击已是源的对象=按当前光标位置应用偏移（圆内缩等场景）
       }
-      state.offset.ents.push(hit.source);
+      state.offset.ents.push(hitEnt);
       setOffsetHint('已添加源：'+hit.type+'　→　当前 '+state.offset.ents.length+' 个源；移动鼠标预览（橙色 ghost），点空白/源对象或键入距离后 Enter 应用；Shift+点击源可移除');
       render(); return;
     }
@@ -3396,12 +4000,12 @@ cv.addEventListener('pointerdown',e=>{
   } else {
     if (e.shiftKey){
       // Shift+点击：在选集中切换该实体（增减多选）
-      const src=hit.source; const idx=state.selection.indexOf(src);
+      const src=selectTarget(hit); const idx=state.selection.indexOf(src);
       if (idx>=0){
         state.selection.splice(idx,1);
         state.selected = state.selection.length ? state.selection[state.selection.length-1] : null;
         state.selGrips=null;
-        const d=state.selected ? state.drawables.find(x=>x.source===state.selected) : null;
+        const d=state.selected ? findDrawableForEntity(state.selected) : null;
         if (d) fillProp(d); else clearProp();
       } else {
         state.selection.push(src); state.selected=src; state.selGrips=null; fillProp(hit);
@@ -3485,7 +4089,10 @@ function endPointer(e){
         const list=[];
         for (const d of state.drawables){
           if (state.layerVisible[d.layer]===false) continue;
-          if (entInBox(d,x0,y0,x1,y1)) list.push(d.source);
+          if (entInBox(d,x0,y0,x1,y1)){
+            const tgt = selectTarget(d);
+            if (tgt && !list.includes(tgt)) list.push(tgt);  // 去重（同一 INSERT 的多个子实体）
+          }
         }
         setSelection(list);
       } else { clearSelection(); }
@@ -3548,6 +4155,8 @@ window.addEventListener('keydown',e=>{
   if (mod && e.key.toLowerCase()==='z'){ e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if (mod && e.key.toLowerCase()==='y'){ e.preventDefault(); redo(); return; }
   if (mod && e.key.toLowerCase()==='d'){ e.preventDefault(); duplicateSelected(); return; }
+  // Shift+D = 内建诊断（HATCH 边界 + 真彩色 + 图层 + 视图识别）
+  if (e.shiftKey && !mod && e.key.toLowerCase()==='d'){ e.preventDefault(); showDiagnostic(); return; }
   if (mod && e.key.toLowerCase()==='c'){ e.preventDefault(); copyClip(); return; }
   if (mod && e.key.toLowerCase()==='v'){ e.preventDefault(); startPaste(); return; }
   // 偏移距离 / 旋转角度 的键盘输入（必须在 Delete 分支前拦截 Backspace）
@@ -3652,6 +4261,22 @@ function setTool(t){
   render();
 }
 document.querySelectorAll('[data-tool]').forEach(b=> b.onclick=()=>setTool(b.dataset.tool));
+// --- UI 整理：btn3D 从"文件组"移到"视图组"（它是视图切换，不是打开文件）---
+(function reposition3DButton(){
+  const btn3 = document.getElementById('btn3D');
+  if (!btn3) return;
+  btn3.title = '🧊 切换 3D 视图（打开 .step/.stp/.iges/.stl 等 3D 文件会自动进入 3D 模式）';
+  btn3.textContent = '🧊 3D';
+  btn3.style.borderColor = '#ff9f43';
+  btn3.style.color = '#ff9f43';
+  const btnHome = document.getElementById('btnHome');
+  if (btnHome){
+    // 从当前 grp 摘出，插到 btnHome 后面（视图操作组）
+    btn3.remove();
+    btnHome.after(btn3);
+  }
+})();
+
 document.getElementById('btnOpen').onclick=()=>document.getElementById('fileInput').click();
 document.getElementById('btn3D').onclick=()=>{ if(window.CAD3D) CAD3D.show(); else showModal('3D 模块未就绪','<p>请使用最新单文件成品，或在开发版中确认依赖已加载。</p>'); };
 function confirm2DFileSize(f){
@@ -3678,6 +4303,24 @@ document.getElementById('btnFit').onclick=fitView;
 document.getElementById('btnZin').onclick=()=>{const r=stage.getBoundingClientRect();zoomAt(r.width/2,r.height/2,1.25);};
 document.getElementById('btnZout').onclick=()=>{const r=stage.getBoundingClientRect();zoomAt(r.width/2,r.height/2,1/1.25);};
 document.getElementById('btnHome').onclick=()=>{ if(state.bounds) fitView(); };
+function refreshDisplayButtons(){
+  const hb=document.getElementById('btnHatchVis'), gb=document.getElementById('btnGdtVis');
+  if (hb) hb.classList.toggle('active', !!state.showHatch);
+  if (gb) gb.classList.toggle('active', !!state.showGdt);
+}
+function rebuildAfterDisplayToggle(){
+  if (state.model){
+    state.drawables=buildDrawables(state.model);
+    computeBounds();
+    clearSelection();
+    const cc=document.getElementById('stCount'); if (cc) cc.textContent=state.drawables.length;
+  }
+  refreshDisplayButtons();
+  render();
+}
+document.getElementById('btnHatchVis').onclick=()=>{ state.showHatch=!state.showHatch; rebuildAfterDisplayToggle(); };
+document.getElementById('btnGdtVis').onclick=()=>{ state.showGdt=!state.showGdt; rebuildAfterDisplayToggle(); };
+refreshDisplayButtons();
 // ⧉ 复制按钮：复制选中 → 进入放置模式，落点由鼠标点击确定（Ctrl+D 仍是快速复制偏移）
 document.getElementById('btnDup').onclick=()=>{
   if (!state.selection.length){
@@ -23661,6 +24304,487 @@ version 0.6.9
 
 </script>
 <script>
+( function () {
+
+	/**
+ * Usage:
+ *  const exporter = new STLExporter();
+ *
+ *  // second argument is a list of options
+ *  const data = exporter.parse( mesh, { binary: true } );
+ *
+ */
+
+	class STLExporter {
+
+		parse( scene, options = {} ) {
+
+			const binary = options.binary !== undefined ? options.binary : false; //
+
+			const objects = [];
+			let triangles = 0;
+			scene.traverse( function ( object ) {
+
+				if ( object.isMesh ) {
+
+					const geometry = object.geometry;
+
+					if ( geometry.isBufferGeometry !== true ) {
+
+						throw new Error( 'THREE.STLExporter: Geometry is not of type THREE.BufferGeometry.' );
+
+					}
+
+					const index = geometry.index;
+					const positionAttribute = geometry.getAttribute( 'position' );
+					triangles += index !== null ? index.count / 3 : positionAttribute.count / 3;
+					objects.push( {
+						object3d: object,
+						geometry: geometry
+					} );
+
+				}
+
+			} );
+			let output;
+			let offset = 80; // skip header
+
+			if ( binary === true ) {
+
+				const bufferLength = triangles * 2 + triangles * 3 * 4 * 4 + 80 + 4;
+				const arrayBuffer = new ArrayBuffer( bufferLength );
+				output = new DataView( arrayBuffer );
+				output.setUint32( offset, triangles, true );
+				offset += 4;
+
+			} else {
+
+				output = '';
+				output += 'solid exported\n';
+
+			}
+
+			const vA = new THREE.Vector3();
+			const vB = new THREE.Vector3();
+			const vC = new THREE.Vector3();
+			const cb = new THREE.Vector3();
+			const ab = new THREE.Vector3();
+			const normal = new THREE.Vector3();
+
+			for ( let i = 0, il = objects.length; i < il; i ++ ) {
+
+				const object = objects[ i ].object3d;
+				const geometry = objects[ i ].geometry;
+				const index = geometry.index;
+				const positionAttribute = geometry.getAttribute( 'position' );
+
+				if ( index !== null ) {
+
+					// indexed geometry
+					for ( let j = 0; j < index.count; j += 3 ) {
+
+						const a = index.getX( j + 0 );
+						const b = index.getX( j + 1 );
+						const c = index.getX( j + 2 );
+						writeFace( a, b, c, positionAttribute, object );
+
+					}
+
+				} else {
+
+					// non-indexed geometry
+					for ( let j = 0; j < positionAttribute.count; j += 3 ) {
+
+						const a = j + 0;
+						const b = j + 1;
+						const c = j + 2;
+						writeFace( a, b, c, positionAttribute, object );
+
+					}
+
+				}
+
+			}
+
+			if ( binary === false ) {
+
+				output += 'endsolid exported\n';
+
+			}
+
+			return output;
+
+			function writeFace( a, b, c, positionAttribute, object ) {
+
+				vA.fromBufferAttribute( positionAttribute, a );
+				vB.fromBufferAttribute( positionAttribute, b );
+				vC.fromBufferAttribute( positionAttribute, c );
+
+				if ( object.isSkinnedMesh === true ) {
+
+					object.boneTransform( a, vA );
+					object.boneTransform( b, vB );
+					object.boneTransform( c, vC );
+
+				}
+
+				vA.applyMatrix4( object.matrixWorld );
+				vB.applyMatrix4( object.matrixWorld );
+				vC.applyMatrix4( object.matrixWorld );
+				writeNormal( vA, vB, vC );
+				writeVertex( vA );
+				writeVertex( vB );
+				writeVertex( vC );
+
+				if ( binary === true ) {
+
+					output.setUint16( offset, 0, true );
+					offset += 2;
+
+				} else {
+
+					output += '\t\tendloop\n';
+					output += '\tendfacet\n';
+
+				}
+
+			}
+
+			function writeNormal( vA, vB, vC ) {
+
+				cb.subVectors( vC, vB );
+				ab.subVectors( vA, vB );
+				cb.cross( ab ).normalize();
+				normal.copy( cb ).normalize();
+
+				if ( binary === true ) {
+
+					output.setFloat32( offset, normal.x, true );
+					offset += 4;
+					output.setFloat32( offset, normal.y, true );
+					offset += 4;
+					output.setFloat32( offset, normal.z, true );
+					offset += 4;
+
+				} else {
+
+					output += '\tfacet normal ' + normal.x + ' ' + normal.y + ' ' + normal.z + '\n';
+					output += '\t\touter loop\n';
+
+				}
+
+			}
+
+			function writeVertex( vertex ) {
+
+				if ( binary === true ) {
+
+					output.setFloat32( offset, vertex.x, true );
+					offset += 4;
+					output.setFloat32( offset, vertex.y, true );
+					offset += 4;
+					output.setFloat32( offset, vertex.z, true );
+					offset += 4;
+
+				} else {
+
+					output += '\t\t\tvertex ' + vertex.x + ' ' + vertex.y + ' ' + vertex.z + '\n';
+
+				}
+
+			}
+
+		}
+
+	}
+
+	THREE.STLExporter = STLExporter;
+
+} )();
+
+</script>
+<script>
+( function () {
+
+	class OBJExporter {
+
+		parse( object ) {
+
+			let output = '';
+			let indexVertex = 0;
+			let indexVertexUvs = 0;
+			let indexNormals = 0;
+			const vertex = new THREE.Vector3();
+			const color = new THREE.Color();
+			const normal = new THREE.Vector3();
+			const uv = new THREE.Vector2();
+			const face = [];
+
+			function parseMesh( mesh ) {
+
+				let nbVertex = 0;
+				let nbNormals = 0;
+				let nbVertexUvs = 0;
+				const geometry = mesh.geometry;
+				const normalMatrixWorld = new THREE.Matrix3();
+
+				if ( geometry.isBufferGeometry !== true ) {
+
+					throw new Error( 'THREE.OBJExporter: Geometry is not of type THREE.BufferGeometry.' );
+
+				} // shortcuts
+
+
+				const vertices = geometry.getAttribute( 'position' );
+				const normals = geometry.getAttribute( 'normal' );
+				const uvs = geometry.getAttribute( 'uv' );
+				const indices = geometry.getIndex(); // name of the mesh object
+
+				output += 'o ' + mesh.name + '\n'; // name of the mesh material
+
+				if ( mesh.material && mesh.material.name ) {
+
+					output += 'usemtl ' + mesh.material.name + '\n';
+
+				} // vertices
+
+
+				if ( vertices !== undefined ) {
+
+					for ( let i = 0, l = vertices.count; i < l; i ++, nbVertex ++ ) {
+
+						vertex.x = vertices.getX( i );
+						vertex.y = vertices.getY( i );
+						vertex.z = vertices.getZ( i ); // transform the vertex to world space
+
+						vertex.applyMatrix4( mesh.matrixWorld ); // transform the vertex to export format
+
+						output += 'v ' + vertex.x + ' ' + vertex.y + ' ' + vertex.z + '\n';
+
+					}
+
+				} // uvs
+
+
+				if ( uvs !== undefined ) {
+
+					for ( let i = 0, l = uvs.count; i < l; i ++, nbVertexUvs ++ ) {
+
+						uv.x = uvs.getX( i );
+						uv.y = uvs.getY( i ); // transform the uv to export format
+
+						output += 'vt ' + uv.x + ' ' + uv.y + '\n';
+
+					}
+
+				} // normals
+
+
+				if ( normals !== undefined ) {
+
+					normalMatrixWorld.getNormalMatrix( mesh.matrixWorld );
+
+					for ( let i = 0, l = normals.count; i < l; i ++, nbNormals ++ ) {
+
+						normal.x = normals.getX( i );
+						normal.y = normals.getY( i );
+						normal.z = normals.getZ( i ); // transform the normal to world space
+
+						normal.applyMatrix3( normalMatrixWorld ).normalize(); // transform the normal to export format
+
+						output += 'vn ' + normal.x + ' ' + normal.y + ' ' + normal.z + '\n';
+
+					}
+
+				} // faces
+
+
+				if ( indices !== null ) {
+
+					for ( let i = 0, l = indices.count; i < l; i += 3 ) {
+
+						for ( let m = 0; m < 3; m ++ ) {
+
+							const j = indices.getX( i + m ) + 1;
+							face[ m ] = indexVertex + j + ( normals || uvs ? '/' + ( uvs ? indexVertexUvs + j : '' ) + ( normals ? '/' + ( indexNormals + j ) : '' ) : '' );
+
+						} // transform the face to export format
+
+
+						output += 'f ' + face.join( ' ' ) + '\n';
+
+					}
+
+				} else {
+
+					for ( let i = 0, l = vertices.count; i < l; i += 3 ) {
+
+						for ( let m = 0; m < 3; m ++ ) {
+
+							const j = i + m + 1;
+							face[ m ] = indexVertex + j + ( normals || uvs ? '/' + ( uvs ? indexVertexUvs + j : '' ) + ( normals ? '/' + ( indexNormals + j ) : '' ) : '' );
+
+						} // transform the face to export format
+
+
+						output += 'f ' + face.join( ' ' ) + '\n';
+
+					}
+
+				} // update index
+
+
+				indexVertex += nbVertex;
+				indexVertexUvs += nbVertexUvs;
+				indexNormals += nbNormals;
+
+			}
+
+			function parseLine( line ) {
+
+				let nbVertex = 0;
+				const geometry = line.geometry;
+				const type = line.type;
+
+				if ( geometry.isBufferGeometry !== true ) {
+
+					throw new Error( 'THREE.OBJExporter: Geometry is not of type THREE.BufferGeometry.' );
+
+				} // shortcuts
+
+
+				const vertices = geometry.getAttribute( 'position' ); // name of the line object
+
+				output += 'o ' + line.name + '\n';
+
+				if ( vertices !== undefined ) {
+
+					for ( let i = 0, l = vertices.count; i < l; i ++, nbVertex ++ ) {
+
+						vertex.x = vertices.getX( i );
+						vertex.y = vertices.getY( i );
+						vertex.z = vertices.getZ( i ); // transform the vertex to world space
+
+						vertex.applyMatrix4( line.matrixWorld ); // transform the vertex to export format
+
+						output += 'v ' + vertex.x + ' ' + vertex.y + ' ' + vertex.z + '\n';
+
+					}
+
+				}
+
+				if ( type === 'Line' ) {
+
+					output += 'l ';
+
+					for ( let j = 1, l = vertices.count; j <= l; j ++ ) {
+
+						output += indexVertex + j + ' ';
+
+					}
+
+					output += '\n';
+
+				}
+
+				if ( type === 'LineSegments' ) {
+
+					for ( let j = 1, k = j + 1, l = vertices.count; j < l; j += 2, k = j + 1 ) {
+
+						output += 'l ' + ( indexVertex + j ) + ' ' + ( indexVertex + k ) + '\n';
+
+					}
+
+				} // update index
+
+
+				indexVertex += nbVertex;
+
+			}
+
+			function parsePoints( points ) {
+
+				let nbVertex = 0;
+				const geometry = points.geometry;
+
+				if ( geometry.isBufferGeometry !== true ) {
+
+					throw new Error( 'THREE.OBJExporter: Geometry is not of type THREE.BufferGeometry.' );
+
+				}
+
+				const vertices = geometry.getAttribute( 'position' );
+				const colors = geometry.getAttribute( 'color' );
+				output += 'o ' + points.name + '\n';
+
+				if ( vertices !== undefined ) {
+
+					for ( let i = 0, l = vertices.count; i < l; i ++, nbVertex ++ ) {
+
+						vertex.fromBufferAttribute( vertices, i );
+						vertex.applyMatrix4( points.matrixWorld );
+						output += 'v ' + vertex.x + ' ' + vertex.y + ' ' + vertex.z;
+
+						if ( colors !== undefined ) {
+
+							color.fromBufferAttribute( colors, i );
+							output += ' ' + color.r + ' ' + color.g + ' ' + color.b;
+
+						}
+
+						output += '\n';
+
+					}
+
+				}
+
+				output += 'p ';
+
+				for ( let j = 1, l = vertices.count; j <= l; j ++ ) {
+
+					output += indexVertex + j + ' ';
+
+				}
+
+				output += '\n'; // update index
+
+				indexVertex += nbVertex;
+
+			}
+
+			object.traverse( function ( child ) {
+
+				if ( child.isMesh === true ) {
+
+					parseMesh( child );
+
+				}
+
+				if ( child.isLine === true ) {
+
+					parseLine( child );
+
+				}
+
+				if ( child.isPoints === true ) {
+
+					parsePoints( child );
+
+				}
+
+			} );
+			return output;
+
+		}
+
+	}
+
+	THREE.OBJExporter = OBJExporter;
+
+} )();
+
+</script>
+<script>
 
 var occtimportjs = (() => {
   var _scriptName = typeof document != 'undefined' ? document.currentScript?.src : undefined;
@@ -23703,8 +24827,12 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
 (function(){
   if (window.CAD3D) return;   // 防重复注入
   const MODULE_VERSION = window.CAD_APP_VERSION || '1.3.3';
-  const EXT_RE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx)$/i;
-  const EXT_3D_TEXT = '（3D 支持 .step/.stp/.iges/.igs/.stl/.obj/.gltf/.glb/.ply/.dae/.3mf/.fbx）';
+  const EXT_RE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx|brep|brp|sldprt|sldasm|slddrw|prt|asm|drw|creo|x_t|x_b|sat|sab|ifc)$/i;
+  // 真正能被 occt-import-js 直接解析的格式（专有格式会触发引导提示）
+  const EXT_PARSEABLE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx|brep|brp)$/i;
+  // 专有格式 → 引导用户导出 STEP
+  const EXT_PROPRIETARY = /\.(sldprt|sldasm|slddrw|prt|asm|drw|creo|x_t|x_b|sat|sab|ifc)$/i;
+  const EXT_3D_TEXT = '（3D 支持 .step/.stp/.iges/.igs/.stl/.obj/.gltf/.glb/.ply/.dae/.3mf/.fbx/.brep）；SolidWorks/Creo/Parasolid/ACIS 格式请先导出 STEP。';
   const EDGE_THRESH = 25;         // 边线二面角阈值(度)
   const EDGE_AUTO_OFF = 200000;   // 超过此三角面数自动关边线
   const FILE_WARN = 50 * 1024 * 1024;
@@ -23730,8 +24858,8 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       + 'font-family:"Segoe UI","Microsoft YaHei",sans-serif;color:#d8e0ec;font-size:13px;'
       + 'flex-direction:column;';
     ov.innerHTML =
-      '<div id="c3dToolbar" style="height:42px;background:#272e3d;border-bottom:1px solid #3a4557;display:flex;align-items:center;gap:8px;padding:0 12px;user-select:none;overflow-x:auto;overflow-y:hidden;flex:none">'
-      +  '<span style="font-weight:600"><b style="color:#3d8bfd">CAD</b> 3D 模式 <span style="color:#8b96a8;font-weight:400;font-size:11px">V' + MODULE_VERSION + '</span></span>'
+      '<div id="c3dToolbar" style="min-height:42px;background:#272e3d;border-bottom:1px solid #3a4557;display:flex;align-items:center;gap:8px;row-gap:6px;padding:8px 12px;user-select:none;flex-wrap:wrap;flex:none">'
+      +  '<span style="font-weight:600;align-self:center"><b style="color:#3d8bfd">CAD</b> 3D 模式 <span style="color:#8b96a8;font-weight:400;font-size:11px">V' + MODULE_VERSION + '</span></span>'
       +  '<button class="c3d-btn" data-act="fit">⤢ 适应视图</button>'
       +  '<select id="c3dViewSel" class="c3d-btn" title="标准视图"><option value="iso">等轴测</option><option value="front">前视</option><option value="back">后视</option><option value="left">左视</option><option value="right">右视</option><option value="top">俯视</option></select>'
       +  '<button class="c3d-btn" data-act="png" title="将当前 3D 视图保存为 PNG">⬇ 截图</button>'
@@ -23750,10 +24878,16 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       +  '<button class="c3d-btn ed" data-act="del" title="删除选中模型（Delete）">✕ 删除</button>'
       +  '<button class="c3d-btn ed" data-act="reset" title="恢复加载时的位置/姿态">↺ 重置</button>'
       +  '<label class="c3d-btn ed" id="c3dColorLbl" title="修改选中模型颜色">🎨 <input type="color" id="c3dColor" value="#9aa4b2"></label>'
-      +  '<button class="c3d-btn ed" data-act="export" title="将当前场景（含全部编辑）导出为 .glb 下载">⬇ 导出 GLB</button>'
+      +  '<select id="c3dExportSel" class="c3d-btn ed" title="将当前场景导出为多种格式（含全部编辑）">'
+      +    '<option value="glb">⬇ 导出 GLB  (web/3D打印通用)</option>'
+      +    '<option value="stl">⬇ 导出 STL  (工业级三角网格，所有CAD支持)</option>'
+      +    '<option value="step">⬇ 导出 STEP (AP214 三角网格，CAD标准交换)</option>'
+      +    '<option value="obj">⬇ 导出 OBJ  (通用3D交换格式)</option>'
+      +  '</select>'
+      +  '<button class="c3d-btn" data-act="review" title="机械图纸硬规则审查（3D DFM + 2D 尺寸规则）">🔍 审图</button>'
       +  '<span class="c3d-sep"></span>'
-      +  '<span id="c3dFile" style="margin-left:auto;color:#8b96a8;font-size:12px;max-width:22%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>'
-      +  '<button class="c3d-btn" data-act="back" style="border-color:#ff9f43;color:#ff9f43">✕ 返回 2D</button>'
+      +  '<span id="c3dFile" style="color:#8b96a8;font-size:12px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>'
+      +  '<button class="c3d-btn" data-act="back" style="border-color:#ff9f43;color:#ff9f43;margin-left:auto">✕ 返回 2D</button>'
       + '</div>'
       + '<div id="c3dMain" style="position:relative;flex:1;overflow:hidden">'
       +  '<canvas id="c3dGl" style="display:block;outline:none"></canvas>'
@@ -23789,9 +24923,7 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       + '.c3d-btn.dis{opacity:.4;pointer-events:none}'
       + '.c3d-sep{width:1px;height:22px;background:#3a4557;flex:none;margin:0 2px}'
       + '#c3dColor{width:20px;height:15px;padding:0;border:none;background:none;cursor:pointer;vertical-align:-2px}'
-      + '@keyframes c3dsp{to{transform:rotate(360deg)}}' +
-      '#c3dToolbar::-webkit-scrollbar{height:5px}' +
-      '#c3dToolbar::-webkit-scrollbar-thumb{background:#4b5568;border-radius:3px}'
+      + '@keyframes c3dsp{to{transform:rotate(360deg)}}'
       + '</style>';
     document.body.appendChild(ov);
     ui = {
@@ -23804,6 +24936,7 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       color: ov.querySelector('#c3dColor'), colorLbl: ov.querySelector('#c3dColorLbl'),
       stM: ov.querySelector('#c3dStM'), stT: ov.querySelector('#c3dStT'),
       stS: ov.querySelector('#c3dStS'), stTime: ov.querySelector('#c3dStTime'),
+      exportSel: ov.querySelector('#c3dExportSel'),
     };
     ov.querySelectorAll('.c3d-btn').forEach(b => b.onclick = () => act(b.dataset.act));
     ui.color.addEventListener('input', () => { if (selIdx >= 0) setSelColor(ui.color.value); });
@@ -23828,6 +24961,7 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     window.addEventListener('resize', () => { if (isActive() && glReady) onResize(); });
     ui.cancel.addEventListener('click', cancelLoad);
     ui.viewSel.addEventListener('change', () => setView(ui.viewSel.value));
+    if (ui.exportSel) ui.exportSel.addEventListener('change', () => doExportUI(ui.exportSel.value));
     ui.canvas.addEventListener('webglcontextlost', e => {
       e.preventDefault(); glReady = false;
       toast('显卡上下文已丢失，正在等待浏览器恢复…', true);
@@ -23865,6 +24999,15 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     if (a === 'dup'){ duplicateSelected(); return; }
     if (a === 'del'){ deleteSelected(); return; }
     if (a === 'reset'){ resetSelected(); return; }
+    if (a === 'review'){
+      if (window.CADReview && typeof window.CADReview.run === 'function'){
+        // 确保审图侧边栏可见（3D overlay z-index 9999，侧边栏要更高）
+        const sb = document.getElementById('rvSidebar');
+        if (sb){ sb.style.zIndex = '10001'; sb.style.display = 'flex'; }
+        window.CADReview.run();
+      } else { toast('审图模块未加载', true); }
+      return;
+    }
     if (a === 'export'){ doExportUI(); return; }
   }
   function btn(name, on){
@@ -24051,11 +25194,54 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     throw new Error('不支持的格式：.' + e);
   }
 
+  // ---------- 专有格式引导 ----------
+  const PROPRIETARY_GUIDE = {
+    sldprt: { name: 'SolidWorks 零件', exportStep: 'File → Save As → 选择 "STEP AP214 (*.step, *.stp)"', tip: 'STEP 是 ISO 标准格式，保留完整几何 + 装配层级 + 颜色' },
+    sldasm: { name: 'SolidWorks 装配体', exportStep: 'File → Save As → 选择 "STEP AP214 (*.step, *.stp)"', tip: '装配体导出 STEP 会保留零件层级' },
+    slddrw: { name: 'SolidWorks 工程图', exportStep: 'File → Save As → DXF/DWG（2D 图纸）', tip: '工程图建议导出 DXF，用 2D 模式打开' },
+    prt:    { name: 'Creo/ProE 零件 (.prt)', exportStep: 'File → Save As → STEP → AP214/AP242', tip: 'Creo 也可以 File → Export → STEP' },
+    asm:    { name: 'Creo/ProE 装配 (.asm)', exportStep: 'File → Save As → STEP', tip: '装配体会保留子组件结构' },
+    drw:    { name: 'Creo 工程图', exportStep: 'File → Save As → DXF', tip: '工程图建议导出 DXF 用 2D 模式' },
+    creo:   { name: 'Creo 文件', exportStep: 'File → Save As → STEP', tip: '通用 Creo 导出路径' },
+    x_t:    { name: 'Parasolid 文本 (.x_t)', exportStep: '源软件 File → Export → STEP', tip: 'X_T 是 Parasolid 内核格式，无开源浏览器解析器' },
+    x_b:    { name: 'Parasolid 二进制 (.x_b)', exportStep: '源软件 File → Export → STEP', tip: 'X_B 是 Parasolid 二进制，无开源浏览器解析器' },
+    sat:    { name: 'ACIS SAT (.sat)', exportStep: '源软件 File → Export → STEP', tip: 'ACIS 需要付费授权组件才能解析' },
+    sab:    { name: 'ACIS SAB (.sab)', exportStep: '源软件 File → Export → STEP', tip: '同 SAT' },
+    ifc:    { name: 'IFC 建筑信息模型', exportStep: 'Revit/ArchiCAD → File → Export → IFC', tip: 'IFC 2x3/4 是建筑行业标准，但目前未内置解析器；可导出 STEP 后查看几何' },
+  };
+
+  function showProprietaryGuide(fileName){
+    const ext = fileName.split('.').pop().toLowerCase();
+    const info = PROPRIETARY_GUIDE[ext];
+    if (!info) return;
+    const html = [
+      '<div style="padding:20px;max-width:520px;">',
+        '<h3 style="margin:0 0 12px;color:#ff9f43;">⚠️ 专有格式无法直接解析</h3>',
+        '<p style="margin:8px 0;line-height:1.6;">您打开的是 <b>' + info.name + '</b> (<code>.' + ext + '</code>)，这是 <b>专有内核格式</b>，没有开源浏览器端解析器。</p>',
+        '<div style="background:#2c3646;border-radius:8px;padding:16px;margin:12px 0;">',
+          '<p style="margin:0 0 8px;color:#4ecdc4;font-weight:600;">✅ 推荐方案：导出为 STEP</p>',
+          '<p style="margin:4px 0;font-family:Consolas,monospace;color:#f9ca24;">' + info.exportStep + '</p>',
+          '<p style="margin:8px 0 0;color:#8b96a8;font-size:12px;">' + info.tip + '</p>',
+        '</div>',
+        '<p style="margin:12px 0 4px;color:#8b96a8;font-size:12px;">导出后，回到本工具 <b>📂 打开</b> 或 <b>拖入窗口</b> 即可自动进入 3D 模式。</p>',
+      '</div>'
+    ].join('');
+    showModal('无法解析 ' + fileName, html, [
+      { text: '我知道了', primary: true },
+      { text: '看看支持哪些格式', onClick: () => {
+        toast('支持的 3D 格式：.step/.stp/.iges/.igs/.stl/.obj/.gltf/.glb/.ply/.dae/.3mf/.fbx/.brep');
+      }}
+    ]);
+  }
+
   // ---------- 打开 / 解析 ----------
   async function open(file){
     if (!file) return;
     if (!ui.ov) buildUI();
     if (!EXT_RE.test(file.name)){ toast('不支持的格式：' + file.name + EXT_3D_TEXT, true); return; }
+    // 专有格式 → 弹出引导对话框（不尝试解析）
+    if (EXT_PROPRIETARY.test(file.name)){ showProprietaryGuide(file.name); return; }
+    if (!EXT_PARSEABLE.test(file.name)){ toast('暂不支持解析：' + file.name + EXT_3D_TEXT, true); return; }
     const ext = extOf(file.name);
     const size = Number(file.size) || 0;
     const hardLimit = Math.min(FILE_HARD, (FORMAT_LIMIT[ext] || 150) * MB);
@@ -24507,12 +25693,12 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     return added.length;
   }
 
-  // ---------- 导出 GLB ----------
+  // ---------- 导出多格式 ----------
   function exportGLB(){
     if (!curMeshes.length) return Promise.reject(new Error('没有可导出的模型'));
     if (typeof THREE.GLTFExporter !== 'function') return Promise.reject(new Error('内部依赖缺失（GLTFExporter）'));
     const exporter = new THREE.GLTFExporter();
-    const saved = [];   // 导出时临时隐藏边线（GLTFExporter 只导出可见对象）
+    const saved = [];
     curMeshes.forEach(m => { if (m.edge){ saved.push([m.edge, m.edge.visible]); m.edge.visible = false; } });
     const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
     return new Promise((resolve, reject) => {
@@ -24522,11 +25708,129 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
           if (result instanceof ArrayBuffer) resolve(result);
           else reject(new Error('导出结果不是二进制 GLB'));
         }, { binary: true });
-      }catch(err){
-        saved.forEach(p => { p[0].visible = p[1]; });
-        reject(err);
+      }catch(err){ saved.forEach(p => { p[0].visible = p[1]; }); reject(err); }
+    });
+  }
+  function exportSTL(){
+    if (!curMeshes.length) return Promise.reject(new Error('没有可导出的模型'));
+    if (typeof THREE.STLExporter !== 'function') return Promise.reject(new Error('内部依赖缺失（STLExporter）'));
+    const exporter = new THREE.STLExporter();
+    const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
+    return Promise.resolve(exporter.parse(targets.length ? targets : new THREE.Object3D(), { binary: true }));
+  }
+  function exportOBJ(){
+    if (!curMeshes.length) return Promise.reject(new Error('没有可导出的模型'));
+    if (typeof THREE.OBJExporter !== 'function') return Promise.reject(new Error('内部依赖缺失（OBJExporter）'));
+    const exporter = new THREE.OBJExporter();
+    const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
+    const res = exporter.parse(targets.length ? new THREE.Group().add(...targets) : new THREE.Object3D());
+    return Promise.resolve(res.output);
+  }
+  // STEP AP214 tessellated mesh export (ISO 10303-214 ASCII)
+  function exportSTEP(){
+    if (!curMeshes.length) return Promise.reject(new Error('没有可导出的模型'));
+    const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
+    if (!targets.length) return Promise.reject(new Error('没有可见模型'));
+    const tmpVerts = [];
+    const tmpFaces = [];
+    targets.forEach(m => {
+      if (!(m && m.isMesh) || !m.geometry || !m.geometry.getAttribute) return;
+      const posAttr = m.geometry.getAttribute('position');
+      if (!posAttr) return;
+      m.updateWorldMatrix(true, false);
+      const mtx = m.matrixWorld;
+      const indexAttr = m.geometry.getIndex();
+      const vertOffset = tmpVerts.length / 3;
+      const nVerts = posAttr.count;
+      const v = new THREE.Vector3();
+      for (let i = 0; i < nVerts; i++){
+        v.set(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)).applyMatrix4(mtx);
+        tmpVerts.push(v.x, v.y, v.z);
+      }
+      if (indexAttr){
+        for (let i = 0; i < indexAttr.count; i += 3){
+          tmpFaces.push(indexAttr.getX(i) + vertOffset, indexAttr.getX(i+1) + vertOffset, indexAttr.getX(i+2) + vertOffset);
+        }
+      } else {
+        for (let i = 0; i < nVerts; i += 3){
+          tmpFaces.push(i + vertOffset, i+1 + vertOffset, i+2 + vertOffset);
+        }
       }
     });
+    if (!tmpFaces.length) return Promise.reject(new Error('模型不包含可导出的三角面片'));
+    const snap = 1e-6;
+    const mergedMap = new Map();
+    const mergedVerts = [];
+    const remap = new Array(tmpVerts.length / 3);
+    for (let i = 0; i < tmpVerts.length; i += 3){
+      const key = Math.round(tmpVerts[i]/snap)+','+Math.round(tmpVerts[i+1]/snap)+','+Math.round(tmpVerts[i+2]/snap);
+      let idx = mergedMap.get(key);
+      if (idx === undefined){ idx = mergedMap.size; mergedMap.set(key, idx); mergedVerts.push(tmpVerts[i], tmpVerts[i+1], tmpVerts[i+2]); }
+      remap[i/3] = idx;
+    }
+    const nPts = mergedVerts.length / 3;
+    let id = 1;
+    const lines = [];
+    lines.push('ISO-10303-214;');
+    lines.push('HEADER;');
+    lines.push("FILE_DESCRIPTION(('STEP AP214 tessellated mesh export from CADGuard'), '2;1');");
+    const ts = new Date().toISOString().replace('T',' ').substring(0,19);
+    lines.push(`FILE_NAME('cadguard-export.step', '${ts}', ('CADGuard'), ('CADGuard'), 'CADGuard', 'CADGuard', '');`);
+    lines.push("FILE_SCHEMA(('config_control_design'));");
+    lines.push('ENDSEC;');
+    lines.push('DATA;');
+    const pointRefs = [];
+    for (let i = 0; i < nPts; i++){
+      const x = mergedVerts[i*3], y = mergedVerts[i*3+1], z = mergedVerts[i*3+2];
+      lines.push(`#${++id}=CARTESIAN_POINT('',(${x.toFixed(6)},${y.toFixed(6)},${z.toFixed(6)}));`);
+      pointRefs.push(id);
+    }
+    const listId = ++id;
+    lines.push(`#${listId}=CARTESIAN_POINT_LIST('',(${pointRefs.map(r=>'#'+r).join(',')}));`);
+    const faceTriples = [];
+    for (let i = 0; i < tmpFaces.length; i += 3){
+      faceTriples.push('('+(remap[tmpFaces[i]]+1)+','+(remap[tmpFaces[i+1]]+1)+','+(remap[tmpFaces[i+2]]+1)+')');
+    }
+    const faceSetId = ++id;
+    let faceStr = faceTriples.join(',');
+    if (faceStr.length > 4000){
+      const chunks = []; let cur = '';
+      for (let i = 0; i < faceTriples.length; i++){
+        const part = cur ? ',' + faceTriples[i] : faceTriples[i];
+        if (cur.length + part.length > 4000){ chunks.push(cur); cur = faceTriples[i]; }
+        else cur += part;
+      }
+      if (cur) chunks.push(cur);
+      faceStr = chunks.join(',\n');
+    }
+    lines.push(`#${faceSetId}=POLYGONAL_FACE_SET('',#${listId},(${faceStr}));`);
+    lines.push('ENDSEC;');
+    lines.push('END-ISO-10303-214;');
+    return Promise.resolve(lines.join('\n') + '\n');
+  }
+  // 统一导出入口
+  function doExportUI(fmt){
+    if (!curMeshes.length){ toast('没有可导出的模型', true); return; }
+    fmt = fmt || (ui.exportSel ? ui.exportSel.value : 'glb');
+    const base = baseName(ui.file.textContent || 'model');
+    const meta = {
+      glb:  { label: 'GLB',  mime: 'model/gltf-binary', ext: '.glb',  fn: exportGLB },
+      stl:  { label: 'STL',  mime: 'application/octet-stream', ext: '.stl', fn: exportSTL },
+      obj:  { label: 'OBJ',  mime: 'text/plain', ext: '.obj', fn: exportOBJ },
+      step: { label: 'STEP', mime: 'application/step', ext: '.step', fn: exportSTEP },
+    }[fmt] || { label: 'GLB', mime: 'model/gltf-binary', ext: '.glb', fn: exportGLB };
+    toast('正在导出 ' + meta.label + '…');
+    meta.fn().then(data => {
+      const blob = data instanceof ArrayBuffer ? new Blob([data], { type: meta.mime })
+                 : typeof data === 'string' ? new Blob([data], { type: meta.mime })
+                 : new Blob([data], { type: meta.mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = base + meta.ext;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      toast('✓ 已导出 ' + a.download + '（' + fmtInt(blob.size) + ' 字节）');
+    }).catch(err => { console.error(err); toast('导出失败：' + (err && err.message ? err.message : err), true); });
   }
   function baseName(n){
     return (String(n || '').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g, '_')) || 'model';
@@ -24541,26 +25845,6 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     document.body.appendChild(a); a.click(); a.remove();
     toast('✓ 已保存 3D 截图');
   }
-  function doExportUI(){
-    if (!curMeshes.length){ toast('没有可导出的模型', true); return; }
-    toast('正在导出 GLB…');
-    exportGLB().then(buf => {
-      const blob = new Blob([buf], { type: 'model/gltf-binary' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = baseName(ui.file.textContent || 'model') + '.glb';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      toast('✓ 已导出 ' + a.download + '（' + fmtInt(buf.byteLength) + ' 字节）');
-    }).catch(err => {
-      console.error(err);
-      toast('导出失败：' + (err && err.message ? err.message : err), true);
-    });
-  }
-
   // ---------- 视图 ----------
   function fitView(){ if (modelGroup) focusBox(new THREE.Box3().setFromObject(modelGroup)); }
   function setView(kind){
@@ -25499,13 +26783,15 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
 
 </script>
 <script>
-// CADReviewLayout —— 审图视图/图框识别 V0.1.0
+// CADReviewLayout —— 审图视图/图框识别 V0.2.0
 // 只分析顶层实体，不修改图纸；将邻近几何聚类为视图，并把标注归到最近视图。
+// V0.2.0 升级：增强 SKIP_LAYER 覆盖中文图框/标题栏变体 + gap 自适应 + 小簇合并 + 0 宽 bbox 过滤。
 'use strict';
 (function(){
   if (window.CADReviewLayout) return;
-  const VERSION = '0.1.0';
-  const SKIP_LAYER = /defpoints|图框|标题栏|frame|title|border|table|\bdim\b|标注|尺寸|中心线|中心線|center|hidden|虚线|虛線|text|文字|剖面线|hatch|填充/i;
+  const VERSION = '0.2.0';
+  // V0.2: 补 外框|边框|FORMAT|圖框|標注（繁体）|圖框_外框|圖框_標題|图框外框|图框_外框线 等中文变体
+  const SKIP_LAYER = /defpoints|图框|圖框|外框|边框|边框线|外框线|FORMAT|frame|title|border|table|\bdim\b|标注|標注|尺寸|中心线|中心線|center|hidden|虚线|虛線|text|文字|剖面线|hatch|填充|标题栏|標題栏|圖框_標題|圖框_外框|图框_标题|图框_外框/i;
   const ANNOTATION = new Set(['TEXT','MTEXT','DIMENSION','LEADER','TOLERANCE','ATTRIB','ATTDEF']);
 
   function getG(e, code){
@@ -25609,7 +26895,6 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     const pageW = Math.max(page[2]-page[0], 1);
     const pageH = Math.max(page[3]-page[1], 1);
     const diag = Math.hypot(pageW,pageH);
-    const gap = Math.max(1, Number(opts.gap) || Math.max(5, Math.min(200, diag * 0.015)));
 
     const items = [];
     for (const e of ents){
@@ -25618,34 +26903,78 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       const b = entBox.get(e);
       if (!b) continue;
       const bw = b[2]-b[0], bh = b[3]-b[1];
+      if (bw <= 0 && bh <= 0) continue;  // V0.2: 只过滤真·点实体（线/圆弧的 bbox 允许一维退化）
       if (bw > pageW * 0.82 && bh > pageH * 0.82) continue; // 图框/整页边框
       items.push({ e, b });
     }
     if (!items.length) return emptyLayout();
 
-    items.sort((a,b) => a.b[0]-b.b[0]);
-    const parent = items.map((_,i) => i);
-    const find = i => { while (parent[i] !== i){ parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
-    const unite = (a,b) => { a=find(a); b=find(b); if (a!==b) parent[b]=a; };
-    for (let i=0; i<items.length; i++){
-      const a = items[i].b;
-      for (let j=i+1; j<items.length; j++){
-        const b = items[j].b;
-        if (b[0] > a[2] + gap) break;
-        if (gapBetween(a,b) <= gap) unite(i,j);
+    // V0.2: gap 自适应——先按默认值跑一次，若视图过多则收紧，过少则放宽
+    let gap = Math.max(1, Number(opts.gap) || Math.max(5, Math.min(200, diag * 0.015)));
+    function clusterWith(g){
+      items.sort((a,b) => a.b[0]-b.b[0]);
+      const parent = items.map((_,i) => i);
+      const find = i => { while (parent[i] !== i){ parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+      const unite = (a,b) => { a=find(a); b=find(b); if (a!==b) parent[b]=a; };
+      for (let i=0; i<items.length; i++){
+        const a = items[i].b;
+        for (let j=i+1; j<items.length; j++){
+          const b = items[j].b;
+          if (b[0] > a[2] + g) break;
+          if (gapBetween(a,b) <= g) unite(i,j);
+        }
+      }
+      const comps = new Map();
+      for (let i=0; i<items.length; i++){
+        const r = find(i);
+        if (!comps.has(r)) comps.set(r, []);
+        comps.get(r).push(items[i]);
+      }
+      const raw = [];
+      for (const comp of comps.values()){
+        const bb = comp.reduce((u,it) => unionBBox(u,it.b), null);
+        if (bb && bb[2] > bb[0] && bb[3] > bb[1]) raw.push({ bbox: bb, entities: comp.map(it=>it.e) });
+      }
+      return raw;
+    }
+
+    let rawViews = clusterWith(gap);
+    // V0.2: 自适应迭代——视图过多说明 gap 太小，过少说明 gap 太大
+    if (!opts.gap){
+      let iter = 0;
+      while (iter++ < 3){
+        if (rawViews.length > 6 && gap > 0.5){
+          gap = Math.max(0.5, gap * 0.6);
+          rawViews = clusterWith(gap);
+        } else if (rawViews.length <= 1 && gap < diag * 0.04){
+          gap = Math.min(diag * 0.04, gap * 1.8);
+          rawViews = clusterWith(gap);
+        } else break;
       }
     }
-    const comps = new Map();
-    for (let i=0; i<items.length; i++){
-      const r = find(i);
-      if (!comps.has(r)) comps.set(r, []);
-      comps.get(r).push(items[i]);
+
+    // V0.2: 小簇合并——geometryCount < 3 的视图并入最近大视图
+    if (rawViews.length > 1){
+      rawViews.sort((a,b) => (b.entities.length - a.entities.length));
+      const keepers = rawViews.filter(v => v.entities.length >= 3);
+      const tiny = rawViews.filter(v => v.entities.length < 3);
+      const finalViews = [...keepers];
+      for (const t of tiny){
+        let best = null, bestD = Infinity;
+        for (const k of finalViews){
+          const d = gapBetween(t.bbox, k.bbox);
+          if (d < bestD){ bestD = d; best = k; }
+        }
+        if (best){
+          best.bbox = unionBBox(best.bbox, t.bbox);
+          best.entities.push(...t.entities);
+        } else {
+          finalViews.push(t);
+        }
+      }
+      rawViews = finalViews;
     }
-    const rawViews = [];
-    for (const comp of comps.values()){
-      const bb = comp.reduce((u,it) => unionBBox(u,it.b), null);
-      if (bb && bb[2] >= bb[0] && bb[3] >= bb[1]) rawViews.push({ bbox: bb, entities: comp.map(it=>it.e) });
-    }
+
     rawViews.sort((a,b) => (b.bbox[3]-a.bbox[3]) || (a.bbox[0]-b.bbox[0]));
     const viewOf = new WeakMap();
     const views = rawViews.map((v,i) => {
@@ -25781,6 +27110,23 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       const scopes = issueProcesses(it.rule);
       return !scopes.length || scopes.some(p => enabled.has(p));
     });
+  }
+
+  const REVIEW_CATEGORY_LABELS = { design: '设计审图', manufacturing: '加工审图' };
+  const MANUFACTURING_RULES = new Set([
+    '工艺性-材料', '工艺性-精度', '工艺性-孔加工', '工艺性-清角',
+    '工艺性-螺纹底孔', '工艺性-倒角规范', '工艺性-焊缝规范',
+    '工艺性-沉头沉孔', '工艺性-中心孔', '工艺性-细牙螺纹',
+    '工艺性-深孔', '规范-孔间距', '规范-最小边距', '工艺性-螺纹',
+    '工艺性-激光切割', '工艺性-冲压', '工艺性-薄壁', '工艺性-圆角',
+    '规范-孔阵列', '规范-零面积轮廓', '钣金-孔到折弯距离',
+    '工艺性-焊缝标注', '激光切割-开轮廓',
+  ]);
+  function reviewCategory(issue){
+    if (issue && issue.category) return issue.category;
+    const r = String((issue && issue.rule) || '');
+    if (/^(CNC-|3D打印-|注塑-|激光切割-|钣金-)/.test(r) || MANUFACTURING_RULES.has(r)) return 'manufacturing';
+    return 'design';
   }
 
   // 标题栏字段：机械图纸 GB/T 10609 常见栏目
@@ -27761,21 +29107,43 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
   // 孔边到最近有效轮廓线的净距应 ≥ 孔直径（冲压/激光切割保守下限）。
   // 中心线、尺寸线、隐藏线、图框和文字轮廓不是外轮廓；穿过孔内的线也必须排除，
   // 否则常见的十字中心线会让圆心距恒为 0，产生整批误报。
+  // 使用 viewIdOf 按视图分组，避免跨投影视图（主/侧/俯轮廓不同）的误匹配。
   function ruleMinEdgeDistance(texts, model){
-    // R34 暂时禁用：孔边距判断依赖视图/投影视图分组，
-    // 在纯 2D DXF 无 MVIEW/UCS 信息的情况下误报率过高（外轮廓投影圆被当成孔参与计算）。
-    // 保留函数框架，待引入视图识别后重写。
-    return [];
+    const issues = [];
+    const MIN_HOLE_R = 3;
     const ents = (model && model.entities) || [];
-    const usableLayer = e => !LOOP_SKIP_LAYER.test(String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim());
+    const _ln = e => String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim();
+    const usableLayer = e => !LOOP_SKIP_LAYER.test(_ln(e));
     const circles = [];
     for (const e of ents){
       if (e.type !== 'CIRCLE') continue;
       const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
       if (!(isFinite(cx) && isFinite(cy) && isFinite(r) && r > MIN_HOLE_R)) continue;
       if (!usableLayer(e)) continue;
-      circles.push({ x: cx, y: cy, r, layer: String(getG(e, 8) || '0').replace(/[\u200b-\u200f\ufeff\u00a0]/g, '').trim(), e, isHole: true });
+      circles.push({ x: cx, y: cy, r, layer: _ln(e), e, view: viewIdOf(e) || 'na', isHole: true });
     }
+    // 也把 ARC 近似整圆（≥300°）加进来
+    const arcGroups = {};
+    for (const e of ents){
+      if (e.type !== 'ARC') continue;
+      const cx = Number(getG(e, 10)), cy = Number(getG(e, 20)), r = Number(getG(e, 40));
+      const a0 = Number(getG(e, 50)), a1 = Number(getG(e, 51));
+      if (!(isFinite(cx) && isFinite(cy) && isFinite(r) && r > MIN_HOLE_R)) continue;
+      if (!isFinite(a0) || !isFinite(a1)) continue;
+      if (!usableLayer(e)) continue;
+      let d = a1 - a0;
+      while (d < 0) d += 360;
+      while (d >= 360) d -= 360;
+      const key = Math.round(cx*100)+'|'+Math.round(cy*100)+'|'+Math.round(r*100)+'|'+_ln(e);
+      let g = arcGroups[key];
+      if (!g){ g = { x:cx, y:cy, r, layer:_ln(e), view:viewIdOf(e)||'na', sweep:0 }; arcGroups[key] = g; }
+      g.sweep += d;
+    }
+    for (const k in arcGroups) if (arcGroups[k].sweep >= 300){
+      const g = arcGroups[k];
+      circles.push({ x: g.x, y: g.y, r: g.r, layer: g.layer, e: null, view: g.view, isHole: true });
+    }
+    if (circles.length < 1) return [];
     // ========== 和 R33 一致：排除外轮廓大圆 ==========
     if (circles.length >= 5){
       const sortedByR = [...circles].sort((a, b) => b.r - a.r);
@@ -27797,28 +29165,27 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       }
     }
     const realHoles = circles.filter(c => c.isHole);
-    // edges 里也需要排除大轮廓圆本身（外轮廓圆当 edge 会和孔产生边距误报）
-    // 但 edges 是 LINE/LWPOLYLINE，和 CIRCLE 是不同实体类型，所以只需要让 circles 里排除大圆即可
+    // 收集外轮廓线段（LINE + LWPOLYLINE 各段），标记 view + layer
     const edges = [];
     for (const e of ents){
       if (!usableLayer(e)) continue;
+      const vk = viewIdOf(e) || 'na';
+      const ly = _ln(e);
       if (e.type === 'LINE'){
-        const seg = { x1: Number(getG(e, 10)), y1: Number(getG(e, 20)),
-                      x2: Number(getG(e, 11)), y2: Number(getG(e, 21)),
-                      layer: String(getG(e, 8) || '0').trim(), e };
-        if ([seg.x1, seg.y1, seg.x2, seg.y2].every(Number.isFinite)) edges.push(seg);
+        const x1=Number(getG(e,10)), y1=Number(getG(e,20)), x2=Number(getG(e,11)), y2=Number(getG(e,21));
+        if ([x1,y1,x2,y2].every(Number.isFinite)) edges.push({ x1, y1, x2, y2, layer: ly, view: vk, e });
       } else if (e.type === 'LWPOLYLINE'){
         const pts = polyPoints(e);
-        const layer = String(getG(e, 8) || '0').trim();
         for (let i = 1; i < pts.length; i++){
-          edges.push({ x1: pts[i-1].x, y1: pts[i-1].y, x2: pts[i].x, y2: pts[i].y, layer, e });
+          edges.push({ x1: pts[i-1].x, y1: pts[i-1].y, x2: pts[i].x, y2: pts[i].y, layer: ly, view: vk, e });
         }
         if ((Number(getG(e, 70)) & 1) === 1 && pts.length > 2){
           const a = pts[pts.length - 1], b = pts[0];
-          edges.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, layer, e });
+          edges.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, layer: ly, view: vk, e });
         }
       }
     }
+    if (!realHoles.length || !edges.length) return [];
     function ptSegDist(cx, cy, x1, y1, x2, y2){
       const dx = x2 - x1, dy = y2 - y1;
       const len2 = dx * dx + dy * dy;
@@ -27832,10 +29199,10 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       let minCenter = Infinity, minClear = Infinity;
       const insideEps = Math.max(1e-6, c.r * 0.02);
       for (const seg of edges){
-        // 只在**同一图层内**算孔边距——跨图层可能是不同视图
-        if (seg.layer !== c.layer) continue;
+        // 同视图 + 同图层才匹配——跨视图（不同投影视图）或跨图层（孔在"尺寸"层，轮廓在"轮廓"层）都跳过
+        if (seg.view !== c.view || seg.layer !== c.layer) continue;
         const d = ptSegDist(c.x, c.y, seg.x1, seg.y1, seg.x2, seg.y2);
-        if (d < c.r - insideEps) continue;   // 孔内部的线跳过
+        if (d < c.r - insideEps) continue;   // 孔内部的线跳过（中心线穿过孔心等）
         const clear = d - c.r;
         if (clear < minClear){ minClear = clear; minCenter = d; }
       }
@@ -27843,10 +29210,10 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       if (minClear < Infinity && minClear < dia){
         issues.push({
           level: 'info', rule: '规范-最小边距',
-          title: `孔边距轮廓仅 ${minClear.toFixed(2)}mm`,
-          detail: `孔边到最近有效轮廓的净距仅 ${minClear.toFixed(2)}mm（圆心距 ${minCenter.toFixed(2)}mm，半径 ${c.r.toFixed(2)}mm，直径 ${dia.toFixed(2)}mm）。` +
+          title: `孔边距轮廓仅 ${minClear.toFixed(2)}mm（≈${(minClear/dia).toFixed(2)}×Ø）`,
+          detail: `孔边到最近有效轮廓的净距仅 ${minClear.toFixed(2)}mm（圆心距 ${minCenter.toFixed(2)}mm，孔径 ${dia.toFixed(2)}mm）。` +
                   '冲压/激光切割下限通常要求孔边距 ≥ 孔径，过小会导致板材撕裂或变形。' +
-                  `（图层「${c.layer}」内检测，已排除不同视图、中心线、标注线和隐藏线）`,
+                  `（视图 ${c.view}、图层「${c.layer}」内检测，已排除中心线、隐藏线和跨视图匹配）`,
           ent: c.e || null,
         });
       }
@@ -28299,8 +29666,9 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
   }
 
   // ---------- 规则 43：内尖角无法清根（CNC） ----------
-  // 两个相邻的 plane 面法向夹角 > 170°（几乎重合但方向相反）→ CNC 内清根困难。
-  // 只比较 plane 面之间的夹角，curved/spline 面跳过。
+  // 两个相邻 plane 面的法向夹角在中间范围（非平行、非反向）且两面质心很近 → 内尖角。
+  // angDeg 约 90°：真正两面正交相交；angDeg 接近 180° 是薄板正反两面（排除）。
+  // angDeg 接近 0° 是两面法向几乎同向（平行同侧，排除）。
   function ruleSharpInteriorCorner(meshSrcs){
     const issues = [];
     for (const src of meshSrcs || []){
@@ -28309,14 +29677,13 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       const bfs = src.brep_faces;
       if (!pos || !idx || !bfs || bfs.length < 2) continue;
       // 计算每个 brep_face 的类型和法向均值
+      // V0.3：plane face 自身面积必须 ≥ 8mm²，否则过滤 tessellation 噪声
+      // （螺纹孔/沉孔圆柱面 tessellation 相邻片 area≈2πrh/N≈5-8mm²，一律排除）
       const faceInfos = [];
       for (let fi = 0; fi < bfs.length; fi++){
         const bf = bfs[fi];
         const fStats = faceStats(pos, idx, bf.first, bf.last);
-        if (fStats.type === 'plane'){
-          const nn = Math.hypot(fStats.centroid[0], fStats.centroid[1], fStats.centroid[2]) || 1;
-          // plane 面法向 ≈ 面质心到原点方向（简化近似，非精确）
-          // 更准确：用质心处法向均值
+        if (fStats.type === 'plane' && fStats.area >= 8){
           let nx = 0, ny = 0, nz = 0;
           for (let ti = bf.first; ti <= bf.last; ti++){
             const vi = idx[ti*3];
@@ -28329,19 +29696,21 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
           faceInfos.push({ nx, ny, nz, centroid: fStats.centroid, area: fStats.area });
         }
       }
-      // 两两比较法向夹角
       for (let i = 0; i < faceInfos.length && issues.length < MAX_PER_RULE; i++){
         for (let j = i + 1; j < faceInfos.length && issues.length < MAX_PER_RULE; j++){
           const a = faceInfos[i], b = faceInfos[j];
           const dot = a.nx*b.nx + a.ny*b.ny + a.nz*b.nz;
           const angDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
-          // 法向夹角接近 180° 且两面质心很近 → 内尖角
           const near = Math.hypot(a.centroid[0]-b.centroid[0], a.centroid[1]-b.centroid[1], a.centroid[2]-b.centroid[2]);
-          if (angDeg > 165 && angDeg < 180 && near < 500){   // 放宽质心距离，覆盖不同尺度
+          // V0.2 修正：angDeg 30~150° 才是真正相交的内尖角
+          // angDeg > 165° 几乎总是薄板正反两面（法向反向），排除
+          // angDeg < 15° 是法向几乎同向（平行同侧），排除
+          // near < 5mm：tessellation 邻居（圆柱面被拆成多个 plane face），排除
+          if (near > 5 && near < 500 && angDeg >= 30 && angDeg <= 150){
             issues.push({
               level: 'info', rule: 'CNC-内尖角',
               title: `检测到内尖角（${angDeg.toFixed(0)}°）可能无法清根`,
-              detail: `「${src.name || '零件'}」两个相邻平面法向夹角 ${angDeg.toFixed(1)}°（接近 180°）。` +
+              detail: `「${src.name || '零件'}」两个相邻平面法向夹角 ${angDeg.toFixed(1)}°。` +
                       'CNC 铣削时内尖角处刀具无法完全清根，会残留材料。建议增加 ≥R0.5 的圆角过渡。',
             });
           }
@@ -28769,32 +30138,34 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       const idx = src.index?.array;
       const bfs = src.brep_faces;
       if (!pos || !idx || !bfs || bfs.length < 2) continue;
+      // V0.3：用 faceStats 判断 plane 类型 + 面积过滤（与 R43 对齐）
       const planeInfos = [];
       for (let fi = 0; fi < bfs.length; fi++){
         const bf = bfs[fi];
-        let nx = 0, ny = 0, nz = 0, cx = 0, cy = 0, cz = 0;
+        const fStats = faceStats(pos, idx, bf.first, bf.last);
+        if (fStats.type !== 'plane' || fStats.area < 8) continue;
+        let nx = 0, ny = 0, nz = 0;
         for (let ti = bf.first; ti <= bf.last; ti++){
           const vi = idx[ti*3];
           nx += src.attributes.normal.array[vi*3];
           ny += src.attributes.normal.array[vi*3+1];
           nz += src.attributes.normal.array[vi*3+2];
-          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
-          const p1 = [pos[idx[ti*3+1]*3],pos[idx[ti*3+1]*3+1],pos[idx[ti*3+1]*3+2]];
-          const p2 = [pos[idx[ti*3+2]*3],pos[idx[ti*3+2]*3+1],pos[idx[ti*3+2]*3+2]];
-          cx += (p0[0]+p1[0]+p2[0])/3; cy += (p0[1]+p1[1]+p2[1])/3; cz += (p0[2]+p1[2]+p2[2])/3;
         }
         const nl = Math.hypot(nx, ny, nz) || 1;
-        const cnt = bf.last - bf.first + 1;
-        planeInfos.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, cx: cx/cnt, cy: cy/cnt, cz: cz/cnt });
+        planeInfos.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, cx: fStats.centroid[0], cy: fStats.centroid[1], cz: fStats.centroid[2] });
       }
       for (let i = 0; i < planeInfos.length && issues.length < MAX_PER_RULE; i++){
         for (let j = i + 1; j < planeInfos.length && issues.length < MAX_PER_RULE; j++){
           const a = planeInfos[i], b = planeInfos[j];
           const dot = a.nx*b.nx + a.ny*b.ny + a.nz*b.nz;
           const angDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
-          if (angDeg <= 165 || angDeg >= 180) continue;
+          // V0.2 修正：angDeg 在中间范围才是真正相交的内尖角
+          // angDeg < 30°（法向几乎同向）→ 平行同侧，跳过
+          // angDeg > 150°（法向几乎反向）→ 薄板正反两面，跳过
+          if (angDeg < 30 || angDeg > 150) continue;
           const near = Math.hypot(a.cx-b.cx, a.cy-b.cy, a.cz-b.cz);
-          if (near > 200) continue;
+          // near < 5mm：tessellation 邻居（圆柱面被拆成多个 plane face），跳过
+          if (near < 5 || near > 200) continue;
           issues.push({
             level: 'warn', rule: 'CNC-内尖角清根',
             title: `${src.name || '零件'} 内尖角 ${angDeg.toFixed(0)}°（刀具 R${CUTTER_R} 无法清根）`,
@@ -28960,23 +30331,21 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       const idx = src.index?.array;
       const bfs = src.brep_faces;
       if (!pos || !idx || !bfs || bfs.length < 2) continue;
+      // V0.3：用 faceStats 判断 plane 类型 + 面积过滤（与 R43/R53 对齐）
       const planeInfos = [];
       for (let fi = 0; fi < bfs.length; fi++){
         const bf = bfs[fi];
-        let nx = 0, ny = 0, nz = 0, cx = 0, cy = 0, cz = 0;
+        const fStats = faceStats(pos, idx, bf.first, bf.last);
+        if (fStats.type !== 'plane' || fStats.area < 8) continue;
+        let nx = 0, ny = 0, nz = 0;
         for (let ti = bf.first; ti <= bf.last; ti++){
           const vi = idx[ti*3];
           nx += src.attributes.normal.array[vi*3];
           ny += src.attributes.normal.array[vi*3+1];
           nz += src.attributes.normal.array[vi*3+2];
-          const p0 = [pos[vi*3],pos[vi*3+1],pos[vi*3+2]];
-          const p1 = [pos[idx[ti*3+1]*3],pos[idx[ti*3+1]*3+1],pos[idx[ti*3+1]*3+2]];
-          const p2 = [pos[idx[ti*3+2]*3],pos[idx[ti*3+2]*3+1],pos[idx[ti*3+2]*3+2]];
-          cx += (p0[0]+p1[0]+p2[0])/3; cy += (p0[1]+p1[1]+p2[1])/3; cz += (p0[2]+p1[2]+p2[2])/3;
         }
         const nl = Math.hypot(nx, ny, nz) || 1;
-        const cnt = bf.last - bf.first + 1;
-        planeInfos.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, cx: cx/cnt, cy: cy/cnt, cz: cz/cnt });
+        planeInfos.push({ nx: nx/nl, ny: ny/nl, nz: nz/nl, cx: fStats.centroid[0], cy: fStats.centroid[1], cz: fStats.centroid[2] });
       }
       for (let i = 0; i < planeInfos.length && issues.length < MAX_PER_RULE; i++){
         for (let j = i + 1; j < planeInfos.length && issues.length < MAX_PER_RULE; j++){
@@ -28985,7 +30354,7 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
           const angDeg = Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
           if (angDeg >= 60) continue;   // 夹角不够小
           const near = Math.hypot(a.cx-b.cx, a.cy-b.cy, a.cz-b.cz);
-          if (near > 200) continue;
+          if (near < 5 || near > 200) continue;  // near<5mm 是 tessellation 邻居
           issues.push({
             level: 'info', rule: 'CNC-外尖角无圆角',
             title: `${src.name || '零件'} 外尖角 ${angDeg.toFixed(0)}°`,
@@ -30098,7 +31467,7 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       '#rvSidebar{position:fixed;top:0;right:0;bottom:0;width:380px;max-width:92vw;' +
       'background:var(--rv-bg,#1e2228);color:var(--rv-fg,#e5e7eb);' +
       'border-left:1px solid rgba(128,128,128,.25);box-shadow:-4px 0 20px rgba(0,0,0,.35);' +
-      'z-index:9999;display:flex;flex-direction:column;transform:translateX(0);transition:transform .2s ease;}',
+      'z-index:10001;display:flex;flex-direction:column;transform:translateX(0);transition:transform .2s ease;}',
       '#rvSidebar.hidden{transform:translateX(100%);pointer-events:none}',
       '#rvSidebar.collapsed{height:42px;bottom:auto}',
       '#rvSidebar.collapsed #rvTabs,#rvSidebar.collapsed #rvPaneRules,#rvSidebar.collapsed #rvPaneAI{display:none}',
@@ -30107,6 +31476,12 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       'font-size:12.5px;font-weight:600;flex:0 0 auto;cursor:pointer;user-select:none}',
       '#rvHead .rvSub{opacity:.55;font-weight:400;margin-left:auto;font-size:11.5px}',
       '#rvTabs{display:flex;gap:0;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.06);flex:0 0 auto}',
+      '#rvCategoryBar{display:flex;gap:5px;padding:7px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.04);flex:0 0 auto}' +
+      '.rvCatBtn{flex:1;background:transparent;border:1px solid rgba(128,128,128,.3);border-radius:5px;color:inherit;padding:4px 6px;font-size:11px;cursor:pointer;opacity:.72}' +
+      '.rvCatBtn.active{opacity:1;background:rgba(74,158,255,.14);border-color:rgba(74,158,255,.55);color:#8dc4ff}' +
+      '.rvCatBtn[data-cat=manufacturing].active{background:rgba(245,165,36,.13);border-color:rgba(245,165,36,.55);color:#f7bd61}' +
+      '.rvCatBadge{display:inline-block;margin-left:5px;padding:0 5px;border-radius:3px;font-size:9.5px;font-weight:400;vertical-align:1px;background:rgba(74,158,255,.15);color:#8dc4ff}' +
+      '.rvCatBadge.manufacturing{background:rgba(245,165,36,.15);color:#f7bd61}',
       '.rvTab{flex:1;background:none;border:none;color:var(--txt,#e6e9ef);opacity:.55;font-size:12.5px;padding:7px 0;cursor:pointer;border-bottom:2px solid transparent;transition:all .15s}' +
       '.rvTab b{margin-left:3px;color:#3b9dff;font-weight:600}' +
       '.rvTab.active{opacity:1;border-bottom-color:#4a9eff}' +
@@ -30373,28 +31748,33 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
   function buildReportHTML(issues, img){
     const cnt = { error: 0, warn: 0, info: 0 };
     for (const i of issues) cnt[i.level] = (cnt[i.level] || 0) + 1;
-    const groups = new Map();
-    for (const i of issues){
-      if (!groups.has(i.rule)) groups.set(i.rule, []);
-      groups.get(i.rule).push(i);
-    }
-
     let rows = '';
-    for (const [rule, list] of groups){
-      rows += '<h2>' + escapeHtml(rule) + ' <span class="n">' + list.length + '</span></h2>' +
-              '<table><thead><tr><th style="width:42px">#</th><th style="width:52px">等级</th>' +
-              '<th>问题</th><th style="width:120px">坐标</th></tr></thead><tbody>';
-      for (const it of list){
-        const [x, y] = entXY(it.ent);
-        rows += '<tr><td>' + (it.no || 0) + '</td>' +
-                '<td><span class="lv ' + it.level + '">' + LEVEL[it.level] + '</span></td>' +
-                '<td><div class="t">' + escapeHtml(it.title) + '</div>' +
-                '<div class="d">' + escapeHtml(it.detail) + '</div></td>' +
-                '<td class="xy">' + (x ? 'X ' + x + '<br>Y ' + y : '整图级') + '</td></tr>';
+    const catCounts = { design: 0, manufacturing: 0 };
+    for (const i of issues) catCounts[reviewCategory(i)]++;
+    for (const cat of ['design', 'manufacturing']){
+      const catIssues = issues.filter(i => reviewCategory(i) === cat);
+      if (!catIssues.length) continue;
+      rows += '<h2 class="catHeader ' + cat + '">' + REVIEW_CATEGORY_LABELS[cat] + ' <span class="n">' + catIssues.length + '</span></h2>';
+      const groups = new Map();
+      for (const i of catIssues){
+        if (!groups.has(i.rule)) groups.set(i.rule, []);
+        groups.get(i.rule).push(i);
       }
-      rows += '</tbody></table>';
+      for (const [rule, list] of groups){
+        rows += '<h3>' + escapeHtml(rule) + ' <span class="n">' + list.length + '</span></h3>' +
+                '<table><thead><tr><th style="width:42px">#</th><th style="width:52px">等级</th>' +
+                '<th>问题</th><th style="width:120px">坐标</th></tr></thead><tbody>';
+        for (const it of list){
+          const [x, y] = entXY(it.ent);
+          rows += '<tr><td>' + (it.no || 0) + '</td>' +
+                  '<td><span class="lv ' + it.level + '">' + LEVEL[it.level] + '</span></td>' +
+                  '<td><div class="t">' + escapeHtml(it.title) + '</div>' +
+                  '<div class="d">' + escapeHtml(it.detail) + '</div></td>' +
+                  '<td class="xy">' + (x ? 'X ' + x + '<br>Y ' + y : '整图级') + '</td></tr>';
+        }
+        rows += '</tbody></table>';
+      }
     }
-
     return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
       '<title>审图报告 - ' + escapeHtml(baseName()) + '</title><style>' +
       'body{margin:0;padding:32px 36px 48px;font:13.5px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#22292f;background:#fff}' +
@@ -30403,6 +31783,12 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       '.sum{display:flex;gap:10px;margin-bottom:22px}' +
       '.badge{padding:4px 12px;border-radius:4px;font-size:12.5px;color:#fff}' +
       '.badge.error{background:#d9534f}.badge.warn{background:#e0a03a}.badge.info{background:#4a9eff}' +
+      '.badge.cat-design{background:#2f6fb0}.badge.cat-mfg{background:#a66b16}' +
+      'h2.catHeader{font-size:17px;margin:30px 0 8px;padding:8px 12px;border-radius:6px;border:none}' +
+      'h2.catHeader.design{background:#eaf3fc;color:#235d94}' +
+      'h2.catHeader.manufacturing{background:#fff4e3;color:#89570e}' +
+      'h3{font-size:13px;margin:18px 0 7px;padding-bottom:4px;border-bottom:1px solid #e3e6ea;font-weight:600}' +
+      'h3 .n{font-weight:400;color:#8b949c;font-size:11.5px}' +
       'h2{font-size:14px;margin:26px 0 9px;padding-bottom:5px;border-bottom:1px solid #e3e6ea;font-weight:600}' +
       'h2 .n{font-weight:400;color:#8b949c;font-size:12px}' +
       'table{width:100%;border-collapse:collapse}' +
@@ -30428,7 +31814,9 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       '<div class="sum">' +
       '<span class="badge error">错误 ' + cnt.error + '</span>' +
       '<span class="badge warn">警告 ' + cnt.warn + '</span>' +
-      '<span class="badge info">提示 ' + cnt.info + '</span></div>' +
+      '<span class="badge info">提示 ' + cnt.info + '</span>' +
+      '<span class="badge cat-design">设计审图 ' + catCounts.design + '</span>' +
+      '<span class="badge cat-mfg">加工审图 ' + catCounts.manufacturing + '</span></div>' +
       (img ? '<div class="shot"><img src="' + img + '" alt="图面"></div>' +
              '<div class="cap">图面快照（生成时的视图状态，仅供参考定位）</div>' : '') +
       (issues.length ? rows : '<div class="none">未发现规则问题。</div>') +
@@ -30449,11 +31837,11 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
   }
   function buildCSV(issues){
-    const head = ['序号', '等级', '规则', '问题', '详情', 'X', 'Y'];
+    const head = ['序号', '分类', '等级', '规则', '问题', '详情', 'X', 'Y'];
     const lines = [head.map(csvCell).join(',')];
     issues.forEach((it, i) => {
       const [x, y] = entXY(it.ent);
-      lines.push([i + 1, LEVEL[it.level], it.rule, it.title, it.detail, x, y].map(csvCell).join(','));
+      lines.push([i + 1, REVIEW_CATEGORY_LABELS[reviewCategory(it)], LEVEL[it.level], it.rule, it.title, it.detail, x, y].map(csvCell).join(','));
     });
     return '\uFEFF' + lines.join('\r\n');
   }
@@ -30472,6 +31860,7 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
   }
 
   let _rvFilter = 'all';
+  let _rvCategory = 'all';
   let _rvQuery = '';
   let _rvCollapsed = false;
   let _rvTab = 'rules';   // 'rules' | 'ai'
@@ -30495,6 +31884,11 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
         '<button class="rvTab" data-tab="ai">✨ AI 解读</button>' +
       '</div>' +
       '<div id="rvPaneRules">' +
+        '<div id="rvCategoryBar">' +
+          '<button class="rvCatBtn active" data-cat="all">全部 <b id="rvCatAll">0</b></button>' +
+          '<button class="rvCatBtn" data-cat="design">设计审图 <b id="rvCatDesign">0</b></button>' +
+          '<button class="rvCatBtn" data-cat="manufacturing">加工审图 <b id="rvCatMfg">0</b></button>' +
+        '</div>' +
         '<div id="rvStats">' +
           '<div id="rvPie">' +
             '<div id="rvPieInner"></div>' +
@@ -30557,6 +31951,15 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
         if (_rvTab === 'ai' && !_aiCached){
           _triggerAIReview();
         }
+      });
+    });
+    // 分类筛选事件
+    sb.querySelectorAll('.rvCatBtn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        sb.querySelectorAll('.rvCatBtn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        _rvCategory = btn.dataset.cat;
+        applySidebarFilter();
       });
     });
     // 筛选按钮事件
@@ -30717,9 +32120,10 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       const lv = el.dataset.lv;
       const text = (el.dataset.text || '').toLowerCase();
       const lvOk = (_rvFilter === 'all' || _rvFilter === lv);
+      const catOk = (_rvCategory === 'all' || _rvCategory === el.dataset.cat);
       const qOk = (!_rvQuery || text.includes(_rvQuery));
-      el.classList.toggle('hide', !(lvOk && qOk));
-      if (lvOk && qOk) visible++;
+      el.classList.toggle('hide', !(lvOk && catOk && qOk));
+      if (lvOk && catOk && qOk) visible++;
     }
     // 标题栏显示剩余条目
     sb.querySelector('#rvSub').textContent =
@@ -30745,6 +32149,11 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     sb.querySelector('#rvCntW').textContent = cnt.warn;
     sb.querySelector('#rvCntI').textContent = cnt.info;
     sb.querySelector('#rvTabCnt').textContent = issues.length;
+    const designCount = issues.filter(i => i.category === 'design').length;
+    const mfgCount = issues.filter(i => i.category === 'manufacturing').length;
+    sb.querySelector('#rvCatAll').textContent = issues.length;
+    sb.querySelector('#rvCatDesign').textContent = designCount;
+    sb.querySelector('#rvCatMfg').textContent = mfgCount;
     // 统计面板（conic-gradient 饼图 + 级别徽章）
     sb.querySelector('#rvStatE').textContent = cnt.error;
     sb.querySelector('#rvStatW').textContent = cnt.warn;
@@ -30787,11 +32196,14 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     const list = sb.querySelector('#rvList');
     list.innerHTML = issues.length
       ? issues.map((it, i) => {
-          const blob = (escapeHtml(it.title) + ' ' + escapeHtml(it.rule) + ' ' + escapeHtml(it.detail)).toLowerCase();
-          return '<div class="rvItem" data-rv="' + i + '" data-lv="' + it.level +
+          const cat = it.category || 'design';
+          const catLabel = REVIEW_CATEGORY_LABELS[cat] || REVIEW_CATEGORY_LABELS.design;
+          const blob = (escapeHtml(it.title) + ' ' + escapeHtml(it.rule) + ' ' + escapeHtml(it.detail) + ' ' + catLabel).toLowerCase();
+          return '<div class="rvItem" data-rv="' + i + '" data-lv="' + it.level + '" data-cat="' + cat +
                  '" data-text="' + blob + '">' +
             '<span class="rvTag" style="background:' + COLOR[it.level] + '">' + LEVEL[it.level] + '</span>' +
             '<div><div class="rvT">' + escapeHtml(it.title) +
+              ' <span class="rvCatBadge ' + cat + '">' + catLabel + '</span>' +
               ' <span class="rvRule">· ' + escapeHtml(it.rule) + '</span></div>' +
               '<div class="rvD">' + escapeHtml(it.detail) + '</div></div>' +
             '<button class="rvIgnore" data-ignore="' + i + '" title="忽略此类问题，可在恢复误报中找回">忽略</button>' +
@@ -30938,6 +32350,7 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       }
       issues = filterIssuesByProcess(issues, selectedProcesses);
       issues = issues.filter(it => !_ignored.has(issueKey(it)));
+      issues.forEach(it => { it.category = reviewCategory(it); });
       const order = { error: 0, warn: 1, info: 2 };
       issues.sort((a, b) => order[a.level] - order[b.level]);
       numberIssues(issues);
@@ -30992,6 +32405,7 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     processSummary,
     _filterIssuesByProcess: filterIssuesByProcess,
     _issueProcesses: issueProcesses,
+    _reviewCategory: reviewCategory,
     getIssues: () => _issues,
     isMarking: () => _markOn,
     _drawMarks: drawMarks,

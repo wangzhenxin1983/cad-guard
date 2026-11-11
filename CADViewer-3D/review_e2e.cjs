@@ -429,6 +429,20 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
     out.proc_sheet = rulesOf(['sheet']);
     out.proc_mold = rulesOf(['mold']);
 
+    // 设计审图 / 加工审图分类
+    out.cat_design = CR._reviewCategory({ rule: '重复标注' });
+    out.cat_mfg = CR._reviewCategory({ rule: 'CNC-最小特征' });
+    out.cat_thread = CR._reviewCategory({ rule: '工艺性-螺纹' });
+    out.cat_minEdge = CR._reviewCategory({ rule: '规范-最小边距' });
+    const catIssues = [
+      { level: 'info', rule: '重复标注', title: '设计问题', detail: '', ent: null, category: 'design' },
+      { level: 'info', rule: 'CNC-最小特征', title: '加工问题', detail: '', ent: null, category: 'manufacturing' },
+    ];
+    const catHtml = CR._buildReportHTML(catIssues, '');
+    const catCsv = CR._buildCSV(catIssues);
+    out.cat_report = /catHeader design/.test(catHtml) && /catHeader manufacturing/.test(catHtml);
+    out.cat_csv = catCsv.includes('"分类"') && catCsv.includes('"设计审图"') && catCsv.includes('"加工审图"');
+
     // 规则 26：焊缝标注缺焊脚值
     out.r26_none = R.ruleWeldK(tx('零件图')).length;
     out.r26_ok = R.ruleWeldK(tx('角焊 K=3')).length;
@@ -563,9 +577,9 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
   chk('R33 极小圆（中心标记）跳过', unit.r33_tinyCircleSkip === 0, JSON.stringify({ tiny: unit.r33_tinyCircleSkip }));
   chk('R34 穿过孔心的中心线不再产生 0.00mm 误报', unit.r34_centerline0 === 0, JSON.stringify({ centerline0: unit.r34_centerline0 }));
   chk('R34 中心线图层即使靠近孔边也跳过', unit.r34_centerLayer === 0, JSON.stringify({ centerLayer: unit.r34_centerLayer }));
-  chk('R34 暂时禁用：孔边距检测待视图识别后重写', unit.r34_close === 0, JSON.stringify({ close: unit.r34_close }));
+  chk('R34 孔边距偏小（3.5-3.2=0.3 < 6.4）能检出 1 条', unit.r34_close === 1, JSON.stringify({ close: unit.r34_close }));
   chk('R34 孔边净距充足时不报警', unit.r34_ok === 0, JSON.stringify({ ok: unit.r34_ok }));
-  chk('R34 暂时禁用：问题项无实体定位', unit.r34_hasEnt === false, JSON.stringify({ hasEnt: unit.r34_hasEnt }));
+  chk('R34 问题项有 CIRCLE 实体定位', unit.r34_hasEnt === true, JSON.stringify({ hasEnt: unit.r34_hasEnt }));
   chk('R34 不同图层（不同视图）的孔和轮廓不误报', unit.r34_diffLayerSilent === 0, JSON.stringify({ diffLayer: unit.r34_diffLayerSilent }));
   chk('R34 极小圆（中心标记）跳过', unit.r34_tinyCircleSkip === 0, JSON.stringify({ tiny: unit.r34_tinyCircleSkip }));
   chk('R15 螺纹-底孔：匹配/通孔/无底孔静默，明显不符时报警',
@@ -619,6 +633,11 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
   chk('工艺范围：激光切割规则仅在选择激光后运行', unit.proc_laser.includes('激光切割-开轮廓') && unit.proc_laser.includes('规范-最小边距'), JSON.stringify(unit.proc_laser));
   chk('工艺范围：钣金规则仅在选择钣金后运行', unit.proc_sheet.includes('钣金-孔到折弯距离') && unit.proc_sheet.includes('规范-最小边距'), JSON.stringify(unit.proc_sheet));
   chk('工艺范围：模具规则仅在选择模具后运行', unit.proc_mold.includes('注塑-倒扣') && !unit.proc_mold.includes('3D打印-最小孔径'), JSON.stringify(unit.proc_mold));
+  chk('审图分类：设计问题归入设计审图', unit.cat_design === 'design', unit.cat_design);
+  chk('审图分类：CNC 和螺纹规则归入加工审图', unit.cat_mfg === 'manufacturing' && unit.cat_thread === 'manufacturing', JSON.stringify({ cnc: unit.cat_mfg, thread: unit.cat_thread }));
+  chk('审图分类：孔边距归入加工审图', unit.cat_minEdge === 'manufacturing', unit.cat_minEdge);
+  chk('HTML 报告按设计/加工分类分组', unit.cat_report === true, String(unit.cat_report));
+  chk('CSV 导出包含分类列和分类值', unit.cat_csv === true, String(unit.cat_csv));
   chk('R26 焊缝缺焊脚：无关键词静默，有数值静默，缺数值提示',
       unit.r26_none === 0 && unit.r26_ok === 0 && unit.r26_bad === 1,
       JSON.stringify({ none: unit.r26_none, ok: unit.r26_ok, bad: unit.r26_bad }));
@@ -866,6 +885,19 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
   });
   chk('工艺选择界面提供 5 类加工工艺', procUI.before.chips === 5, JSON.stringify(procUI.before));
   chk('未选择工艺时明确提示仅通用规则', /仅通用图纸规范/.test(procUI.before.summary), procUI.before.summary);
+  const catUI = await p.evaluate(() => ({
+    buttons: document.querySelectorAll('.rvCatBtn').length,
+    all: document.getElementById('rvCatAll')?.textContent,
+    design: document.getElementById('rvCatDesign')?.textContent,
+    mfg: document.getElementById('rvCatMfg')?.textContent,
+  }));
+  chk('审图侧栏提供全部/设计/加工分类', catUI.buttons === 3 && catUI.all === '1' && catUI.design === '1' && catUI.mfg === '0', JSON.stringify(catUI));
+  await p.click('.rvCatBtn[data-cat="manufacturing"]');
+  const mfgVisible = await p.evaluate(() => document.querySelectorAll('.rvItem:not(.hide)').length);
+  await p.click('.rvCatBtn[data-cat="design"]');
+  const designVisible = await p.evaluate(() => document.querySelectorAll('.rvItem:not(.hide)').length);
+  await p.click('.rvCatBtn[data-cat="all"]');
+  chk('分类筛选可分别显示设计/加工结果', mfgVisible === 0 && designVisible === 1, JSON.stringify({ mfgVisible, designVisible }));
   chk('多工艺选择摘要正确更新', /CNC 加工/.test(procUI.afterSummary) && /3D 打印/.test(procUI.afterSummary), procUI.afterSummary);
   chk('真实图纸审查不报内部错误', real.n > 0 && !real.rules.includes('内部错误'), real.n + ' 条，涉及：' + real.rules.join('/'));
   // REVIEW_DUMP=1 时打印逐条明细，用于人工核对误报（默认关闭）

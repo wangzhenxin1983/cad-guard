@@ -41,6 +41,7 @@ const CORS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'
   await p.waitForTimeout(1200);
   await p.evaluate(()=>{ for(const k of Object.keys(localStorage)) if(k.startsWith('cad3d_ai_')) localStorage.removeItem(k); });
   await p.evaluate(()=>window.CADAI.open());
+  await p.evaluate(()=>window.CADAI.setMode('2d'));
   await p.check('#aiConsent');
   // 填写基础配置（本套件统一用 mock，Key 留空验证 D 场景）
   await p.fill('#aiBase','https://mock.local/v1');

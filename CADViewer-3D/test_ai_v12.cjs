@@ -1,4 +1,4 @@
-// V1.3.0 E2E：AI 绘图功能（2D + 3D，含预览确认与安全配置）
+// E2E：AI 工程助手配置与受控 2D/3D 生成（含预览确认与安全配置）
 // 全部 LLM 调用用 Playwright route 拦截 mock，不需要真实 API key。
 // 覆盖：面板开关 / 配置持久化 / JSON 容错 / 2D 生成落画布 + 撤销 / 错误提示 / 3D 生成落场景 + 撤销
 const {resolvePlaywright,resolveEdge,pageUrl}=require('./test_helpers.cjs');
@@ -36,7 +36,7 @@ const CORS_HEADERS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Head
 
   // ===== 1) 面板开关 =====
   const hasBtn=await p.evaluate(()=>!!document.getElementById('btnAI'));
-  chk('工具栏出现 AI 绘图按钮', hasBtn);
+  chk('工具栏出现 AI 工程助手入口', hasBtn);
   await p.click('#btnAI');
   let vis=await p.evaluate(()=>document.getElementById('aiPanel').classList.contains('show'));
   chk('点击打开面板', vis===true);

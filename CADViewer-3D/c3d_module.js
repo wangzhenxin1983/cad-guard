@@ -14,9 +14,13 @@
 'use strict';
 (function(){
   if (window.CAD3D) return;   // 防重复注入
-  const MODULE_VERSION = window.CAD_APP_VERSION || '1.3.3';
-  const EXT_RE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx)$/i;
-  const EXT_3D_TEXT = '（3D 支持 .step/.stp/.iges/.igs/.stl/.obj/.gltf/.glb/.ply/.dae/.3mf/.fbx）';
+  const MODULE_VERSION = window.CAD_APP_VERSION || '1.5.2';
+  const EXT_RE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx|brep|brp|sldprt|sldasm|slddrw|prt|asm|drw|creo|x_t|x_b|sat|sab|ifc)$/i;
+  // 真正能被 occt-import-js 直接解析的格式（专有格式会触发引导提示）
+  const EXT_PARSEABLE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx|brep|brp)$/i;
+  // 专有格式 → 引导用户导出 STEP
+  const EXT_PROPRIETARY = /\.(sldprt|sldasm|slddrw|prt|asm|drw|creo|x_t|x_b|sat|sab|ifc)$/i;
+  const EXT_3D_TEXT = '（3D 支持 .step/.stp/.iges/.igs/.stl/.obj/.gltf/.glb/.ply/.dae/.3mf/.fbx/.brep）；SolidWorks/Creo/Parasolid/ACIS 格式请先导出 STEP。';
   const EDGE_THRESH = 25;         // 边线二面角阈值(度)
   const EDGE_AUTO_OFF = 200000;   // 超过此三角面数自动关边线
   const FILE_WARN = 50 * 1024 * 1024;
@@ -42,8 +46,8 @@
       + 'font-family:"Segoe UI","Microsoft YaHei",sans-serif;color:#d8e0ec;font-size:13px;'
       + 'flex-direction:column;';
     ov.innerHTML =
-      '<div id="c3dToolbar" style="height:42px;background:#272e3d;border-bottom:1px solid #3a4557;display:flex;align-items:center;gap:8px;padding:0 12px;user-select:none;overflow-x:auto;overflow-y:hidden;flex:none">'
-      +  '<span style="font-weight:600"><b style="color:#3d8bfd">CAD</b> 3D 模式 <span style="color:#8b96a8;font-weight:400;font-size:11px">V' + MODULE_VERSION + '</span></span>'
+      '<div id="c3dToolbar" style="min-height:42px;background:#272e3d;border-bottom:1px solid #3a4557;display:flex;align-items:center;gap:8px;row-gap:6px;padding:8px 12px;user-select:none;flex-wrap:wrap;flex:none">'
+      +  '<span style="font-weight:600;align-self:center"><b style="color:#3d8bfd">机械图纸</b>智能审查平台 · 3D 模式 <span style="color:#8b96a8;font-weight:400;font-size:11px">V' + MODULE_VERSION + '</span></span>'
       +  '<button class="c3d-btn" data-act="fit">⤢ 适应视图</button>'
       +  '<select id="c3dViewSel" class="c3d-btn" title="标准视图"><option value="iso">等轴测</option><option value="front">前视</option><option value="back">后视</option><option value="left">左视</option><option value="right">右视</option><option value="top">俯视</option></select>'
       +  '<button class="c3d-btn" data-act="png" title="将当前 3D 视图保存为 PNG">⬇ 截图</button>'
@@ -62,16 +66,22 @@
       +  '<button class="c3d-btn ed" data-act="del" title="删除选中模型（Delete）">✕ 删除</button>'
       +  '<button class="c3d-btn ed" data-act="reset" title="恢复加载时的位置/姿态">↺ 重置</button>'
       +  '<label class="c3d-btn ed" id="c3dColorLbl" title="修改选中模型颜色">🎨 <input type="color" id="c3dColor" value="#9aa4b2"></label>'
-      +  '<button class="c3d-btn ed" data-act="export" title="将当前场景（含全部编辑）导出为 .glb 下载">⬇ 导出 GLB</button>'
+      +  '<select id="c3dExportSel" class="c3d-btn ed" title="将当前场景导出为多种格式（含全部编辑）">'
+      +    '<option value="glb">⬇ 导出 GLB  (web/3D打印通用)</option>'
+      +    '<option value="stl">⬇ 导出 STL  (工业级三角网格，所有CAD支持)</option>'
+      +    '<option value="step">⬇ 导出 STEP (AP214 三角网格，CAD标准交换)</option>'
+      +    '<option value="obj">⬇ 导出 OBJ  (通用3D交换格式)</option>'
+      +  '</select>'
+      +  '<button class="c3d-btn" data-act="review" title="机械图纸硬规则审查（3D DFM + 2D 尺寸规则）">🔍 审图</button>'
       +  '<span class="c3d-sep"></span>'
-      +  '<span id="c3dFile" style="margin-left:auto;color:#8b96a8;font-size:12px;max-width:22%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>'
-      +  '<button class="c3d-btn" data-act="back" style="border-color:#ff9f43;color:#ff9f43">✕ 返回 2D</button>'
+      +  '<span id="c3dFile" style="color:#8b96a8;font-size:12px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>'
+      +  '<button class="c3d-btn" data-act="back" style="border-color:#ff9f43;color:#ff9f43;margin-left:auto">✕ 返回 2D</button>'
       + '</div>'
       + '<div id="c3dMain" style="position:relative;flex:1;overflow:hidden">'
       +  '<canvas id="c3dGl" style="display:block;outline:none"></canvas>'
       +  '<div id="c3dWelcome" style="display:none;position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;z-index:40;pointer-events:none">'
       +   '<div style="background:rgba(39,46,61,.96);border:1px solid #3a4557;border-radius:12px;padding:22px 32px;max-width:460px;text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.35)">'
-      +    '<div style="font-size:17px;font-weight:600;margin-bottom:8px"><b style="color:#3d8bfd">CAD</b> 3D 模式 <span style="color:#8b96a8;font-weight:400;font-size:12px">V' + MODULE_VERSION + '</span></div>'
+      +    '<div style="font-size:17px;font-weight:600;margin-bottom:8px"><b style="color:#3d8bfd">机械图纸</b>智能审查平台 · 3D 模式 <span style="color:#8b96a8;font-weight:400;font-size:12px">V' + MODULE_VERSION + '</span></div>'
       +    '<div style="color:#8b96a8;font-size:12px;line-height:2">支持格式：STEP/STP · IGES/IGS · STL · OBJ · GLTF/GLB · PLY · DAE · 3MF · FBX<br>'
       +    '点选模型后可 移动(M) / 旋转(R) / 缩放(S) / 改色 / 复制 / 删除 / 重置，Ctrl+Z 撤销<br>支持两点距离测量、标准视图和 PNG 截图；编辑完成可「⬇ 导出 GLB」保存</div>'
       +   '</div>'
@@ -101,9 +111,7 @@
       + '.c3d-btn.dis{opacity:.4;pointer-events:none}'
       + '.c3d-sep{width:1px;height:22px;background:#3a4557;flex:none;margin:0 2px}'
       + '#c3dColor{width:20px;height:15px;padding:0;border:none;background:none;cursor:pointer;vertical-align:-2px}'
-      + '@keyframes c3dsp{to{transform:rotate(360deg)}}' +
-      '#c3dToolbar::-webkit-scrollbar{height:5px}' +
-      '#c3dToolbar::-webkit-scrollbar-thumb{background:#4b5568;border-radius:3px}'
+      + '@keyframes c3dsp{to{transform:rotate(360deg)}}'
       + '</style>';
     document.body.appendChild(ov);
     ui = {
@@ -116,6 +124,7 @@
       color: ov.querySelector('#c3dColor'), colorLbl: ov.querySelector('#c3dColorLbl'),
       stM: ov.querySelector('#c3dStM'), stT: ov.querySelector('#c3dStT'),
       stS: ov.querySelector('#c3dStS'), stTime: ov.querySelector('#c3dStTime'),
+      exportSel: ov.querySelector('#c3dExportSel'),
     };
     ov.querySelectorAll('.c3d-btn').forEach(b => b.onclick = () => act(b.dataset.act));
     ui.color.addEventListener('input', () => { if (selIdx >= 0) setSelColor(ui.color.value); });
@@ -140,6 +149,7 @@
     window.addEventListener('resize', () => { if (isActive() && glReady) onResize(); });
     ui.cancel.addEventListener('click', cancelLoad);
     ui.viewSel.addEventListener('change', () => setView(ui.viewSel.value));
+    if (ui.exportSel) ui.exportSel.addEventListener('change', () => doExportUI(ui.exportSel.value));
     ui.canvas.addEventListener('webglcontextlost', e => {
       e.preventDefault(); glReady = false;
       toast('显卡上下文已丢失，正在等待浏览器恢复…', true);
@@ -177,6 +187,15 @@
     if (a === 'dup'){ duplicateSelected(); return; }
     if (a === 'del'){ deleteSelected(); return; }
     if (a === 'reset'){ resetSelected(); return; }
+    if (a === 'review'){
+      if (window.CADReview && typeof window.CADReview.run === 'function'){
+        // 确保审图侧边栏可见（3D overlay z-index 9999，侧边栏要更高）
+        const sb = document.getElementById('rvSidebar');
+        if (sb){ sb.style.zIndex = '10001'; sb.style.display = 'flex'; }
+        window.CADReview.run();
+      } else { toast('审图模块未加载', true); }
+      return;
+    }
     if (a === 'export'){ doExportUI(); return; }
   }
   function btn(name, on){
@@ -363,11 +382,54 @@
     throw new Error('不支持的格式：.' + e);
   }
 
+  // ---------- 专有格式引导 ----------
+  const PROPRIETARY_GUIDE = {
+    sldprt: { name: 'SolidWorks 零件', exportStep: 'File → Save As → 选择 "STEP AP214 (*.step, *.stp)"', tip: 'STEP 是 ISO 标准格式，保留完整几何 + 装配层级 + 颜色' },
+    sldasm: { name: 'SolidWorks 装配体', exportStep: 'File → Save As → 选择 "STEP AP214 (*.step, *.stp)"', tip: '装配体导出 STEP 会保留零件层级' },
+    slddrw: { name: 'SolidWorks 工程图', exportStep: 'File → Save As → DXF/DWG（2D 图纸）', tip: '工程图建议导出 DXF，用 2D 模式打开' },
+    prt:    { name: 'Creo/ProE 零件 (.prt)', exportStep: 'File → Save As → STEP → AP214/AP242', tip: 'Creo 也可以 File → Export → STEP' },
+    asm:    { name: 'Creo/ProE 装配 (.asm)', exportStep: 'File → Save As → STEP', tip: '装配体会保留子组件结构' },
+    drw:    { name: 'Creo 工程图', exportStep: 'File → Save As → DXF', tip: '工程图建议导出 DXF 用 2D 模式' },
+    creo:   { name: 'Creo 文件', exportStep: 'File → Save As → STEP', tip: '通用 Creo 导出路径' },
+    x_t:    { name: 'Parasolid 文本 (.x_t)', exportStep: '源软件 File → Export → STEP', tip: 'X_T 是 Parasolid 内核格式，无开源浏览器解析器' },
+    x_b:    { name: 'Parasolid 二进制 (.x_b)', exportStep: '源软件 File → Export → STEP', tip: 'X_B 是 Parasolid 二进制，无开源浏览器解析器' },
+    sat:    { name: 'ACIS SAT (.sat)', exportStep: '源软件 File → Export → STEP', tip: 'ACIS 需要付费授权组件才能解析' },
+    sab:    { name: 'ACIS SAB (.sab)', exportStep: '源软件 File → Export → STEP', tip: '同 SAT' },
+    ifc:    { name: 'IFC 建筑信息模型', exportStep: 'Revit/ArchiCAD → File → Export → IFC', tip: 'IFC 2x3/4 是建筑行业标准，但目前未内置解析器；可导出 STEP 后查看几何' },
+  };
+
+  function showProprietaryGuide(fileName){
+    const ext = fileName.split('.').pop().toLowerCase();
+    const info = PROPRIETARY_GUIDE[ext];
+    if (!info) return;
+    const html = [
+      '<div style="padding:20px;max-width:520px;">',
+        '<h3 style="margin:0 0 12px;color:#ff9f43;">⚠️ 专有格式无法直接解析</h3>',
+        '<p style="margin:8px 0;line-height:1.6;">您打开的是 <b>' + info.name + '</b> (<code>.' + ext + '</code>)，这是 <b>专有内核格式</b>，没有开源浏览器端解析器。</p>',
+        '<div style="background:#2c3646;border-radius:8px;padding:16px;margin:12px 0;">',
+          '<p style="margin:0 0 8px;color:#4ecdc4;font-weight:600;">✅ 推荐方案：导出为 STEP</p>',
+          '<p style="margin:4px 0;font-family:Consolas,monospace;color:#f9ca24;">' + info.exportStep + '</p>',
+          '<p style="margin:8px 0 0;color:#8b96a8;font-size:12px;">' + info.tip + '</p>',
+        '</div>',
+        '<p style="margin:12px 0 4px;color:#8b96a8;font-size:12px;">导出后，回到本工具 <b>📂 打开</b> 或 <b>拖入窗口</b> 即可自动进入 3D 模式。</p>',
+      '</div>'
+    ].join('');
+    showModal('无法解析 ' + fileName, html, [
+      { text: '我知道了', primary: true },
+      { text: '看看支持哪些格式', onClick: () => {
+        toast('支持的 3D 格式：.step/.stp/.iges/.igs/.stl/.obj/.gltf/.glb/.ply/.dae/.3mf/.fbx/.brep');
+      }}
+    ]);
+  }
+
   // ---------- 打开 / 解析 ----------
   async function open(file){
     if (!file) return;
     if (!ui.ov) buildUI();
     if (!EXT_RE.test(file.name)){ toast('不支持的格式：' + file.name + EXT_3D_TEXT, true); return; }
+    // 专有格式 → 弹出引导对话框（不尝试解析）
+    if (EXT_PROPRIETARY.test(file.name)){ showProprietaryGuide(file.name); return; }
+    if (!EXT_PARSEABLE.test(file.name)){ toast('暂不支持解析：' + file.name + EXT_3D_TEXT, true); return; }
     const ext = extOf(file.name);
     const size = Number(file.size) || 0;
     const hardLimit = Math.min(FILE_HARD, (FORMAT_LIMIT[ext] || 150) * MB);
@@ -819,12 +881,12 @@
     return added.length;
   }
 
-  // ---------- 导出 GLB ----------
+  // ---------- 导出多格式 ----------
   function exportGLB(){
     if (!curMeshes.length) return Promise.reject(new Error('没有可导出的模型'));
     if (typeof THREE.GLTFExporter !== 'function') return Promise.reject(new Error('内部依赖缺失（GLTFExporter）'));
     const exporter = new THREE.GLTFExporter();
-    const saved = [];   // 导出时临时隐藏边线（GLTFExporter 只导出可见对象）
+    const saved = [];
     curMeshes.forEach(m => { if (m.edge){ saved.push([m.edge, m.edge.visible]); m.edge.visible = false; } });
     const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
     return new Promise((resolve, reject) => {
@@ -834,11 +896,129 @@
           if (result instanceof ArrayBuffer) resolve(result);
           else reject(new Error('导出结果不是二进制 GLB'));
         }, { binary: true });
-      }catch(err){
-        saved.forEach(p => { p[0].visible = p[1]; });
-        reject(err);
+      }catch(err){ saved.forEach(p => { p[0].visible = p[1]; }); reject(err); }
+    });
+  }
+  function exportSTL(){
+    if (!curMeshes.length) return Promise.reject(new Error('没有可导出的模型'));
+    if (typeof THREE.STLExporter !== 'function') return Promise.reject(new Error('内部依赖缺失（STLExporter）'));
+    const exporter = new THREE.STLExporter();
+    const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
+    return Promise.resolve(exporter.parse(targets.length ? targets : new THREE.Object3D(), { binary: true }));
+  }
+  function exportOBJ(){
+    if (!curMeshes.length) return Promise.reject(new Error('没有可导出的模型'));
+    if (typeof THREE.OBJExporter !== 'function') return Promise.reject(new Error('内部依赖缺失（OBJExporter）'));
+    const exporter = new THREE.OBJExporter();
+    const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
+    const res = exporter.parse(targets.length ? new THREE.Group().add(...targets) : new THREE.Object3D());
+    return Promise.resolve(res.output);
+  }
+  // STEP AP214 tessellated mesh export (ISO 10303-214 ASCII)
+  function exportSTEP(){
+    if (!curMeshes.length) return Promise.reject(new Error('没有可导出的模型'));
+    const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
+    if (!targets.length) return Promise.reject(new Error('没有可见模型'));
+    const tmpVerts = [];
+    const tmpFaces = [];
+    targets.forEach(m => {
+      if (!(m && m.isMesh) || !m.geometry || !m.geometry.getAttribute) return;
+      const posAttr = m.geometry.getAttribute('position');
+      if (!posAttr) return;
+      m.updateWorldMatrix(true, false);
+      const mtx = m.matrixWorld;
+      const indexAttr = m.geometry.getIndex();
+      const vertOffset = tmpVerts.length / 3;
+      const nVerts = posAttr.count;
+      const v = new THREE.Vector3();
+      for (let i = 0; i < nVerts; i++){
+        v.set(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)).applyMatrix4(mtx);
+        tmpVerts.push(v.x, v.y, v.z);
+      }
+      if (indexAttr){
+        for (let i = 0; i < indexAttr.count; i += 3){
+          tmpFaces.push(indexAttr.getX(i) + vertOffset, indexAttr.getX(i+1) + vertOffset, indexAttr.getX(i+2) + vertOffset);
+        }
+      } else {
+        for (let i = 0; i < nVerts; i += 3){
+          tmpFaces.push(i + vertOffset, i+1 + vertOffset, i+2 + vertOffset);
+        }
       }
     });
+    if (!tmpFaces.length) return Promise.reject(new Error('模型不包含可导出的三角面片'));
+    const snap = 1e-6;
+    const mergedMap = new Map();
+    const mergedVerts = [];
+    const remap = new Array(tmpVerts.length / 3);
+    for (let i = 0; i < tmpVerts.length; i += 3){
+      const key = Math.round(tmpVerts[i]/snap)+','+Math.round(tmpVerts[i+1]/snap)+','+Math.round(tmpVerts[i+2]/snap);
+      let idx = mergedMap.get(key);
+      if (idx === undefined){ idx = mergedMap.size; mergedMap.set(key, idx); mergedVerts.push(tmpVerts[i], tmpVerts[i+1], tmpVerts[i+2]); }
+      remap[i/3] = idx;
+    }
+    const nPts = mergedVerts.length / 3;
+    let id = 1;
+    const lines = [];
+    lines.push('ISO-10303-214;');
+    lines.push('HEADER;');
+    lines.push("FILE_DESCRIPTION(('STEP AP214 tessellated mesh export from CADGuard'), '2;1');");
+    const ts = new Date().toISOString().replace('T',' ').substring(0,19);
+    lines.push(`FILE_NAME('cadguard-export.step', '${ts}', ('CADGuard'), ('CADGuard'), 'CADGuard', 'CADGuard', '');`);
+    lines.push("FILE_SCHEMA(('config_control_design'));");
+    lines.push('ENDSEC;');
+    lines.push('DATA;');
+    const pointRefs = [];
+    for (let i = 0; i < nPts; i++){
+      const x = mergedVerts[i*3], y = mergedVerts[i*3+1], z = mergedVerts[i*3+2];
+      lines.push(`#${++id}=CARTESIAN_POINT('',(${x.toFixed(6)},${y.toFixed(6)},${z.toFixed(6)}));`);
+      pointRefs.push(id);
+    }
+    const listId = ++id;
+    lines.push(`#${listId}=CARTESIAN_POINT_LIST('',(${pointRefs.map(r=>'#'+r).join(',')}));`);
+    const faceTriples = [];
+    for (let i = 0; i < tmpFaces.length; i += 3){
+      faceTriples.push('('+(remap[tmpFaces[i]]+1)+','+(remap[tmpFaces[i+1]]+1)+','+(remap[tmpFaces[i+2]]+1)+')');
+    }
+    const faceSetId = ++id;
+    let faceStr = faceTriples.join(',');
+    if (faceStr.length > 4000){
+      const chunks = []; let cur = '';
+      for (let i = 0; i < faceTriples.length; i++){
+        const part = cur ? ',' + faceTriples[i] : faceTriples[i];
+        if (cur.length + part.length > 4000){ chunks.push(cur); cur = faceTriples[i]; }
+        else cur += part;
+      }
+      if (cur) chunks.push(cur);
+      faceStr = chunks.join(',\n');
+    }
+    lines.push(`#${faceSetId}=POLYGONAL_FACE_SET('',#${listId},(${faceStr}));`);
+    lines.push('ENDSEC;');
+    lines.push('END-ISO-10303-214;');
+    return Promise.resolve(lines.join('\n') + '\n');
+  }
+  // 统一导出入口
+  function doExportUI(fmt){
+    if (!curMeshes.length){ toast('没有可导出的模型', true); return; }
+    fmt = fmt || (ui.exportSel ? ui.exportSel.value : 'glb');
+    const base = baseName(ui.file.textContent || 'model');
+    const meta = {
+      glb:  { label: 'GLB',  mime: 'model/gltf-binary', ext: '.glb',  fn: exportGLB },
+      stl:  { label: 'STL',  mime: 'application/octet-stream', ext: '.stl', fn: exportSTL },
+      obj:  { label: 'OBJ',  mime: 'text/plain', ext: '.obj', fn: exportOBJ },
+      step: { label: 'STEP', mime: 'application/step', ext: '.step', fn: exportSTEP },
+    }[fmt] || { label: 'GLB', mime: 'model/gltf-binary', ext: '.glb', fn: exportGLB };
+    toast('正在导出 ' + meta.label + '…');
+    meta.fn().then(data => {
+      const blob = data instanceof ArrayBuffer ? new Blob([data], { type: meta.mime })
+                 : typeof data === 'string' ? new Blob([data], { type: meta.mime })
+                 : new Blob([data], { type: meta.mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = base + meta.ext;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      toast('✓ 已导出 ' + a.download + '（' + fmtInt(blob.size) + ' 字节）');
+    }).catch(err => { console.error(err); toast('导出失败：' + (err && err.message ? err.message : err), true); });
   }
   function baseName(n){
     return (String(n || '').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g, '_')) || 'model';
@@ -853,26 +1033,6 @@
     document.body.appendChild(a); a.click(); a.remove();
     toast('✓ 已保存 3D 截图');
   }
-  function doExportUI(){
-    if (!curMeshes.length){ toast('没有可导出的模型', true); return; }
-    toast('正在导出 GLB…');
-    exportGLB().then(buf => {
-      const blob = new Blob([buf], { type: 'model/gltf-binary' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = baseName(ui.file.textContent || 'model') + '.glb';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      toast('✓ 已导出 ' + a.download + '（' + fmtInt(buf.byteLength) + ' 字节）');
-    }).catch(err => {
-      console.error(err);
-      toast('导出失败：' + (err && err.message ? err.message : err), true);
-    });
-  }
-
   // ---------- 视图 ----------
   function fitView(){ if (modelGroup) focusBox(new THREE.Box3().setFromObject(modelGroup)); }
   function setView(kind){

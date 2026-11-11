@@ -1,5 +1,9 @@
-// CADAI 模块 —— AI 绘图（2D 几何 + 3D 建模）V1.3.3
-// 文字 → LLM（OpenAI 兼容 /chat/completions）→ 几何 JSON → 插入编辑器
+// CADAI 模块 —— AI 工程助手（审图解释、风险汇总、整改清单、技术要求解析、受控生成 Beta）V1.5.2
+// 文字 → LLM（模型来源二选一）→ 几何 JSON → 插入编辑器
+//   来源① WorkBuddy 模型：内置通道（免 API Key），经 @tencent-ai/workbuddy-cloud-sdk
+//         （IIFE 全局 WorkBuddyCloud）调用云服务 LLM；stream:true 强制，SSE delta 累积成全文。
+//         仅在线版可用：file:// 下面板初始化即置灰（不依赖网络），强制回退「自定义 API」。
+//   来源② 自定义 API：OpenAI 兼容 /chat/completions（原有逻辑原样保留）。
 //   2D：解析为 DXF 组码实体，插入 state.model（独立 AI_GEN 图层），复用全套 2D 编辑能力
 //   3D：THREE.ExtrudeGeometry（轮廓挤出）+ 基本图元（box/cylinder/sphere/cone/torus），
 //       经 CAD3D.ai.add() 加入现有 3D 场景（命名 AI_GEN_*），复用点选/变换/导出 GLB
@@ -10,7 +14,7 @@
 'use strict';
 (function(){
   if (window.CADAI) return;   // 防重复注入
-  const MODULE_VERSION = window.CAD_APP_VERSION || '1.3.3';
+  const MODULE_VERSION = window.CAD_APP_VERSION || '1.5.2';
 
   // ---------- 常量 ----------
   const LS = {
@@ -19,7 +23,20 @@
     model: 'cad3d_ai_model',
     mode:  'cad3d_ai_mode',
     consent: 'cad3d_ai_consent',
+    provider: 'cad3d_ai_provider',   // 模型来源：'wb' | 'custom'
+    wbModel:  'cad3d_ai_wbmodel',    // WorkBuddy 通道选中的 model id
   };
+  // WorkBuddy 内置模型通道（免密钥）。publishableKey 为公开值，允许内嵌源码；禁止写入日志。
+  const WB_CFG = {
+    endpoint:       'https://cad-editor.app.workbuddy.host',
+    publishableKey: 'wbpk_REMOVED',
+  };
+  // V1.5.2 产品决策：在线版 WB 通道锁定平台指定模型，用户不可自选（自定义 API 通道不受影响）。
+  // 生成直接使用锁定 id，不依赖模型目录是否成功加载；目录仅作状态展示。
+  const WB_LOCKED_MODEL = 'hy3';                                   // 混元思考模型（目录 id，enabled，x0.00 积分）
+  const WB_LOCKED_LABEL = 'Hy3（混元思考 · 平台指定）';
+  // file:// 检测放在模块加载期（面板初始化即用，不依赖网络）
+  const IS_FILE = (typeof location !== 'undefined') && location.protocol === 'file:';
   const TIMEOUT_MS   = 60000;   // LLM 请求超时
   const AI_LAYER     = 'AI_GEN';// 2D 生成内容独立图层
   const AI_LAYER_ACI = 3;       // 图层颜色（绿）
@@ -110,6 +127,52 @@
     '- 你的输出格式严格按上述四段 === 分隔，方便前端渲染',
   ].join('\n');
 
+  // 工程助手任务：默认只发送审图摘要；仅技术要求解析会额外发送可读文字。
+  const ENGINEER_TASKS = {
+    explain: {
+      label: '解释当前问题',
+      instruction: '解释当前审图命中的主要问题，说明后果、判断依据和具体修改建议，按严重程度排序。',
+    },
+    design: {
+      label: '设计审图摘要',
+      instruction: '汇总设计审图问题，按尺寸、公差、材料、技术要求、标题栏和视图表达分类，指出优先处理项。',
+    },
+    process: {
+      label: '工艺风险摘要',
+      instruction: '仅针对用户明确选择的加工工艺汇总风险；未选择工艺时只讨论通用规范，不得猜测加工方式。',
+    },
+    rectification: {
+      label: '生成整改清单',
+      instruction: '把审图问题整理成可执行整改清单，每项包含编号、优先级、问题、依据、建议、关联规则和验收方法。',
+    },
+    requirements: {
+      label: '解析技术要求',
+      instruction: '从可读文字中提取材料、热处理、表面处理、未注公差、未注粗糙度、比例、数量和其他技术要求；保留原文并标记推断项。',
+      includeTexts: true,
+    },
+    custom: {
+      label: '自定义工程问答',
+      instruction: '回答用户的机械设计或工艺审查问题，只依据提供的图纸上下文；信息不足时明确说明需要补充什么。',
+    },
+  };
+
+  const SYS_ENGINEER = [
+    '你是资深机械设计、制造工艺和图纸审查工程师。',
+    '你会收到一个 JSON 对象，包含任务、图纸上下文、审图命中清单，必要时还包含可读文字。',
+    '输出中文纯文本，不使用 markdown 表格，不使用代码围栏。使用清晰的小标题和编号，便于直接复制到报告。',
+    '必须遵守：',
+    '1. 只依据输入中存在的规则、问题、工艺选择和文字作答，不得编造图上不存在的尺寸、材料、公差或加工方式。',
+    '2. 区分“已确认事实”“工程推断”“建议核实”，推断必须明确标注。',
+    '3. 工艺相关结论只能使用 processes 中列出的工艺；processes 为空时只做通用图纸规范分析，并提醒用户先明确加工方式。',
+    '4. 每条问题尽量引用 rule、title 和 detail；没有数值依据时不要虚构推荐值，应说明需要设计人员确认。',
+    '5. 修改建议应可执行，说明改什么、为什么改、如何复核。',
+    '6. 不得宣称图纸已通过认证或可无条件投产；最终结论必须由具备资质的人员确认。',
+    '7. 对整改清单输出：编号、优先级、问题、规则依据、修改建议、验收方法。',
+    '8. 对技术要求解析输出：字段、原文、结构化值、置信度（高/中/低）；无法确认的字段写“未识别”。',
+  ].join('\n');
+
+  let assistantTask = 'explain';
+
   // ---------- 面板 UI ----------
   let ui = {};
   let busy = false;
@@ -132,6 +195,18 @@
     '.aiModes button{flex:1;background:var(--panel2,#2b313a);color:var(--txt,#e6e9ef);border:1px solid var(--line,#3a414c);',
     '  border-radius:6px;padding:5px 0;cursor:pointer;font-size:12.5px}',
     '.aiModes button.on{background:var(--accent,#4a9eff);border-color:var(--accent,#4a9eff);color:#06243f;font-weight:600}',
+    '#aiAssistTools{display:block}',
+    '.aiTaskGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:4px 0}',
+    '.aiTask{background:var(--panel2,#2b313a);color:var(--txt,#e6e9ef);border:1px solid var(--line,#3a414c);border-radius:6px;padding:7px 6px;cursor:pointer;font-size:11.5px;text-align:left}',
+    '.aiTask:hover{border-color:var(--accent,#4a9eff);color:#fff}',
+    '.aiTask.primary,#aiTaskCustom{grid-column:1/-1;background:rgba(74,158,255,.12);border-color:rgba(74,158,255,.55);font-weight:600}',
+    '.aiRow label.aiCheck{width:auto;flex:1;display:flex;align-items:flex-start;gap:4px;line-height:1.45}',
+    '.aiContext{font-size:11px;line-height:1.55;color:var(--muted,#9aa4b2);background:rgba(128,128,128,.07);border-radius:6px;padding:6px 8px;word-break:break-all}',
+    '#aiAdviceWrap{display:none;border:1px solid rgba(61,220,132,.38);background:rgba(61,220,132,.07);border-radius:7px;padding:8px}',
+    '#aiAdviceWrap.show{display:block}',
+    '#aiAdviceTitle{font-weight:600;color:#8be6b2;margin-bottom:5px}',
+    '#aiAdvice{white-space:pre-wrap;line-height:1.65;font-size:12px;max-height:300px;overflow:auto;user-select:text}',
+    '#aiCopy{background:var(--panel2,#2b313a);border:1px solid var(--line,#3a414c);color:var(--txt,#e6e9ef);border-radius:5px;padding:4px 10px;cursor:pointer;font-size:11.5px}',
     '.aiRow{display:flex;align-items:center;gap:6px;margin:4px 0}',
     '.aiRow label{width:62px;color:var(--muted,#9aa4b2);flex:none;font-size:12px}',
     '.aiRow input{flex:1;min-width:0;background:var(--panel2,#2b313a);color:var(--txt,#e6e9ef);border:1px solid var(--line,#3a414c);',
@@ -152,6 +227,18 @@
     '  padding:8px;color:#9fe6a0;font-family:ui-monospace,Consolas,monospace;font-size:11px;white-space:pre-wrap;word-break:break-all;margin:6px 0 0}',
     '.aiHelp{color:var(--muted,#9aa4b2);font-size:11px;line-height:1.7;border-top:1px solid var(--line,#3a414c);padding-top:8px}',
     '.aiHelp b{color:var(--txt,#e6e9ef)}',
+    '.aiSrcBtns{display:flex;gap:6px;flex:1}',
+    '.aiSrcBtns button{flex:1;background:var(--panel2,#2b313a);color:var(--txt,#e6e9ef);border:1px solid var(--line,#3a414c);',
+    '  border-radius:6px;padding:4px 0;cursor:pointer;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.aiSrcBtns button.on{background:var(--accent,#4a9eff);border-color:var(--accent,#4a9eff);color:#06243f;font-weight:600}',
+    '.aiSrcBtns button:disabled{opacity:.45;cursor:not-allowed}',
+    '#aiWbModel{flex:1;min-width:0;background:var(--panel2,#2b313a);color:var(--txt,#e6e9ef);border:1px solid var(--line,#3a414c);',
+    '  border-radius:5px;padding:4px 6px;font-size:12px}',
+    '#aiWbModel:disabled{opacity:.5}',
+    '#aiWbRefresh{flex:none;background:var(--panel2,#2b313a);border:1px solid var(--line,#3a414c);color:var(--txt,#e6e9ef);',
+    '  border-radius:5px;padding:4px 8px;cursor:pointer;font-size:12px}',
+    '#aiWbRefresh:hover{border-color:var(--accent,#4a9eff)}',
+    '#aiWbState{font-size:11.5px;color:var(--muted,#9aa4b2);line-height:1.5;margin:2px 0 0 68px;word-break:break-all}',
     '#aiPreview{display:none;border:1px solid rgba(74,158,255,.45);background:rgba(74,158,255,.08);border-radius:7px;padding:8px}',
     '#aiPreview.show{display:block}',
     '#aiPreviewTitle{font-weight:600;color:#9cc8ff;margin-bottom:4px}',
@@ -171,8 +258,8 @@
       const btn = document.createElement('button');
       btn.className = 'tb';
       btn.id = 'btnAI';
-      btn.title = 'AI 绘图：输入文字描述，调用大模型生成 2D 几何 / 3D 实体';
-      btn.textContent = '✨ AI 绘图';
+      btn.title = 'AI 工程助手：解释审图问题、汇总设计/工艺风险、生成整改清单、解析技术要求；几何生成标记为 Beta';
+      btn.textContent = '✨ AI 工程助手';
       btn.onclick = togglePanel;
       grp.appendChild(btn);
       bar.appendChild(grp);
@@ -184,24 +271,54 @@
     const panel = document.createElement('div');
     panel.id = 'aiPanel';
     panel.innerHTML =
-      '<div id="aiPanelHd"><span>✨ AI 绘图</span><span class="aiVer">V' + MODULE_VERSION + '</span><span class="aiSp"></span><button id="aiClose" title="关闭">✕</button></div>'
+      '<div id="aiPanelHd"><span>✨ AI 工程助手</span><span class="aiVer">V' + MODULE_VERSION + '</span><span class="aiSp"></span><button id="aiClose" title="关闭">✕</button></div>'
       + '<div id="aiBody">'
-      +  '<div class="aiModes"><button id="aiMode2d" class="on">2D 绘图</button><button id="aiMode3d">3D 建模</button></div>'
-      +  '<div>'
+      +  '<div class="aiModes"><button id="aiModeAssist" class="on">工程助手</button><button id="aiMode2d">草图生成 Beta</button><button id="aiMode3d">3D 生成 Beta</button></div>'
+      +  '<div id="aiAssistTools">'
+      +   '<div class="aiTaskGrid">'
+      +    '<button type="button" class="aiTask primary" id="aiTaskExplain">解释当前问题</button>'
+      +    '<button type="button" class="aiTask" id="aiTaskDesign">设计审图摘要</button>'
+      +    '<button type="button" class="aiTask" id="aiTaskProcess">工艺风险摘要</button>'
+      +    '<button type="button" class="aiTask" id="aiTaskList">生成整改清单</button>'
+      +    '<button type="button" class="aiTask" id="aiTaskRequirements">解析技术要求和标题栏</button>'
+      +    '<button type="button" class="aiTask" id="aiTaskCustom">自定义问题</button>'
+      +   '</div>'
+      +   '<div class="aiContext" id="aiContextState">上下文：尚未读取图纸</div>'
+      +  '</div>'
+      +  '<div class="aiRow"><label>模型来源</label><div class="aiSrcBtns">'
+      +   '<button type="button" id="aiSrcWb" title="WorkBuddy 内置模型通道：免 API Key，仅在线版可用">WorkBuddy 模型</button>'
+      +   '<button type="button" id="aiSrcCustom" title="自定义 OpenAI 兼容端点（Base URL / API Key / 模型名）">自定义 API</button>'
+      +  '</div></div>'
+      +  '<div id="aiWbCfg" style="display:none">'
+      +   '<div class="aiRow"><label>模型</label><select id="aiWbModel" spellcheck="false"></select><button type="button" id="aiWbRefresh" title="重新拉取模型目录">↻</button></div>'
+      +   '<div id="aiWbState"></div>'
+      +  '</div>'
+      +  '<div id="aiCustomCfg">'
       +   '<div class="aiRow"><label>Base URL</label><input id="aiBase" placeholder="https://api.deepseek.com/v1" spellcheck="false"></div>'
       +   '<div class="aiRow"><label>API Key</label><input id="aiKey" type="password" placeholder="sk-..." spellcheck="false" autocomplete="off"></div>'
-      +   '<div class="aiRow"><label></label><label style="font-weight:normal;font-size:12px"><input type="checkbox" id="aiKeySession" checked> 仅本次会话保存 Key（推荐，不写 localStorage）</label></div>'
+      +   '<div class="aiRow"><label></label><label class="aiCheck" style="font-weight:normal;font-size:12px"><input type="checkbox" id="aiKeySession" checked> 仅本次会话保存 Key（推荐，不写 localStorage）</label></div>'
       +   '<div class="aiRow"><label>模型名</label><input id="aiModel" placeholder="deepseek-chat" spellcheck="false"></div>'
-      +   '<label class="aiHelp" style="border:0;padding:2px 0"><input type="checkbox" id="aiConsent"> 我已知晓提示词/审图摘要会发送到上述接口</label>'
       +  '</div>'
-      +  '<textarea id="aiPrompt" placeholder="描述要绘制的图形，如：画一个 100×50 的矩形，右上角放一个半径 15 的圆"></textarea>'
-      +  '<div class="aiBtnRow"><button id="aiGen">生成</button><span id="aiBusy" style="display:none">⏳ 正在请求模型…</span></div>'
+      +   '<label class="aiHelp" style="border:0;padding:2px 0"><input type="checkbox" id="aiConsent"> 我已知晓提示词/审图摘要会发送到所选模型服务</label>'
+      +  '<textarea id="aiPrompt" placeholder="可直接提问，如：当前最优先修改哪三项？"></textarea>'
+      +  '<div class="aiBtnRow"><button id="aiGen">生成建议</button><span id="aiBusy" style="display:none">⏳ 正在请求模型…</span></div>'
       +  '<div id="aiStatus"></div>'
+      +  '<div id="aiAdviceWrap"><div id="aiAdviceTitle">工程建议</div><div id="aiAdvice"></div><div class="aiBtnRow" style="margin-top:7px"><button type="button" id="aiCopy">复制建议</button></div></div>'
       +  '<div id="aiPreview"><div id="aiPreviewTitle">生成预览</div><div id="aiPreviewMeta"></div><div class="aiBtnRow"><button id="aiApply">插入</button><button id="aiDiscard">放弃</button></div></div>'
       +  '<details id="aiRawWrap" style="display:none"><summary>LLM 原始返回（调试用）</summary><pre id="aiRaw"></pre></details>'
-      +  '<div class="aiHelp">'
-      +   '<b>说明</b>：2D 模式生成结果进入当前图纸的 <b>AI_GEN</b> 图层，可继续用 偏移/列阵/标注/导出DXF 等全部功能；'
+      +  '<div class="aiHelp" id="aiAssistHelp">'
+      +   '<b>工程助手</b>：优先解释审图问题和生成整改建议。默认只发送当前审图命中摘要、所选工艺和文件名称；'
+      +   '“解析技术要求和标题栏”会额外发送最多 200 条可读文字，不发送图形实体和原始文件。<br>'
+      +   '<b>工艺边界</b>：AI 只使用你在审图侧栏明确勾选的加工方式；未选择时只进行通用图纸规范分析。<br>'
+      +   '<b>责任边界</b>：AI 输出用于辅助审查，不能替代设计、工艺和授权人员的最终确认。'
+      +  '</div>'
+      +  '<div class="aiHelp" id="aiGeometryHelp" style="display:none">'
+      +   '<b>受控生成（Beta）</b>：草图仅支持基础 2D 几何；3D 为基本体与轮廓挤出，不支持真实布尔运算和完整工程特征，不应作为量产模型的唯一来源。'
+      +   '2D 结果进入 <b>AI_GEN</b> 图层，3D 结果命名为 AI_GEN_*，均需预览后确认。<br>'
       +   '3D 模式生成实体加入 3D 场景（命名 AI_GEN_*），可 点选/变换/改色/导出 GLB。Ctrl+Enter 快速生成。<br>'
+      +   '<b>WorkBuddy 模型</b>：内置通道，免 API Key，在线版锁定平台指定模型 <b>Hy3（混元思考）</b>，无需选择配置，生成走流式返回。'
+      +   '仅<b>在线版</b>（cad-editor.app.workbuddy.host）可用——本地 file:// 打开时此选项置灰（服务端按来源域名校验）。'
+      +   '选择即表示知悉提示词会发送至 WorkBuddy 云服务。<br>'
       +   '<b>配置</b>：Base URL 和模型名保存在本机；API Key 默认只保存在 sessionStorage，关闭页面即清除。取消勾选「仅本次会话」才会明文写入 localStorage。接口仅允许 HTTPS 或 localhost，发送前必须勾选数据确认。支持任意 OpenAI 兼容端点'
       +   '（DeepSeek / 通义 / Kimi / 本地 Ollama 等）。<br>'
       +   '<b>CORS 提示</b>：本页为 file:// 本地打开，请求第三方 API 时 Origin 为 null，部分服务商可能拒绝。'
@@ -212,7 +329,19 @@
     document.body.appendChild(panel);
     ui = {
       panel, btn: document.getElementById('btnAI'),
+      mAssist: document.getElementById('aiModeAssist'),
       m2d: document.getElementById('aiMode2d'), m3d: document.getElementById('aiMode3d'),
+      assistTools: document.getElementById('aiAssistTools'), contextState: document.getElementById('aiContextState'),
+      taskExplain: document.getElementById('aiTaskExplain'), taskDesign: document.getElementById('aiTaskDesign'),
+      taskProcess: document.getElementById('aiTaskProcess'), taskList: document.getElementById('aiTaskList'),
+      taskRequirements: document.getElementById('aiTaskRequirements'), taskCustom: document.getElementById('aiTaskCustom'),
+      adviceWrap: document.getElementById('aiAdviceWrap'), adviceTitle: document.getElementById('aiAdviceTitle'),
+      advice: document.getElementById('aiAdvice'), copy: document.getElementById('aiCopy'),
+      assistHelp: document.getElementById('aiAssistHelp'), geometryHelp: document.getElementById('aiGeometryHelp'),
+      srcWb: document.getElementById('aiSrcWb'), srcCustom: document.getElementById('aiSrcCustom'),
+      wbCfg: document.getElementById('aiWbCfg'), customCfg: document.getElementById('aiCustomCfg'),
+      wbModel: document.getElementById('aiWbModel'), wbRefresh: document.getElementById('aiWbRefresh'),
+      wbState: document.getElementById('aiWbState'),
       base: document.getElementById('aiBase'), key: document.getElementById('aiKey'),
       model: document.getElementById('aiModel'), prompt: document.getElementById('aiPrompt'),
       gen: document.getElementById('aiGen'), busy: document.getElementById('aiBusy'),
@@ -231,7 +360,18 @@
     ui.keySess.checked = !localStorage.getItem(LS.key);
     ui.consent.checked = sessionStorage.getItem(LS.consent) === '1';
     ui.model.value = localStorage.getItem(LS.model) || '';
-    setMode(localStorage.getItem(LS.mode) === '3d' ? '3d' : '2d', false);
+    // file:// 降级：WorkBuddy 选项置灰并标注（服务端按来源域名校验，本地 file:// 打不开此通道），
+    // 自动选中「自定义 API」。检测在面板初始化完成，不依赖网络。
+    if (IS_FILE && ui.srcWb){
+      ui.srcWb.disabled = true;
+      ui.srcWb.textContent = 'WorkBuddy 模型（仅在线版可用）';
+      ui.srcWb.title = 'WorkBuddy 内置模型通道需要在线环境：请从在线版 cad-editor.app.workbuddy.host 打开使用'
+        + '（服务端按来源域名校验，本地 file:// 无法访问此通道）';
+    }
+    // 模型来源：file:// 强制「自定义 API」；否则恢复上次选择，默认「WorkBuddy 模型」
+    // （初始化阶段不拉模型目录，懒加载：面板打开或用户切换来源时才发起）
+    setProvider(effectiveProvider(), false);
+    setMode(localStorage.getItem(LS.mode) || 'assist', false);
     // 事件
     ui.base.onchange  = () => localStorage.setItem(LS.base,  ui.base.value.trim());
     ui.key.onchange   = () => {
@@ -242,8 +382,24 @@
     ui.keySess.onchange = () => { ui.key.dispatchEvent(new Event('change')); };
     ui.consent.onchange = () => { if (ui.consent.checked) sessionStorage.setItem(LS.consent, '1'); else sessionStorage.removeItem(LS.consent); };
     ui.model.onchange = () => localStorage.setItem(LS.model, ui.model.value.trim());
+    ui.srcWb.onclick = () => { setProvider('wb', true); };
+    ui.srcCustom.onclick = () => { setProvider('custom', true); };
+    ui.wbRefresh.onclick = () => { wbModelsLoaded = false; loadWBModels(); };
+    ui.wbModel.onchange = () => {
+      // V1.5.2 锁定：select 已禁用且恒为平台指定模型；防御性兜底，任何变更都写回锁定值
+      if (ui.wbModel.value !== WB_LOCKED_MODEL) ui.wbModel.value = WB_LOCKED_MODEL;
+      localStorage.setItem(LS.wbModel, WB_LOCKED_MODEL);
+    };
+    ui.mAssist.onclick = () => setMode('assist', true);
     ui.m2d.onclick = () => setMode('2d', true);
     ui.m3d.onclick = () => setMode('3d', true);
+    ui.taskExplain.onclick = () => runEngineeringTask('explain');
+    ui.taskDesign.onclick = () => runEngineeringTask('design');
+    ui.taskProcess.onclick = () => runEngineeringTask('process');
+    ui.taskList.onclick = () => runEngineeringTask('rectification');
+    ui.taskRequirements.onclick = () => runEngineeringTask('requirements');
+    ui.taskCustom.onclick = () => runEngineeringTask('custom');
+    ui.copy.onclick = () => copyAdvice();
     ui.close.onclick = closePanel;
     ui.gen.onclick = () => { generate(); };
     ui.apply.onclick = () => { applyPending(); };
@@ -271,20 +427,56 @@
   }
 
   function setMode(m, save){
+    m = (m === '2d' || m === '3d') ? m : 'assist';
     if (pendingResult && pendingResult.kind !== m) clearPending();
     mode = m;
+    ui.mAssist.classList.toggle('on', m === 'assist');
     ui.m2d.classList.toggle('on', m === '2d');
     ui.m3d.classList.toggle('on', m === '3d');
-    ui.prompt.placeholder = (m === '2d')
-      ? '描述要绘制的图形，如：画一个 100×50 的矩形，右上角放一个半径 15 的圆'
-      : '描述要建模的形体，如：一个 80×80×30 的底板，中间立一根直径 20 高 60 的圆柱';
+    ui.assistTools.style.display = (m === 'assist') ? 'block' : 'none';
+    ui.assistHelp.style.display = (m === 'assist') ? 'block' : 'none';
+    ui.geometryHelp.style.display = (m === 'assist') ? 'none' : 'block';
+    ui.gen.textContent = m === 'assist' ? '生成建议' : (m === '2d' ? '生成草图' : '生成模型');
+    ui.prompt.placeholder = (m === 'assist')
+      ? '可直接提问，如：当前最优先修改哪三项？'
+      : (m === '2d'
+        ? '描述要绘制的图形，如：画一个 100×50 的矩形，右上角放一个半径 15 的圆'
+        : '描述要建模的形体，如：一个 80×80×30 的底板，中间立一根直径 20 高 60 的圆柱');
+    if (m !== 'assist') ui.adviceWrap.classList.remove('show');
+    refreshContextState();
     if (save) localStorage.setItem(LS.mode, m);
   }
-  let mode = '2d';
+  let mode = 'assist';
+
+  // ---------- 模型来源（WorkBuddy 模型 / 自定义 API） ----------
+  let provider = 'custom';
+  // 实际生效的来源：file:// 一律 custom；否则读持久化，缺省 wb（默认 WorkBuddy 模型）
+  function effectiveProvider(){
+    if (IS_FILE) return 'custom';
+    return localStorage.getItem(LS.provider) === 'custom' ? 'custom' : 'wb';
+  }
+  function setProvider(p, save){
+    if (IS_FILE) p = 'custom';
+    provider = (p === 'wb') ? 'wb' : 'custom';
+    if (ui.srcWb){
+      ui.srcWb.classList.toggle('on', provider === 'wb');
+      ui.srcCustom.classList.toggle('on', provider === 'custom');
+      ui.wbCfg.style.display = provider === 'wb' ? 'block' : 'none';
+      ui.customCfg.style.display = provider === 'custom' ? 'block' : 'none';
+    }
+    if (save) localStorage.setItem(LS.provider, provider);
+    // V1.5.2 锁定：切到 WB 来源即渲染锁定模型（不等目录返回），目录随后只更新状态文案
+    if (provider === 'wb' && ui.wbModel && !ui.wbModel.options.length) fillWBModels();
+    // 懒初始化：用户主动选择 WorkBuddy 来源时才拉模型目录
+    if (provider === 'wb' && save && !wbModelsLoaded) loadWBModels();
+  }
 
   function openPanel(){
     buildUI();
     ui.panel.classList.add('show');
+    refreshContextState();
+    if (provider === 'wb' && ui.wbModel && !ui.wbModel.options.length) fillWBModels();
+    if (provider === 'wb' && !wbModelsLoaded && !IS_FILE) loadWBModels();
     ui.prompt.focus();
   }
   function closePanel(){ if (ui.panel) ui.panel.classList.remove('show'); }
@@ -301,6 +493,7 @@
   function setBusy(on, text){
     busy = on;
     if (ui.gen) ui.gen.disabled = on;
+    if (ui.taskExplain) [ui.taskExplain, ui.taskDesign, ui.taskProcess, ui.taskList, ui.taskRequirements, ui.taskCustom].forEach(b => { b.disabled = on; });
     if (ui.busy){ ui.busy.style.display = on ? 'inline' : 'none'; if (text) ui.busy.textContent = text; }
   }
   function showRaw(text){
@@ -311,15 +504,167 @@
     ui.rawWrap.open = false;
   }
 
+
+  function clipText(v, max){
+    const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+    return s.length > max ? s.slice(0, max) + '…' : s;
+  }
+
+  function refreshContextState(){
+    if (!ui.contextState) return;
+    const rv = window.CADReview;
+    let issues = [];
+    let procs = [];
+    let summary = '';
+    try{ issues = rv && rv.getIssues ? (rv.getIssues() || []) : []; }catch(_e){}
+    try{ procs = rv && rv.getProcesses ? (rv.getProcesses() || []) : []; }catch(_e){}
+    try{ summary = rv && rv.processSummary ? rv.processSummary() : ''; }catch(_e){}
+    const fileName = (typeof state !== 'undefined' && state.fileName) ? state.fileName : '未打开文件';
+    const ran = rv && rv.hasRun ? rv.hasRun() : issues.length > 0;
+    ui.contextState.textContent = '上下文：' + fileName + ' · ' + (ran ? ('已运行审图，' + issues.length + ' 条命中') : '尚未运行审图，点击任务时自动执行')
+      + ' · 工艺：' + (summary || (procs.length ? procs.join('、') : '未选择（仅通用规范）'));
+  }
+
+  function buildEngineeringContext(taskId){
+    const rv = window.CADReview;
+    const task = ENGINEER_TASKS[taskId] || ENGINEER_TASKS.custom;
+    const has2D = typeof state !== 'undefined' && state.model && state.model.entities && state.model.entities.length;
+    const has3D = !!(window.CAD3D && window.CAD3D.isActive && window.CAD3D.isActive());
+    if (rv && rv.run && rv.hasRun && !rv.hasRun() && (has2D || has3D)){
+      try{ rv.run(); }catch(_e){}
+    }
+    let issues = [];
+    let processes = [];
+    let processSummary = '';
+    try{ issues = rv && rv.getIssues ? (rv.getIssues() || []) : []; }catch(_e){}
+    try{ processes = rv && rv.getProcesses ? (rv.getProcesses() || []) : []; }catch(_e){}
+    try{ processSummary = rv && rv.processSummary ? rv.processSummary() : ''; }catch(_e){}
+    let readableTexts = [];
+    if (task.includeTexts && rv && rv.getTextSnapshot){
+      try{ readableTexts = rv.getTextSnapshot(200); }catch(_e){}
+    }
+    const entityCount = (typeof state !== 'undefined' && state.drawables) ? state.drawables.length : 0;
+    return {
+      task: { id: taskId, label: task.label, instruction: task.instruction },
+      drawing: {
+        fileName: (typeof state !== 'undefined' && state.fileName) ? clipText(state.fileName, 200) : '',
+        entityCount,
+        has2D: !!has2D,
+        has3D: !!has3D,
+        editLayer: AI_LAYER,
+      },
+      processes,
+      processSummary: processSummary || (processes.length ? processes.join('、') : '未选择加工工艺（仅通用图纸规范）'),
+      reviewIssues: (issues || []).slice(0, 80).map(i => ({
+        level: i.level || '',
+        category: i.category || '',
+        rule: clipText(i.rule, 80),
+        title: clipText(i.title, 240),
+        detail: clipText(i.detail, 600),
+      })),
+      readableTexts,
+      privacy: task.includeTexts
+        ? '仅发送审图摘要和最多 200 条可读文字，不发送图形实体或原始文件。'
+        : '仅发送审图命中摘要和工艺上下文，不发送图形实体、全文文字或原始文件。',
+    };
+  }
+
+  function showAdvice(text, taskId){
+    const task = ENGINEER_TASKS[taskId] || ENGINEER_TASKS.custom;
+    ui.adviceTitle.textContent = task.label + ' · AI 工程助手';
+    ui.advice.textContent = String(text || '');
+    ui.adviceWrap.classList.add('show');
+    ui.advice.scrollTop = 0;
+  }
+
+  function copyAdvice(){
+    const text = ui.advice ? ui.advice.textContent : '';
+    if (!text) return;
+    const done = () => setStatus('✓ 建议已复制', 'ok');
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(done).catch(() => {
+        try{
+          const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+          document.execCommand('copy'); ta.remove(); done();
+        }catch(_e){ setStatus('复制失败，请手动选择建议文字', 'err'); }
+      });
+    } else {
+      try{
+        const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); ta.remove(); done();
+      }catch(_e){ setStatus('复制失败，请手动选择建议文字', 'err'); }
+    }
+  }
+
+  async function callConfiguredLLM(cfg, systemPrompt, userPrompt){
+    if (cfg.provider === 'wb'){
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+      try{
+        return await callWbLLM(cfg.model, systemPrompt, userPrompt, ctrl.signal);
+      }catch(e){
+        throw new Error(wbErrorText(e));
+      }finally{
+        clearTimeout(timer);
+      }
+    }
+    return await callLLM(cfg, systemPrompt, userPrompt);
+  }
+
+  function runEngineeringTask(taskId){
+    assistantTask = taskId;
+    if (taskId === 'custom'){
+      setMode('assist', true);
+      ui.prompt.focus();
+      setStatus('请输入要咨询的工程问题', '');
+      return;
+    }
+    generateAdvice(taskId);
+  }
+
+  async function generateAdvice(taskId){
+    if (busy) return;
+    buildUI();
+    taskId = ENGINEER_TASKS[taskId] ? taskId : 'custom';
+    const task = ENGINEER_TASKS[taskId];
+    const customPrompt = ui.prompt.value.trim();
+    if (taskId === 'custom' && !customPrompt){ setStatus('请输入要咨询的工程问题', 'err'); return; }
+    let cfg;
+    try{ cfg = readConfig(); }
+    catch(e){ setStatus(e.message, 'err'); return; }
+    const context = buildEngineeringContext(taskId);
+    refreshContextState();
+    const payload = Object.assign({}, context, { question: taskId === 'custom' ? customPrompt : '' });
+    setBusy(true, '⏳ 正在分析审图上下文…');
+    setStatus('正在请求 ' + cfg.model + ' …', '');
+    try{
+      const raw = await callConfiguredLLM(cfg, SYS_ENGINEER, JSON.stringify(payload));
+      showRaw(raw);
+      showAdvice(raw, taskId);
+      setStatus('✓ 已生成「' + task.label + '」，请人工复核后使用', 'ok');
+    }catch(e){
+      setStatus('✗ ' + (e && e.message ? e.message : String(e)), 'err');
+    }finally{
+      setBusy(false, '⏳ 正在分析审图上下文…');
+      refreshContextState();
+    }
+  }
+
   // ---------- 配置 ----------
+  // 返回 { provider:'wb', model } 或 { provider:'custom', url, apiKey, model }
   function readConfig(){
     buildUI();
+    if (!ui.consent.checked) throw new Error('请先勾选数据发送确认');
+    if (provider === 'wb'){
+      if (IS_FILE) throw new Error('WorkBuddy 模型仅在线版可用：请从 cad-editor.app.workbuddy.host 打开后使用');
+      // V1.5.2 锁定：固定平台指定模型，不依赖模型目录加载状态
+      return { provider: 'wb', model: WB_LOCKED_MODEL };
+    }
     const baseUrl = (ui.base.value || '').trim();
     const apiKey  = (ui.key.value  || '').trim();
     const model   = (ui.model.value|| '').trim();
     if (!baseUrl)  throw new Error('请先填写 API Base URL（如 https://api.deepseek.com/v1）');
     if (!model)    throw new Error('请先填写模型名（如 deepseek-chat）');
-    if (!ui.consent.checked) throw new Error('请先勾选数据发送确认');
     let url = baseUrl.replace(/\/+$/, '');
     if (!/\/chat\/completions$/.test(url)) url += '/chat/completions';
     let parsed;
@@ -329,7 +674,7 @@
       throw new Error('仅允许 HTTPS 接口；本地 Ollama 可使用 http://localhost 或 http://127.0.0.1');
     }
     if (parsed.username || parsed.password) throw new Error('Base URL 不能包含用户名或密码');
-    return { url, apiKey, model };
+    return { provider: 'custom', url, apiKey, model };
   }
 
   // ---------- LLM 调用（OpenAI 兼容 chat/completions） ----------
@@ -371,6 +716,128 @@
     try{ content = data.choices[0].message.content; }catch(_e){}
     if (typeof content !== 'string' || !content.trim()) throw new Error('API 响应缺少 choices[0].message.content');
     return content;
+  }
+
+  // ---------- WorkBuddy 内置模型通道（免密钥，走云服务 LLM API） ----------
+  // client 懒初始化并缓存；模型目录 models.list() 动态填充；chat.completions 必须 stream:true
+  let wbClient = null;
+  let wbModels = [];           // 过滤 disabled 后的可用模型
+  let wbModelsLoaded = false;  // 本次会话已成功拉取过模型目录
+  let wbModelsLoading = false;
+
+  function getWbSdk(){
+    const sdk = window.WorkBuddyCloud;
+    if (!sdk || typeof sdk.createWorkBuddyCloud !== 'function'){
+      throw new Error('WorkBuddy 云 SDK 未加载（wbc_sdk.global.js 内联缺失）');
+    }
+    return sdk;
+  }
+  async function getWBClient(){
+    if (wbClient) return wbClient;
+    const sdk = getWbSdk();
+    wbClient = sdk.createWorkBuddyCloud({ endpoint: WB_CFG.endpoint, publishableKey: WB_CFG.publishableKey });
+    return wbClient;
+  }
+
+  function setWbState(msg, kind){
+    if (!ui.wbState) return;
+    ui.wbState.textContent = msg;
+    ui.wbState.style.color = kind === 'err' ? 'var(--danger,#ff5d5d)' : 'var(--muted,#9aa4b2)';
+  }
+
+  // 拉取并填充模型下拉：过滤 disabled===true；展示 name ?? id；空目录是合法结果（明确提示）
+  async function loadWBModels(){
+    if (wbModelsLoading) return;
+    if (IS_FILE){ setWbState('WorkBuddy 模型仅在线版可用（本地 file:// 已禁用）', 'err'); return; }
+    wbModelsLoading = true;
+    if (ui.wbRefresh) ui.wbRefresh.disabled = true;
+    setWbState('正在获取模型目录…');
+    try{
+      const client = await getWBClient();
+      const list = await client.llm.models.list();
+      const all = Array.isArray(list) ? list : [];
+      // 过滤 disabled === true 的模型；id 缺失的条目同样丢弃
+      wbModels = all.filter(m => m && m.id && m.disabled !== true);
+      wbModelsLoaded = true;
+      fillWBModels();
+    }catch(e){
+      wbModelsLoaded = false;
+      setWbState('模型目录获取失败：' + wbErrorText(e), 'err');
+    }finally{
+      wbModelsLoading = false;
+      if (ui.wbRefresh) ui.wbRefresh.disabled = false;
+    }
+  }
+
+  function fillWBModels(){
+    const sel = ui.wbModel;
+    if (!sel) return;
+    sel.innerHTML = '';
+    // V1.5.2 锁定：WB 通道固定平台指定模型，不可自选（目录成功与否只影响状态文案）
+    const o = document.createElement('option');
+    o.value = WB_LOCKED_MODEL;
+    o.textContent = WB_LOCKED_LABEL;
+    sel.appendChild(o);
+    sel.value = WB_LOCKED_MODEL;
+    sel.disabled = true;
+    if (ui.wbRefresh) ui.wbRefresh.style.display = 'none';   // 锁定后刷新目录对选择无意义
+    localStorage.setItem(LS.wbModel, WB_LOCKED_MODEL);
+    setWbState(wbModelsLoaded
+      ? '模型已锁定：Hy3（混元思考 · 平台指定，不可自选）'
+      : '模型已锁定：Hy3（混元思考 · 平台指定）；模型目录暂未加载，不影响生成');
+  }
+
+  // WorkBuddy 通道调用：流式累积 delta.content 得全文，之后走现有 JSON 解析管线（零改动复用）
+  async function callWbLLM(modelId, systemPrompt, userPrompt, signal){
+    const client = await getWBClient();
+    const stream = await client.llm.chat.completions.create({
+      model: modelId,
+      messages: [
+        { role: 'system', content: systemPrompt },   // messages[0] 必须是 system
+        { role: 'user',   content: userPrompt },
+      ],
+      stream: true,            // 强制流式：非流式会被 SDK 以 request_stream_required 拒绝
+      temperature: 0.2,
+      signal,
+    });
+    let text = '';
+    for await (const chunk of stream){
+      const delta = chunk && chunk.choices && chunk.choices[0] && chunk.choices[0].delta;
+      if (delta && typeof delta.content === 'string') text += delta.content;
+    }
+    if (!text.trim()) throw new Error('模型返回内容为空（流式结束但没有 delta.content）');
+    return text;
+  }
+
+  // CloudOpenAIError 分级文案：看 error.error.code 前缀（auth_/quota_/gateway_/model_/request_/internal_）
+  function wbErrorText(e){
+    if (e && e.name === 'AbortError'){
+      return '请求超时（' + (TIMEOUT_MS/1000) + ' 秒），已取消。可检查网络或换用更快的模型';
+    }
+    const code = String((e && e.error && e.error.code) || (e && e.code) || '');
+    if (code.indexOf('auth_') === 0){
+      return 'WorkBuddy 模型需要登录态：请从在线版 cad-editor.app.workbuddy.host 打开后使用'
+        + '（服务端按来源域名校验，本地 file:// 无法使用此通道）';
+    }
+    if (code.indexOf('quota_') === 0){
+      let extra = '';
+      if (code === 'quota_rate_limited' && e && e.retryAfterMs){
+        extra = '（约 ' + Math.max(1, Math.ceil(e.retryAfterMs / 1000)) + ' 秒后可重试）';
+      }
+      return '模型调用配额受限' + extra + '，请稍后再试，或切换「自定义 API」通道';
+    }
+    if (code.indexOf('gateway_') === 0 || code.indexOf('model_') === 0){
+      return '服务/模型暂不可用（' + (code || 'unknown') + '），请重试；若持续失败请切换「自定义 API」通道';
+    }
+    if (code.indexOf('request_') === 0){
+      return '请求参数问题（' + code + '），不会自动重试：' + String((e && e.message) || '').slice(0, 140);
+    }
+    if (code.indexOf('internal_') === 0){
+      const rid = (e && e.requestId) ? '，requestId: ' + e.requestId : '';
+      return '服务内部错误（' + code + rid + '），请重试或稍后再试';
+    }
+    const msg = (e && e.message) ? String(e.message) : String(e);
+    return code ? ('调用失败（' + code + '）：' + msg.slice(0, 140)) : msg.slice(0, 200);
   }
 
   // ---------- JSON 提取与容错 ----------
@@ -749,6 +1216,11 @@
   async function generate(){
     if (busy) return;
     buildUI();
+    if (mode === 'assist'){
+      const prompt = ui.prompt.value.trim();
+      const taskId = (assistantTask === 'custom' || prompt) ? 'custom' : (assistantTask || 'explain');
+      return generateAdvice(taskId);
+    }
     const prompt = ui.prompt.value.trim();
     if (!prompt){ setStatus('请先输入图形描述', 'err'); return; }
     let cfg;
@@ -758,7 +1230,7 @@
     setStatus('正在请求 ' + cfg.model + ' …', '');
     try{
       const sys = (mode === '2d') ? SYS_2D : SYS_3D;
-      const raw = await callLLM(cfg, sys, prompt);
+      const raw = await callConfiguredLLM(cfg, sys, prompt);
       showRaw(raw);
       setStatus('正在解析几何 JSON…', '');
       const data = extractJSON(raw);
@@ -786,11 +1258,11 @@
   async function reviewIssues(issues){
     let cfg;
     try{ cfg = readConfig(); }
-    catch(e){ throw new Error('AI 未配置：' + e.message + '（点击工具栏 ✨ AI 绘图 → 填 Base URL / API Key / 模型名）'); }
+    catch(e){ throw new Error('AI 未配置：' + e.message + '（点击工具栏 ✨ AI 工程助手 → 选择模型来源并完成配置）'); }
     const userPrompt = JSON.stringify(issues.map(i => ({
       level: i.level, rule: i.rule, title: i.title, detail: i.detail,
     })));
-    return await callLLM(cfg, SYS_REVIEW, userPrompt);
+    return await callConfiguredLLM(cfg, SYS_REVIEW, userPrompt);
   }
 
   // ---------- 对外接口（供测试 / 控制台调用） ----------
@@ -798,15 +1270,29 @@
     open: openPanel,
     close: closePanel,
     toggle: togglePanel,
-    setMode: (m) => { buildUI(); setMode(m === '3d' ? '3d' : '2d', true); },
+    setMode: (m) => { buildUI(); setMode(m === '3d' || m === '2d' ? m : 'assist', true); },
     get mode(){ return mode; },
+    runTask: (taskId) => generateAdvice(taskId),
+    get assistantTask(){ return assistantTask; },
     get lastRaw(){ return lastRaw; },
     // AI 审图解读（Phase A）
     review: reviewIssues,
     // 测试钩子：纯函数直接暴露
     _test: {
       extractJSON, build2DEntities, build3DSrcs, readConfig,
-      SYS_2D, SYS_3D, SYS_REVIEW, LS,
+      SYS_2D, SYS_3D, SYS_REVIEW, SYS_ENGINEER, ENGINEER_TASKS, buildEngineeringContext, LS,
+      // 模型来源（WorkBuddy / 自定义 API）
+      IS_FILE,
+      get provider(){ return provider; },
+      setProvider,
+      effectiveProvider,
+      wbErrorText,
+      loadWBModels,
+      get wbModels(){ return wbModels; },
+      get wbModelsLoaded(){ return wbModelsLoaded; },
+      get wbClient(){ return wbClient; },
+      callWbLLM,
+      WB_ENDPOINT: WB_CFG.endpoint,   // 只暴露 endpoint，不暴露 publishableKey（禁止写入日志）
     },
   };
 

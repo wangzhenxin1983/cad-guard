@@ -2,11 +2,21 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { spawnSync } = require('child_process');
 const DIR = __dirname;
 const ROOT = path.join(DIR, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const APP_VERSION = pkg.version;
 const BUILD_TIME = new Date().toISOString();
+const PUBLISH_ONLINE = process.argv.includes('--publish-online');
+
+function gitValue(args, fallback){
+  const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+  return r.status === 0 ? String(r.stdout || '').trim() || fallback : fallback;
+}
+const gitCommit = gitValue(['rev-parse', 'HEAD'], null);
+const gitTag = gitValue(['describe', '--tags', '--exact-match', '--abbrev=0'], null);
+const gitDirty = gitValue(['status', '--porcelain', '--untracked-files=no'], '') !== '';
 
 let out = fs.readFileSync(path.join(DIR, 'CADViewer-V3-dev.html'), 'utf8');
 if (!out.includes('V' + APP_VERSION)) throw new Error('页面版本与 package.json 不一致: ' + APP_VERSION);
@@ -50,10 +60,14 @@ const inlines = [
   'deps/package/examples/js/loaders/FBXLoader.js',
   'deps/package/examples/js/controls/TransformControls.js',
   'deps/package/examples/js/exporters/GLTFExporter.js',
+  'deps/package/examples/js/exporters/STLExporter.js',
+  'deps/package/examples/js/exporters/OBJExporter.js',
   'deps/package/dist/occt-import-js.js',
   'deps/occt_wasm_base64.js',
   'c3d_module.js',
-  // AI 绘图模块：面板 + LLM 调用 + 2D/3D 几何生成，依赖 DOM 与 CAD3D
+  // WorkBuddy 云服务 SDK：必须先于 ai_module.js，加载期不发起网络请求
+  'wbc_sdk.global.js',
+  // AI 工程助手：审图解释/整改建议 + 受控 2D/3D 生成 Beta
   'ai_module.js',
   // 审图视图/图框识别：提供跨视图隔离
   'review_layout.js',
@@ -69,30 +83,75 @@ for (const rel of inlines) {
     code = code.replace(loaderOld, loaderNew);
   }
   const safe = code.replace(/<\/script>/gi, '<\\/script>');
-  // 用函数替换，避免 fflate 等源码中的 $ 序列（如 $'、$&）被 replace 当作特殊占位符
+  // 用函数替换，避免 fflate 等源码中的 $ 序列）
   out = out.replace(tag, () => '<script>\n' + safe + '\n</script>');
 }
 
 if (out.includes('__APP_VERSION__') || out.includes('__BUILD_TIME__')) throw new Error('成品仍含未替换的构建占位符');
+for (const marker of ['CADAI', 'wbpk_REMOVED']){
+  if (!out.includes(marker)) throw new Error('成品缺少关键标记: ' + marker + '（模块内联不完整，禁止交付）');
+}
+
 const dest = path.join(ROOT, 'CADViewer-全能版.html');
-const MIRROR = path.join(ROOT, 'CAD编辑器.html');
 const releaseDir = path.join(ROOT, 'release');
 fs.mkdirSync(releaseDir, { recursive: true });
 const archive = path.join(releaseDir, 'CADViewer-全能版-' + APP_VERSION + '.html');
 fs.writeFileSync(dest, out, 'utf8');
-fs.copyFileSync(dest, MIRROR);
 fs.copyFileSync(dest, archive);
+
 const sha256 = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 const md5 = f => crypto.createHash('md5').update(fs.readFileSync(f)).digest('hex');
 const stat = f => fs.statSync(f).size;
-const canonical = { path: path.relative(ROOT, dest).replace(/\\/g, '/'), size: stat(dest), sha256: sha256(dest), md5: md5(dest) };
-const mirror = { path: path.relative(ROOT, MIRROR).replace(/\\/g, '/'), size: stat(MIRROR), sha256: sha256(MIRROR), md5: md5(MIRROR) };
-const archived = { path: path.relative(ROOT, archive).replace(/\\/g, '/'), size: stat(archive), sha256: sha256(archive), md5: md5(archive) };
-if (canonical.sha256 !== mirror.sha256 || canonical.sha256 !== archived.sha256) throw new Error('发布副本哈希不一致，禁止交付');
-const info = { name: 'CADViewer-全能版', version: APP_VERSION, builtAt: BUILD_TIME, files: { canonical, mirror, archive: archived } };
+const fileInfo = f => ({
+  path: path.relative(ROOT, f).replace(/\\/g, '/'),
+  size: stat(f), sha256: sha256(f), md5: md5(f),
+});
+const canonical = fileInfo(dest);
+const archived = fileInfo(archive);
+if (canonical.sha256 !== archived.sha256) throw new Error('成品与版本归档哈希不一致，禁止交付');
+for (const f of [dest, archive]){
+  const t = fs.readFileSync(f, 'utf8');
+  for (const marker of ['CADAI', 'wbpk_REMOVED']){
+    if (!t.includes(marker)) throw new Error('发布副本缺少关键标记 ' + marker + ': ' + f);
+  }
+}
+
+const deploymentTargets = [];
+if (PUBLISH_ONLINE){
+  const targetDir = process.env.CAD_ONLINE_OUTPUT_DIR
+    ? path.resolve(process.env.CAD_ONLINE_OUTPUT_DIR)
+    : path.join(ROOT, '..', 'CAD编辑器在线版');
+  const onlineFile = path.join(targetDir, 'index.html');
+  fs.mkdirSync(targetDir, { recursive: true });
+  fs.copyFileSync(dest, onlineFile);
+  const onlineSha = sha256(onlineFile);
+  if (onlineSha !== canonical.sha256) throw new Error('线上发布副本哈希不一致，禁止交付');
+  deploymentTargets.push({
+    id: 'workbuddy-online',
+    fileName: 'index.html',
+    publishedAt: BUILD_TIME,
+    sha256: onlineSha,
+  });
+  console.log('ONLINE:', onlineFile);
+} else {
+  console.log('ONLINE: 跳过（使用 npm run publish:online 显式发布）');
+}
+
+const info = {
+  name: 'CADViewer-全能版',
+  version: APP_VERSION,
+  buildTime: BUILD_TIME,
+  builtAt: BUILD_TIME,
+  gitCommit,
+  gitTag,
+  gitDirty,
+  sha256: canonical.sha256,
+  files: { canonical, archive: archived },
+  deploymentTargets,
+};
 fs.writeFileSync(path.join(releaseDir, 'release-info.json'), JSON.stringify(info, null, 2) + '\n', 'utf8');
 console.log('BUILT:', dest, (canonical.size / 1048576).toFixed(2) + ' MB');
-console.log('MIRROR:', MIRROR);
 console.log('ARCHIVE:', archive);
 console.log('SHA-256:', canonical.sha256);
+console.log('GIT:', gitCommit || 'unknown', gitTag || 'untagged', gitDirty ? 'dirty' : 'clean');
 console.log('BUILD INFO:', path.join(releaseDir, 'release-info.json'));

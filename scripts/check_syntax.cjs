@@ -13,6 +13,9 @@ const files = [
   'CADViewer-3D/build_single_3d.cjs',
   'CADViewer-3D/test_helpers.cjs',
   'CADViewer-3D/test_smoke.cjs',
+  'CADViewer-3D/test_ai_engineer_v14.cjs',
+  'CADViewer-3D/test_wb_v13.cjs',
+  'scripts/check_online.cjs',
   'scripts/verify_release.cjs'
 ];
 let failed = 0;

@@ -1,10 +1,12 @@
-// CADReviewLayout —— 审图视图/图框识别 V0.1.0
+// CADReviewLayout —— 审图视图/图框识别 V0.2.0
 // 只分析顶层实体，不修改图纸；将邻近几何聚类为视图，并把标注归到最近视图。
+// V0.2.0 升级：增强 SKIP_LAYER 覆盖中文图框/标题栏变体 + gap 自适应 + 小簇合并 + 0 宽 bbox 过滤。
 'use strict';
 (function(){
   if (window.CADReviewLayout) return;
-  const VERSION = '0.1.0';
-  const SKIP_LAYER = /defpoints|图框|标题栏|frame|title|border|table|\bdim\b|标注|尺寸|中心线|中心線|center|hidden|虚线|虛線|text|文字|剖面线|hatch|填充/i;
+  const VERSION = '0.2.0';
+  // V0.2: 补 外框|边框|FORMAT|圖框|標注（繁体）|圖框_外框|圖框_標題|图框外框|图框_外框线 等中文变体
+  const SKIP_LAYER = /defpoints|图框|圖框|外框|边框|边框线|外框线|FORMAT|frame|title|border|table|\bdim\b|标注|標注|尺寸|中心线|中心線|center|hidden|虚线|虛線|text|文字|剖面线|hatch|填充|标题栏|標題栏|圖框_標題|圖框_外框|图框_标题|图框_外框/i;
   const ANNOTATION = new Set(['TEXT','MTEXT','DIMENSION','LEADER','TOLERANCE','ATTRIB','ATTDEF']);
 
   function getG(e, code){
@@ -108,7 +110,6 @@
     const pageW = Math.max(page[2]-page[0], 1);
     const pageH = Math.max(page[3]-page[1], 1);
     const diag = Math.hypot(pageW,pageH);
-    const gap = Math.max(1, Number(opts.gap) || Math.max(5, Math.min(200, diag * 0.015)));
 
     const items = [];
     for (const e of ents){
@@ -117,34 +118,78 @@
       const b = entBox.get(e);
       if (!b) continue;
       const bw = b[2]-b[0], bh = b[3]-b[1];
+      if (bw <= 0 && bh <= 0) continue;  // V0.2: 只过滤真·点实体（线/圆弧的 bbox 允许一维退化）
       if (bw > pageW * 0.82 && bh > pageH * 0.82) continue; // 图框/整页边框
       items.push({ e, b });
     }
     if (!items.length) return emptyLayout();
 
-    items.sort((a,b) => a.b[0]-b.b[0]);
-    const parent = items.map((_,i) => i);
-    const find = i => { while (parent[i] !== i){ parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
-    const unite = (a,b) => { a=find(a); b=find(b); if (a!==b) parent[b]=a; };
-    for (let i=0; i<items.length; i++){
-      const a = items[i].b;
-      for (let j=i+1; j<items.length; j++){
-        const b = items[j].b;
-        if (b[0] > a[2] + gap) break;
-        if (gapBetween(a,b) <= gap) unite(i,j);
+    // V0.2: gap 自适应——先按默认值跑一次，若视图过多则收紧，过少则放宽
+    let gap = Math.max(1, Number(opts.gap) || Math.max(5, Math.min(200, diag * 0.015)));
+    function clusterWith(g){
+      items.sort((a,b) => a.b[0]-b.b[0]);
+      const parent = items.map((_,i) => i);
+      const find = i => { while (parent[i] !== i){ parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+      const unite = (a,b) => { a=find(a); b=find(b); if (a!==b) parent[b]=a; };
+      for (let i=0; i<items.length; i++){
+        const a = items[i].b;
+        for (let j=i+1; j<items.length; j++){
+          const b = items[j].b;
+          if (b[0] > a[2] + g) break;
+          if (gapBetween(a,b) <= g) unite(i,j);
+        }
+      }
+      const comps = new Map();
+      for (let i=0; i<items.length; i++){
+        const r = find(i);
+        if (!comps.has(r)) comps.set(r, []);
+        comps.get(r).push(items[i]);
+      }
+      const raw = [];
+      for (const comp of comps.values()){
+        const bb = comp.reduce((u,it) => unionBBox(u,it.b), null);
+        if (bb && bb[2] > bb[0] && bb[3] > bb[1]) raw.push({ bbox: bb, entities: comp.map(it=>it.e) });
+      }
+      return raw;
+    }
+
+    let rawViews = clusterWith(gap);
+    // V0.2: 自适应迭代——视图过多说明 gap 太小，过少说明 gap 太大
+    if (!opts.gap){
+      let iter = 0;
+      while (iter++ < 3){
+        if (rawViews.length > 6 && gap > 0.5){
+          gap = Math.max(0.5, gap * 0.6);
+          rawViews = clusterWith(gap);
+        } else if (rawViews.length <= 1 && gap < diag * 0.04){
+          gap = Math.min(diag * 0.04, gap * 1.8);
+          rawViews = clusterWith(gap);
+        } else break;
       }
     }
-    const comps = new Map();
-    for (let i=0; i<items.length; i++){
-      const r = find(i);
-      if (!comps.has(r)) comps.set(r, []);
-      comps.get(r).push(items[i]);
+
+    // V0.2: 小簇合并——geometryCount < 3 的视图并入最近大视图
+    if (rawViews.length > 1){
+      rawViews.sort((a,b) => (b.entities.length - a.entities.length));
+      const keepers = rawViews.filter(v => v.entities.length >= 3);
+      const tiny = rawViews.filter(v => v.entities.length < 3);
+      const finalViews = [...keepers];
+      for (const t of tiny){
+        let best = null, bestD = Infinity;
+        for (const k of finalViews){
+          const d = gapBetween(t.bbox, k.bbox);
+          if (d < bestD){ bestD = d; best = k; }
+        }
+        if (best){
+          best.bbox = unionBBox(best.bbox, t.bbox);
+          best.entities.push(...t.entities);
+        } else {
+          finalViews.push(t);
+        }
+      }
+      rawViews = finalViews;
     }
-    const rawViews = [];
-    for (const comp of comps.values()){
-      const bb = comp.reduce((u,it) => unionBBox(u,it.b), null);
-      if (bb && bb[2] >= bb[0] && bb[3] >= bb[1]) rawViews.push({ bbox: bb, entities: comp.map(it=>it.e) });
-    }
+
     rawViews.sort((a,b) => (b.bbox[3]-a.bbox[3]) || (a.bbox[0]-b.bbox[0]));
     const viewOf = new WeakMap();
     const views = rawViews.map((v,i) => {
