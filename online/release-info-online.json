@@ -1,13 +1,13 @@
 {
   "name": "CADViewer-在线分包版",
   "version": "1.6.1",
-  "buildTime": "2026-11-11T05:39:50.584Z",
-  "builtAt": "2026-11-11T05:39:50.584Z",
-  "gitCommit": "6d46e0255c914ce0a0db87d97d9fcf789f497dd5",
+  "buildTime": "2026-11-11T05:41:46.527Z",
+  "builtAt": "2026-11-11T05:41:46.527Z",
+  "gitCommit": "58e8d5baea7aa03707283feba91d6063a8db14ab",
   "gitTag": null,
-  "gitDirty": true,
+  "gitDirty": false,
   "lazy3D": true,
-  "sha256": "11a1cc1092b6149167414aa03c3774986201e4cbf5dead6adbc5558c5d8f47df",
+  "sha256": "1ef5adcbc40dae53c5f3ec625fa3dc40de0278b4269784b3effdead131b9dc2c",
   "totalSize": 13298571,
   "htmlSize": 1859507,
   "runtime": {
