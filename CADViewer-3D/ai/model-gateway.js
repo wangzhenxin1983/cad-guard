@@ -315,7 +315,7 @@
       +   '<div class="aiRow"><label></label><label class="aiCheck" style="font-weight:normal;font-size:12px"><input type="checkbox" id="aiKeySession" checked> 仅本次会话保存 Key（推荐，不写 localStorage）</label></div>'
       +   '<div class="aiRow"><label>模型名</label><input id="aiModel" placeholder="deepseek-chat" spellcheck="false"></div>'
       +  '</div>'
-      +   '<label class="aiHelp" style="border:0;padding:2px 0"><input type="checkbox" id="aiConsent"> 我已知晓提示词/审图摘要会发送到所选模型服务</label>'
+      +   '<label class="aiHelp" style="border:0;padding:2px 0"><input type="checkbox" id="aiConsent" checked> 我已知晓提示词/审图摘要会发送到所选模型服务</label>'
       +  '<textarea id="aiPrompt" placeholder="可直接提问，如：当前最优先修改哪三项？"></textarea>'
       +  '<div class="aiBtnRow"><button id="aiGen">生成建议</button><span id="aiBusy" style="display:none">⏳ 正在请求模型…</span></div>'
       +  '<div id="aiStatus"></div>'
@@ -374,7 +374,7 @@
     ui.base.value  = localStorage.getItem(LS.base)  || '';
     ui.key.value   = sessionStorage.getItem(LS.key) || '';
     ui.keySess.checked = !localStorage.getItem(LS.key);
-    ui.consent.checked = sessionStorage.getItem(LS.consent) === '1';
+    ui.consent.checked = localStorage.getItem(LS.consent) !== '0';  // 默认勾选数据发送确认；仅当用户曾显式取消(存'0')才不勾，跨刷新持久
     ui.model.value = localStorage.getItem(LS.model) || '';
     // file:// 降级：WorkBuddy 选项置灰并标注（服务端按来源域名校验，本地 file:// 打不开此通道），
     // 自动选中「自定义 API」。检测在面板初始化完成，不依赖网络。
@@ -396,7 +396,7 @@
       else { localStorage.setItem(LS.key, v); sessionStorage.removeItem(LS.key); }
     };
     ui.keySess.onchange = () => { ui.key.dispatchEvent(new Event('change')); };
-    ui.consent.onchange = () => { if (ui.consent.checked) sessionStorage.setItem(LS.consent, '1'); else sessionStorage.removeItem(LS.consent); };
+    ui.consent.onchange = () => { localStorage.setItem(LS.consent, ui.consent.checked ? '1' : '0'); };  // 跨刷新持久化，默认开启
     ui.model.onchange = () => localStorage.setItem(LS.model, ui.model.value.trim());
     ui.srcWb.onclick = () => { setProvider('wb', true); };
     ui.srcCustom.onclick = () => { setProvider('custom', true); };
