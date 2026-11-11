@@ -1,6 +1,6 @@
 {
   "name": "cad-viewer-desktop",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "private": true,
   "description": "机械图纸智能审查平台——面向设计审图与制造工艺审查的一体化工具",
   "scripts": {
@@ -20,13 +20,17 @@
     "test": "node scripts/verify_rule_registry.cjs && node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs",
     "test:full": "node scripts/verify_rule_registry.cjs && node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs && node CADViewer-3D/test_shipped.cjs && node CADViewer-3D/e2e_merged.cjs && node CADViewer-3D/test_3d_v11.cjs && node CADViewer-3D/test_ai_v12.cjs && node CADViewer-3D/qa_ai_v12.cjs && node CADViewer-3D/test_ai_engineer_v14.cjs && node CADViewer-3D/test_wb_v13.cjs && node CADViewer-3D/review_e2e.cjs && node CADViewer-3D/build_online_split.cjs && node scripts/check_online_bundle.cjs",
     "publish": "node scripts/publish.cjs",
-    "publish:online": "node scripts/publish.cjs --online",
+    "publish:online": "node scripts/publish.cjs --online:single",
     "publish:artifacts": "node CADViewer-3D/build_single_all.cjs",
     "test:online": "node scripts/check_online.cjs",
     "test:aiengineer": "node CADViewer-3D/test_ai_engineer_v14.cjs",
     "verify:rules": "node scripts/verify_rule_registry.cjs",
-    "stage:workbuddy": "node scripts/stage_workbuddy.cjs",
-    "test:online:bundle": "node scripts/check_online_bundle.cjs"
+    "stage:workbuddy": "node scripts/stage_workbuddy.cjs --single",
+    "test:online:bundle": "node scripts/check_online_bundle.cjs",
+    "publish:online:single": "node scripts/publish.cjs --online:single",
+    "publish:online:split": "node scripts/publish.cjs --online:split --allow-split",
+    "stage:workbuddy:single": "node scripts/stage_workbuddy.cjs --single",
+    "stage:workbuddy:split": "node scripts/stage_workbuddy.cjs --split"
   },
   "devDependencies": {
     "playwright-core": "1.62.1"

@@ -16,6 +16,8 @@
 
 ## WorkBuddy 在线版
 
+生产部署使用单文件版。多文件分包版保留为 `split-preview`，仅用于平台能力验证；当前 sharecode 网关不能授权子资源，因此不得部署到生产。
+
 - `online/index.html`：2D 首屏，不包含 3D 依赖。
 - `online/dist/3d-runtime.<hash>.js`：首次进入 3D 时由 `CADLoad3D()` 动态加载。
 - `online/release-info-online.json`：版本、构建时间和资源哈希。

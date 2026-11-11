@@ -44,6 +44,7 @@ for (const name of fs.readdirSync(ONLINE_DIST)){
 let html = fs.readFileSync(path.join(DIR, 'CADViewer-V3-dev.html'), 'utf8');
 if (!html.includes('V' + APP_VERSION)) throw new Error('页面版本与 package.json 不一致: ' + APP_VERSION);
 html = html.split('__BUILD_TIME__').join(BUILD_TIME);
+html = html.split('__DEPLOYMENT_MODE__').join('split');
 
 const engine = fs.readFileSync(path.join(ROOT, 'dwg-runtime.js'), 'utf8');
 if (/<\/script/i.test(engine)) throw new Error('dwg-runtime.js 含未转义的 </script>');
@@ -121,7 +122,7 @@ for (const m of inlineModules){
   const safe = code.replace(/<\/script>/gi, '<\\/script>');
   html = html.replace(tag, function(){ return '<script>\n' + safe + '\n</script>'; });
 }
-if (html.includes('__APP_VERSION__') || html.includes('__BUILD_TIME__')) throw new Error('成品仍含未替换占位符');
+if (html.includes('__APP_VERSION__') || html.includes('__BUILD_TIME__') || html.includes('__DEPLOYMENT_MODE__')) throw new Error('成品仍含未替换占位符');
 if (!html.includes('CADLoad3D') || !html.includes('CADAI') || !html.includes('CADReview') || !html.includes('wbpk_REMOVED')) throw new Error('在线成品缺少关键模块');
 for (const m of lazyModules){
   if (html.includes('<script src="' + m.src + '"></script>')) throw new Error('lazy3D 模块仍在首屏: ' + m.src);
@@ -135,6 +136,7 @@ const distFiles = fs.readdirSync(ONLINE_DIST).map(f => path.join(ONLINE_DIST, f)
 const allFiles = [htmlOut, ...distFiles];
 const info = {
   name: 'CADViewer-在线分包版', version: APP_VERSION,
+  deploymentMode: 'split-preview', onlineAssetStrategy: 'multi-file', shareCodeAssetSupport: false, deployable: false,
   buildTime: BUILD_TIME, builtAt: BUILD_TIME,
   gitCommit, gitTag, gitDirty,
   lazy3D: true,

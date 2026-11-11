@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" data-page-node-id="VMYtleSdGsTSBa4BWk4ZOA">
 <meta name="referrer" content="no-referrer">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
-<meta name="cad-viewer-version" content="1.6.1" data-page-node-id="v133version">
-<meta name="cad-viewer-build" content="2026-11-11T05:41:46.527Z" data-page-node-id="v130build">
+<meta name="cad-viewer-version" content="1.6.2" data-page-node-id="v133version">
+<meta name="cad-viewer-build" content="2026-11-11T06:25:23.321Z" data-page-node-id="v130build">
+<meta name="cad-viewer-deployment" content="split">
 <meta name="description" content="面向设计审图与制造工艺审查的一体化工具 —— 设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助">
-<title>机械图纸智能审查平台 V1.6.1</title>
+<title>机械图纸智能审查平台 V1.6.2</title>
 <style>
   :root{
     --bg:#1a1d23; --panel:#22272e; --panel2:#2b313a; --line:#3a414c;
@@ -179,7 +180,7 @@
     <span data-page-node-id="R1UmC7kDo2zqD2UJBJEBxU">缩放 <b id="stZoom" data-page-node-id="09XIT6Hr16mCnsUAnjSF5Y">100%</b></span>
     <span data-page-node-id="XQYmhlnS84cldAfMnjxhO8">实体 <b id="stCount" data-page-node-id="lvGroIzBavWAppe29ED7q4">0</b></span>
     <span data-page-node-id="zumwo6HeDn1MAlJANDudw7">文件 <b id="stFile" data-page-node-id="1HahFUt6JPUxmVERRTOOfJ">无</b></span>
-    <span>版本 <b id="stVersion">v1.6.1</b></span>
+    <span>版本 <b id="stVersion">v1.6.2</b></span>
   </div>
 </div>
 
@@ -195,7 +196,7 @@
 <script>
 (function(){
   window.CAD_LAZY_3D = true;
-  window.CAD_3D_RUNTIME = "dist/3d-runtime.140f9bed5ce1c0d9.js";
+  window.CAD_3D_RUNTIME = "dist/3d-runtime.ee7f4c6a91a51430.js";
   let pending = null;
   window.CADLoad3D = function(){
     if (window.CAD3D) return Promise.resolve(window.CAD3D);
@@ -223,7 +224,7 @@
  *  （单文件、无后端；设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助）
  *  纯 Canvas2D 渲染，无外部依赖。
  * ============================================================ */
-window.CAD_APP_VERSION = '1.6.1';
+window.CAD_APP_VERSION = '1.6.2';
 
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
@@ -4456,7 +4457,7 @@ document.getElementById('btnSnap').onclick=function(){
   render();
 };
 document.getElementById('menuBtn').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
-document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.6.1',
+document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.6.2',
   `<p><b>机械图纸智能审查平台</b>——面向设计审图与制造工艺审查的一体化工具。<br>设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助</p>
    <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg 拖入窗口。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
@@ -5451,7 +5452,7 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
 </script>
 <!-- AI 工程助手：审图解释/整改建议 + 受控 2D/3D 生成 Beta -->
 <script>
-// CADAI 模块 —— AI 工程助手（审图解释、风险汇总、整改清单、技术要求解析、受控生成 Beta）V1.6.1
+// CADAI 模块 —— AI 工程助手（审图解释、风险汇总、整改清单、技术要求解析、受控生成 Beta）V1.6.2
 // 文字 → LLM（模型来源二选一）→ 几何 JSON → 插入编辑器
 //   来源① WorkBuddy 模型：内置通道（免 API Key），经 @tencent-ai/workbuddy-cloud-sdk
 //         （IIFE 全局 WorkBuddyCloud）调用云服务 LLM；stream:true 强制，SSE delta 累积成全文。
@@ -5467,7 +5468,7 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
 'use strict';
 (function(){
   if (window.CADAI) return;   // 防重复注入
-  const MODULE_VERSION = window.CAD_APP_VERSION || '1.6.1';
+  const MODULE_VERSION = window.CAD_APP_VERSION || '1.6.2';
 
   // ---------- 常量 ----------
   const LS = {

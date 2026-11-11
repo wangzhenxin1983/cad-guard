@@ -36,6 +36,7 @@ const gitDirty = gitSourceDirty();
 let out = fs.readFileSync(path.join(DIR, 'CADViewer-V3-dev.html'), 'utf8');
 if (!out.includes('V' + APP_VERSION)) throw new Error('页面版本与 package.json 不一致: ' + APP_VERSION);
 out = out.split('__BUILD_TIME__').join(BUILD_TIME);
+out = out.split('__DEPLOYMENT_MODE__').join('single-file');
 
 const engine = fs.readFileSync(path.join(ROOT, 'dwg-runtime.js'), 'utf8');
 if (/<\/script/i.test(engine)) throw new Error('dwg-runtime.js 含未转义的 </script>');
@@ -70,7 +71,7 @@ for (const m of MODULES){
   const safe = code.replace(/<\/script>/gi, '<\\/script>');
   out = out.replace(tag, function(){ return '<script>\n' + safe + '\n</script>'; });
 }
-if (out.includes('__APP_VERSION__') || out.includes('__BUILD_TIME__')) throw new Error('成品仍含未替换占位符');
+if (out.includes('__APP_VERSION__') || out.includes('__BUILD_TIME__') || out.includes('__DEPLOYMENT_MODE__')) throw new Error('成品仍含未替换占位符');
 for (const marker of ['CADAI', 'CADReview', 'CAD3D', 'wbpk_REMOVED']){
   if (!out.includes(marker)) throw new Error('成品缺少关键标记: ' + marker);
 }
@@ -90,6 +91,7 @@ const archived = fileInfo(archive);
 if (canonical.sha256 !== archived.sha256) throw new Error('成品与版本归档哈希不一致');
 const info = {
   name: 'CADViewer-全能版', version: APP_VERSION,
+  deploymentMode: 'single-file', onlineAssetStrategy: 'inline', shareCodeAssetSupport: false,
   buildTime: BUILD_TIME, builtAt: BUILD_TIME,
   gitCommit, gitTag, gitDirty,
   sha256: canonical.sha256,
