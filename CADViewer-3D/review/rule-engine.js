@@ -2322,23 +2322,35 @@
   }
 
   // ---------- 规则 35：沉头/沉孔角度规范 ----------
-  // R18 已检查"沉头/沉孔缺深度"，这里加角度检查：
-  // 有"沉头/沉孔"关键词但同段完全没有角度数字（90/180/90°）。
+  // 铁则：只在「尺寸标注语境」下要求角度，纯文字工艺说明（如 "COUNTERSINK TAPPED HOLES"）跳过
+  // 判定为「尺寸标注语境」的特征：句子内同时出现 countersink 关键词 + (数字带单位符号 / Ø/M/φ/R/×)
+  // 判定为「纯文字工艺说明」：句子只有文字，没有任何尺寸/测量符号
   const COUNTERSINK_RE = /沉头|沉孔|counter(sink|bore)/i;
   const ANGLE_NUM_RE = /\b(89|90|180|8[0-9]|9[0-9]|1[0-8][0-9])°?/;
+  // 尺寸标注意图特征：数字带单位/符号，或工程符号（Ø、φ、R、M 螺纹、× 乘号）
+  const DIM_CALLOUT_INTENT_RE =
+    /\b\d+[°"']|Ø|φ|R\s*\d+|M\s*\d|×|x\s*\d|-\s*\d+|\b\d+\.\d+\b/i;
+  // 通用工艺说明模式（这些句子里的 countersink 是过程动词，不是需要标注的特征）
+  const PROCESS_NOTE_RE =
+    /(to\s+(body|face|surface|size)|after\s+(tap|tapping|thread|drill)|remov(e|ing)|debur|sharpen|chamfer)/i;
   function ruleCountersinkAngle(texts){
     const issues = [];
     const seen = new Set();
     for (const t of (texts || [])){
       if (issues.length >= MAX_PER_RULE) break;
       const seg = String(t.text || '');
-      // 按行拆开逐行检查：MTEXT 多行里某行有关键词但 key 显示前 25 字符导致引用错位
       const lines = seg.split(/[\n\r]+/);
       for (const line of lines){
         const segTrim = line.trim();
         if (!segTrim) continue;
         if (!COUNTERSINK_RE.test(segTrim)) continue;
         if (ANGLE_NUM_RE.test(segTrim)) continue;   // 已有角度
+        // 修复：纯文字工艺说明 → 跳过（不是需要角度的尺寸标注）
+        const hasDIMIntent = DIM_CALLOUT_INTENT_RE.test(segTrim);
+        const isProcessNote = PROCESS_NOTE_RE.test(segTrim) && !hasDIMIntent;
+        if (isProcessNote) continue;
+        // 没有尺寸意图也没有工艺说明词 → 保守跳过（避免误报）
+        if (!hasDIMIntent) continue;
         const key = segTrim.slice(0, 25);
         if (seen.has(key)) continue;
         seen.add(key);
