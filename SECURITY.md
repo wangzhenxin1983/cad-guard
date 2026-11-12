@@ -38,7 +38,7 @@
 
 ## 在线版本
 
-当前线上版继续由 WorkBuddy 云托管，并使用分享码访问。生产包为自包含单文件，避免分包 runtime 无法继承入口 `sharecode`。
+当前线上版继续由 WorkBuddy 云托管，并使用分享码访问。生产包为 split，入口分享码会传播到 3D/PDF runtime。
 
 平台侧能力、响应头、压缩和回滚限制见 `deploy/workbuddy-cloud.md`。前端 meta 标签不能替代 HSTS、nosniff、Permissions-Policy 或 frame-ancestors。
 

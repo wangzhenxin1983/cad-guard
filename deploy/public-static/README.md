@@ -7,7 +7,7 @@
 ## 1. 生成通用公开包
 
 ```powershell
-npm run publish:online
+npm run publish:online:public-split
 ```
 
 源目录：

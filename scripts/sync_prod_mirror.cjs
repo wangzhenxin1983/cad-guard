@@ -4,7 +4,7 @@
 // 背景：check_online.cjs 的「SHA-256 与本地生产包一致」门禁，默认基准是
 //   工作/CAD编辑器在线版/index.html
 // 而实际部署目录是
-//   release/workbuddy-stage/single/site（WorkBuddy 生产）或 public-split/site（未来公开托管）
+//   release/workbuddy-stage/split/site（WorkBuddy 生产）或 public-split/site（未来公开托管）
 // online/ 会被 test:full 末尾的 build_online_split 重写，与上述两者发生漂移，
 // 导致门禁误报。此模块以「实际上传目录」为唯一权威源同步镜像，消除漂移。
 //
@@ -18,7 +18,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const ROOT = path.resolve(__dirname, '..');
-const DEFAULT_SITE = path.join(ROOT, 'release', 'workbuddy-stage', 'single', 'site');
+const DEFAULT_SITE = path.join(ROOT, 'release', 'workbuddy-stage', 'split', 'site');
 const DEFAULT_MIRROR = path.resolve(ROOT, '..', 'CAD编辑器在线版');
 const RUNTIME_RE = /^(3d|pdf)-runtime\.[0-9a-f]+\.js$/;
 const SYNC_RE = /^(index\.html|release-info-online\.json|(3d|pdf)-runtime\.[0-9a-f]+\.js)$/;

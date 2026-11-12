@@ -16,11 +16,16 @@
 
 ## WorkBuddy 在线版（当前生产）
 
-当前 WorkBuddy 生产包使用自包含单文件：`CADViewer-全能版.html`。平台分享码用于入口鉴权，页面不加载 `3d-runtime` 或 `pdf-runtime` 子资源，因此不会出现浏览器子资源不继承 `sharecode` 的问题。
+当前 WorkBuddy 生产包使用 split：`index.html`、`3d-runtime.<hash>.js`、`pdf-runtime.<hash>.js`、`release-info-online.json`。
 
-- 暂存：`scripts/stage_workbuddy.cjs --single`
-- 上传目录：`release/workbuddy-stage/single/site/`
-- 文件：`index.html`、`release-info-online.json`
+- 入口由 WorkBuddy 分享码鉴权。
+- `CADLoad3D()` / `CADLoadPDF()` 从入口 URL 读取 `sharecode` 并追加到 runtime 请求。
+- 2D 首屏不加载 Three.js、OCCT 和 PDF 引擎。
+- 平台 AI 和自定义 API / Ollama 通道保留。
+
+- 暂存：`scripts/stage_workbuddy.cjs --split`
+- 上传目录：`release/workbuddy-stage/split/site/`
+- 单文件回退：`npm run publish:online:single`
 
 ## 可选公开静态分包（暂不启用）
 
@@ -40,7 +45,7 @@
 - `ai/model-gateway.js`：AI 上下文构建、模型调用和受控生成。
 - `ai/knowledge-base.js`、`ai/process-capability.js`：当前为本地原型，企业多用户版本需要服务端持久化和权限隔离。
 
-工艺规则必须由用户明确选择后执行，AI 不得猜测加工方式。WorkBuddy 单文件版可受控使用平台模型；可选 public-split 设置 `CAD_PUBLIC_AI_MODE=byok-only`，只允许自定义 API 或本地 Ollama。
+工艺规则必须由用户明确选择后执行，AI 不得猜测加工方式。WorkBuddy split 可受控使用平台模型；可选 public-split 设置 `CAD_PUBLIC_AI_MODE=byok-only`，只允许自定义 API 或本地 Ollama。
 
 ## 平台占位模块
 

@@ -1,11 +1,12 @@
 'use strict';
-// WorkBuddy 暂存包：默认 single（分享码入口可直接使用）；--public-split 为未来公开静态托管可选模式。
+// WorkBuddy 暂存包：默认 split（分享码传播）；--single 为回退，--public-split 为未来公开静态托管可选模式。
 const fs=require('fs');const path=require('path');const crypto=require('crypto');
 const ROOT=path.resolve(__dirname,'..');
-const PUBLIC_SPLIT=process.argv.includes('--public-split')||process.argv.includes('--split');
-const SINGLE=process.argv.includes('--single')||!PUBLIC_SPLIT;
+const PUBLIC_SPLIT=process.argv.includes('--public-split');
+const SINGLE=process.argv.includes('--single');
+const WORKBUDDY_SPLIT=!SINGLE&&!PUBLIC_SPLIT;
 const SPLIT=!SINGLE;
-const MODE=SINGLE?'single':'public-split';
+const MODE=SINGLE?'single':(PUBLIC_SPLIT?'public-split':'split');
 const STAGE_ROOT=path.join(ROOT,'release','workbuddy-stage');
 const STAGE=path.join(STAGE_ROOT,MODE);
 const SITE=path.join(STAGE,'site');
@@ -27,7 +28,11 @@ if(SINGLE){
 }else{
  const infoPath=path.join(ROOT,'online','release-info-online.json');if(!fs.existsSync(infoPath))fail('分包信息不存在，请先运行 npm run build:online');
  info=JSON.parse(fs.readFileSync(infoPath,'utf8'));
- if(info.deploymentMode!=='public-split'||info.publicAccess!==true||info.shareCodeAssetSupport!==false)fail('在线产物不是 public-split 或仍声明分享码依赖');
+ if(PUBLIC_SPLIT){
+  if(info.deploymentMode!=='public-split'||info.publicAccess!==true||info.shareCodeAssetSupport!==false)fail('在线产物不是 public-split 或仍声明分享码依赖');
+ }else{
+  if(info.deploymentMode!=='split'||info.shareCodeAssetSupport!==true||info.publicAccess===true||info.aiMode!=='platform-and-byok')fail('在线产物不是 WorkBuddy split');
+ }
  fs.copyFileSync(path.join(ROOT,'online','index.html'),path.join(SITE,'index.html'));
  const runtimeFiles=fs.readdirSync(path.join(ROOT,'online')).filter(n=>/^(3d|pdf)-runtime\.[0-9a-f]+\.js$/.test(n));
  if(!runtimeFiles.some(n=>/^3d-runtime\./.test(n)))fail('online 缺少根级 3D runtime');
@@ -37,12 +42,17 @@ if(SINGLE){
  if(!info.runtime||!runtimeFiles.includes(path.basename(info.runtime.path)))fail('release-info runtime 与文件不一致');
  if(info.pdfRuntime&&(!runtimeFiles.includes(path.basename(info.pdfRuntime.path))||hash(path.join(SITE,path.basename(info.pdfRuntime.path)))!==info.pdfRuntime.sha256))fail('PDF runtime SHA-256 不一致');
  if(hash(path.join(SITE,path.basename(info.runtime.path)))!==info.runtime.sha256)fail('runtime SHA-256 不一致');
- const publicHtml=fs.readFileSync(path.join(SITE,'index.html'),'utf8');
- for(const n of runtimeFiles){const code=fs.readFileSync(path.join(SITE,n),'utf8');if(code.includes('wbpk_')||code.includes('sharecode=')||code.includes('wbc_sdk.global.js'))fail('公开 runtime 含禁止字符串: '+n);}
- if(publicHtml.includes('wbpk_'))fail('公开包仍含 WorkBuddy publishable key');
- if(/[?&]sharecode=/.test(publicHtml))fail('公开包仍含 sharecode 注入');
- if(publicHtml.includes('wbc_sdk.global.js'))fail('公开包仍引用 WorkBuddy SDK');
- manifest={target:'public-static-host',deploymentMode:'public-split',publicAccess:true,shareCodeRequired:false,aiMode:'byok-only',deployable:true,entry:'index.html',uploadDirectory:'site',requiredPlatformCapabilities:['public-https-root-hosting','root-level-multi-file-hosting','javascript-mime','custom-security-headers-or-platform-approved-equivalent','brotli-or-gzip-compression','versioned-rollback'],note:'公开静态托管：根级 3D/PDF runtime；入口和运行时均不携带分享码；AI 仅 BYOK/本地 Ollama。'};
+ const splitHtml=fs.readFileSync(path.join(SITE,'index.html'),'utf8');
+ if(PUBLIC_SPLIT){
+  for(const n of runtimeFiles){const code=fs.readFileSync(path.join(SITE,n),'utf8');if(code.includes('wbpk_')||code.includes('sharecode=')||code.includes('wbc_sdk.global.js'))fail('公开 runtime 含禁止字符串: '+n);}
+  if(splitHtml.includes('wbpk_'))fail('公开包仍含 WorkBuddy publishable key');
+  if(/[?&]sharecode=/.test(splitHtml))fail('公开包仍含 sharecode 注入');
+  if(splitHtml.includes('wbc_sdk.global.js'))fail('公开包仍引用 WorkBuddy SDK');
+  manifest={target:'public-static-host',deploymentMode:'public-split',publicAccess:true,shareCodeRequired:false,aiMode:'byok-only',deployable:true,entry:'index.html',uploadDirectory:'site',requiredPlatformCapabilities:['public-https-root-hosting','root-level-multi-file-hosting','javascript-mime','custom-security-headers-or-platform-approved-equivalent','brotli-or-gzip-compression','versioned-rollback'],note:'公开静态托管：根级 3D/PDF runtime；入口和运行时均不携带分享码；AI 仅 BYOK/本地 Ollama。'};
+ }else{
+  if(!splitHtml.includes('wbpk_REMOVED')||!splitHtml.includes('WorkBuddyCloud')||!/sharecode/.test(splitHtml))fail('WorkBuddy split 缺少平台 AI 或分享码传播');
+  manifest={target:'workbuddy-cloud',deploymentMode:'split',publicAccess:false,shareCodeRequired:true,aiMode:'platform-and-byok',deployable:true,entry:'index.html',uploadDirectory:'site',shareCodePropagation:'loader-appends-query-to-root-runtime',requiredPlatformCapabilities:['root-level-multi-file-hosting','sharecode-query-on-root-assets','custom-security-headers-or-platform-approved-equivalent','brotli-or-gzip-compression','javascript-mime','versioned-rollback'],note:'WorkBuddy 生产：根级 3D/PDF runtime；runtime 请求传播入口 sharecode；平台 AI 保留。'};
+ }
 }
 const platformSecurity = {
   customHeadersSupported: false,
@@ -59,14 +69,15 @@ Object.assign(manifest,{version:info.version,buildTime:info.buildTime,gitCommit:
 fs.writeFileSync(path.join(STAGE,'deploy-manifest.json'),JSON.stringify(manifest,null,2)+'\n','utf8');
 const outDir=SINGLE?(process.env.CAD_WORKBUDDY_SINGLE_OUTPUT_DIR||''):(process.env.CAD_WORKBUDDY_OUTPUT_DIR||'');
 if(outDir){const target=path.resolve(outDir);fs.mkdirSync(target,{recursive:true});copyTree(SITE,target);console.log('COPIED TO OUTPUT:',target);}
-console.log('STAGED:',STAGE);console.log('UPLOAD DIRECTORY:',SITE);console.log('MODE:',manifest.deploymentMode,'PUBLIC:',manifest.publicAccess===true,'DEPLOYABLE:',manifest.deployable);console.log('VERSION:',info.version,info.buildTime);console.log('FILES:',files.length);
+console.log('STAGED:',STAGE);console.log('UPLOAD DIRECTORY:',SITE);console.log('MODE:',manifest.deploymentMode,manifest.publicAccess===true?'PUBLIC: true':'SHARECODE: true','DEPLOYABLE:',manifest.deployable);console.log('VERSION:',info.version,info.buildTime);console.log('FILES:',files.length);
 // 发布运维加固：生成 split 上传包的同时，把该目录同步为「本地生产包镜像」
 // （check_online.cjs 的 SHA 比对基准）。避免 online/ 被 test:full 重写后产生漂移误报。
-// 仅 split 生效；single 回退包绝不污染生产镜像。可用 CAD_SYNC_PROD_MIRROR=0 禁用。
-if(process.env.CAD_SYNC_PROD_MIRROR!=='0'){
+// 仅 WorkBuddy split/single 生产模式生效；public-split 不覆盖镜像。可用 CAD_SYNC_PROD_MIRROR=0 禁用。
+if((SINGLE||WORKBUDDY_SPLIT)&&process.env.CAD_SYNC_PROD_MIRROR!=='0'){
  const {syncProdMirror}=require('./sync_prod_mirror.cjs');
  const r=syncProdMirror({site:SITE});
  if(!r.ok)fail('本地生产镜像同步失败: '+r.reason);
  console.log('PROD MIRROR:',r.mirror,r.files.length+' 文件'+(r.removed&&r.removed.length?('，清理旧 runtime: '+r.removed.join(',')):''));
- console.log('  NOTE: WorkBuddy single 需通过带分享码的入口 URL 访问。');
+ if(WORKBUDDY_SPLIT)console.log('  NOTE: WorkBuddy split 的 runtime 需传播入口 sharecode。');
+ if(SINGLE)console.log('  NOTE: WorkBuddy single 通过带分享码的入口 URL 直接访问。');
 }

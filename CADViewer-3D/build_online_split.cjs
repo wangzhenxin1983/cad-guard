@@ -1,5 +1,5 @@
 // WorkBuddy 在线分包构建：按 modules.cjs 的唯一顺序构建。
-// lazy3D=true 的模块合并为根级 runtime；public-split 直接加载同源资源，不读取或传播 sharecode。
+// WorkBuddy split：runtime 携带入口 sharecode；--public-split：runtime 不带分享码且 AI 仅 BYOK。
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -11,6 +11,8 @@ const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 const APP_VERSION = pkg.version;
 const BUILD_TIME = new Date().toISOString();
 const ONLINE_DIR = path.join(ROOT, 'online');
+const PUBLIC_SPLIT = process.argv.includes('--public-split');
+const DEPLOYMENT_MODE = PUBLIC_SPLIT ? 'public-split' : 'split';
 
 const OLD_DIST = path.join(ONLINE_DIR, 'dist');
 if (fs.existsSync(OLD_DIST)) fs.rmSync(OLD_DIST, { recursive: true, force: true });
@@ -45,14 +47,14 @@ for (const name of fs.readdirSync(ONLINE_DIR)){
 let html = fs.readFileSync(path.join(DIR, 'CADViewer-V3-dev.html'), 'utf8');
 if (!html.includes('V' + APP_VERSION)) throw new Error('页面版本与 package.json 不一致: ' + APP_VERSION);
 html = html.split('__BUILD_TIME__').join(BUILD_TIME);
-html = html.split('__DEPLOYMENT_MODE__').join('public-split');
+html = html.split('__DEPLOYMENT_MODE__').join(DEPLOYMENT_MODE);
 
 const engine = fs.readFileSync(path.join(ROOT, 'dwg-runtime.js'), 'utf8');
 if (/<\/script/i.test(engine)) throw new Error('dwg-runtime.js 含未转义的 </script>');
 const engineTag = '<script type="text/plain" id="c3d-dwg-runtime-src">\n' + engine + '\n</script>';
 const lazyModules = MODULES.filter(m => m.lazy3D);
 const lazyPDFModules = MODULES.filter(m => m.lazyPDF);
-const PUBLIC_OMIT_MODULES = new Set(['wbc_sdk.global.js']);
+const PUBLIC_OMIT_MODULES = PUBLIC_SPLIT ? new Set(['wbc_sdk.global.js']) : new Set();
 for (const src of PUBLIC_OMIT_MODULES){
   const tag = '<script src="' + src + '"></script>';
   if (!html.includes(tag)) throw new Error('待移除的公开版模块标签不存在: ' + src);
@@ -76,7 +78,7 @@ const runtimeHash = crypto.createHash('sha256').update(runtime).digest('hex');
 const runtimeRel = '3d-runtime.' + runtimeHash.slice(0, 16) + '.js';
 const runtimeFile = path.join(ONLINE_DIR, runtimeRel);
 fs.writeFileSync(runtimeFile, runtime, 'utf8');
-if (runtime.includes('wbpk_') || runtime.includes('sharecode=') || runtime.includes('wbc_sdk.global.js')) throw new Error('3D runtime 含公开版禁止字符串');
+if (PUBLIC_SPLIT && (runtime.includes('wbpk_') || runtime.includes('sharecode=') || runtime.includes('wbc_sdk.global.js'))) throw new Error('3D runtime 含公开版禁止字符串');
 
 // ---- PDF 运行时（查看型 PDF 图纸）：lazyPDF 模块抽成根级 pdf-runtime.<hash>.js ----
 let pdfRuntime = '';
@@ -92,14 +94,14 @@ if (pdfRuntime){
   const pdfHash = crypto.createHash('sha256').update(pdfRuntime).digest('hex');
   pdfRuntimeRel = 'pdf-runtime.' + pdfHash.slice(0, 16) + '.js';
   pdfRuntimeFile = path.join(ONLINE_DIR, pdfRuntimeRel);
-  if (pdfRuntime.includes('wbpk_') || pdfRuntime.includes('sharecode=') || pdfRuntime.includes('wbc_sdk.global.js')) throw new Error('PDF runtime 含公开版禁止字符串');
+  if (PUBLIC_SPLIT && (pdfRuntime.includes('wbpk_') || pdfRuntime.includes('sharecode=') || pdfRuntime.includes('wbc_sdk.global.js'))) throw new Error('PDF runtime 含公开版禁止字符串');
   fs.writeFileSync(pdfRuntimeFile, pdfRuntime, 'utf8');
 }
 
 const loader = [
   '<script>',
   '(function(){',
-  '  window.CAD_PUBLIC_AI_MODE = \'byok-only\';',
+  ...(PUBLIC_SPLIT ? ['  window.CAD_PUBLIC_AI_MODE = \'byok-only\';'] : []),
   '  window.CAD_LAZY_3D = true;',
   '  window.CAD_3D_RUNTIME = ' + JSON.stringify(runtimeRel) + ';',
   '  let pending = null;',
@@ -108,7 +110,14 @@ const loader = [
   '    if (pending) return pending;',
   '    pending = new Promise(function(resolve, reject){',
   '      const s = document.createElement(\'script\');',
-      '      s.src = window.CAD_3D_RUNTIME;',
+      ...(PUBLIC_SPLIT ? ['      s.src = window.CAD_3D_RUNTIME;'] : [
+              '      let _src = window.CAD_3D_RUNTIME;',
+              '      try {',
+              '        const _sc = new URLSearchParams(location.search).get(\'sharecode\');',
+              '        if (_sc) _src += (_src.indexOf(\'?\') >= 0 ? \'&\' : \'?\') + \'sharecode=\' + encodeURIComponent(_sc);',
+              '      } catch (e) {}',
+              '      s.src = _src;',
+      ]),
       '      s.async = true;',
   '      s.charset = \'utf-8\';',
   '      s.onload = function(){',
@@ -134,7 +143,14 @@ const pdfLoader = pdfRuntimeRel ? [
   '    if (pendingPDF) return pendingPDF;',
   '    pendingPDF = new Promise(function(resolve, reject){',
   '      const s = document.createElement(\'script\');',
-      '      s.src = window.CAD_PDF_RUNTIME;',
+      ...(PUBLIC_SPLIT ? ['      s.src = window.CAD_PDF_RUNTIME;'] : [
+              '      let _src = window.CAD_PDF_RUNTIME;',
+              '      try {',
+              '        const _sc = new URLSearchParams(location.search).get(\'sharecode\');',
+              '        if (_sc) _src += (_src.indexOf(\'?\') >= 0 ? \'&\' : \'?\') + \'sharecode=\' + encodeURIComponent(_sc);',
+              '      } catch (e) {}',
+              '      s.src = _src;',
+      ]),
   '      s.async = true;',
   '      s.charset = \'utf-8\';',
   '      s.onload = function(){',
@@ -183,7 +199,7 @@ for (const m of inlineModules){
     if (!code.includes(loaderOld)) throw new Error('dwg lazy loader not found');
     code = code.replace(loaderOld, loaderNew);
   }
-  if (m.src === 'ai/model-gateway.js'){
+  if (PUBLIC_SPLIT && m.src === 'ai/model-gateway.js'){
     const before = code;
     code = code.replace(/publishableKey:\s*'wbpk_[^']*'/, "publishableKey: ''");
     if (code === before) throw new Error('公开版未移除 WorkBuddy publishable key');
@@ -192,8 +208,13 @@ for (const m of inlineModules){
   html = html.replace(tag, function(){ return '<script>\n' + safe + '\n</script>'; });
 }
 if (html.includes('__APP_VERSION__') || html.includes('__BUILD_TIME__') || html.includes('__DEPLOYMENT_MODE__')) throw new Error('成品仍含未替换占位符');
-if (!html.includes('CADLoad3D') || !html.includes('CADAI') || !html.includes('CADReview') || !html.includes('CADPDF') || !html.includes('CAD_PUBLIC_AI_MODE')) throw new Error('在线成品缺少关键模块');
-if (html.includes('wbpk_') || /[?&]sharecode=/.test(html) || html.includes('wbc_sdk.global.js')) throw new Error('公开版仍含 WorkBuddy key、sharecode 或 SDK 引用');
+if (!html.includes('CADLoad3D') || !html.includes('CADAI') || !html.includes('CADReview') || !html.includes('CADPDF')) throw new Error('在线成品缺少关键模块');
+if (PUBLIC_SPLIT){
+  if (!html.includes('CAD_PUBLIC_AI_MODE')) throw new Error('公开版缺少 BYOK-only 标志');
+  if (html.includes('wbpk_') || /[?&]sharecode=/.test(html) || html.includes('wbc_sdk.global.js')) throw new Error('公开版仍含 WorkBuddy key、sharecode 或 SDK 引用');
+} else {
+  if (!html.includes('wbpk_REMOVED') || !html.includes('WorkBuddyCloud') || !/sharecode/.test(html)) throw new Error('WorkBuddy split 缺少平台 AI 或分享码传播');
+}
 for (const m of lazyModules){
   if (html.includes('<script src="' + m.src + '"></script>')) throw new Error('lazy3D 模块仍在首屏: ' + m.src);
 }
@@ -208,8 +229,8 @@ const stat = f => fs.statSync(f).size;
 const distFiles = fs.readdirSync(ONLINE_DIR).filter(f => /^(3d|pdf)-runtime\.[0-9a-f]+\.js$/.test(f)).map(f => path.join(ONLINE_DIR, f));
 const allFiles = [htmlOut, ...distFiles];
 const info = {
-  name: 'CADViewer-在线分包版', version: APP_VERSION,
-  deploymentMode: 'public-split', onlineAssetStrategy: 'multi-file', shareCodeAssetSupport: false, publicAccess: true, aiMode: 'byok-only', workBuddySdkIncluded: false, deployable: true,
+  name: PUBLIC_SPLIT ? 'CADViewer-公开分包版' : 'CADViewer-WorkBuddy分包版', version: APP_VERSION,
+  deploymentMode: DEPLOYMENT_MODE, onlineAssetStrategy: 'multi-file', shareCodeAssetSupport: !PUBLIC_SPLIT, publicAccess: PUBLIC_SPLIT, aiMode: PUBLIC_SPLIT ? 'byok-only' : 'platform-and-byok', workBuddySdkIncluded: !PUBLIC_SPLIT, deployable: true,
   platformSecurity: { customHeadersSupported: false, compressionManagedByPlatform: false, riskAccepted: true, reviewDate: '2026-11-12' },
   buildTime: BUILD_TIME, builtAt: BUILD_TIME,
   gitCommit, gitTag, gitDirty,
@@ -223,7 +244,7 @@ const info = {
   distFiles: distFiles.map(f => ({ path: path.relative(ONLINE_DIR, f).replace(/\\/g, '/'), size: stat(f), sha256: sha256(f) })),
 };
 fs.writeFileSync(path.join(ONLINE_DIR, 'release-info-online.json'), JSON.stringify(info, null, 2) + '\n', 'utf8');
-console.log('==== CAD Guard Online Split Build ====');
+console.log('==== CAD Guard Online Split Build (' + DEPLOYMENT_MODE + ') ====');
 console.log('HTML:', (info.htmlSize / 1048576).toFixed(2) + ' MB');
 console.log('LAZY 3D:', path.basename(runtimeRel), (info.runtime.size / 1048576).toFixed(2) + ' MB');
 if (pdfRuntimeRel) console.log('LAZY PDF:', path.basename(pdfRuntimeRel), (info.pdfRuntime.size / 1048576).toFixed(2) + ' MB');

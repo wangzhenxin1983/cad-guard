@@ -2,7 +2,7 @@
 
 - 当前生产发布仍使用 WorkBuddy 分享码；无分享码访问返回 403。
 - WorkBuddy 当前不支持自定义安全响应头、Cache-Control 和 Brotli/Gzip。
-- WorkBuddy 分包 runtime 无法可靠继承入口分享码，因此生产继续使用自包含单文件版。
+- WorkBuddy split 依赖 runtime 请求正确传播入口分享码；`check_online_bundle` 和线上门禁必须持续覆盖。
 - WorkBuddy 平台内置 AI 存在配额和可用性风险，不承诺无限免费额度。
 - 可选 public-split 暂不启用；公开 AI 仅支持自定义 API 或本地 Ollama。
 - PDF 当前仅支持查看、翻页、缩放和当前页 PNG 导出，不进行完整规则审图。
