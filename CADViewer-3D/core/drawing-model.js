@@ -4236,7 +4236,33 @@ document.getElementById('btnSnap').onclick=function(){
   render();
 };
 document.getElementById('menuBtn').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
-document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.7.2',
+function buildDiagnosticInfo(){
+  const meta = n => document.querySelector('meta[name="'+n+'"]')?.content || '';
+  return [
+    '应用版本: ' + (meta('cad-viewer-version') || '未知'),
+    '构建时间: ' + (meta('cad-viewer-build') || '未知'),
+    '部署模式: ' + (meta('cad-viewer-deployment') || '未知'),
+    '页面地址: ' + location.origin + location.pathname,
+    '浏览器: ' + navigator.userAgent,
+    '语言: ' + navigator.language,
+    '时间: ' + new Date().toISOString(),
+  ].join('\n');
+}
+async function copyText(text){
+  try{ await navigator.clipboard.writeText(text); return true; }
+  catch(_e){
+    try{ const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); return true; }
+    catch(_e2){ return false; }
+  }
+}
+async function showFeedbackDialog(){
+  const text=buildDiagnosticInfo();
+  const copied=await copyText(text);
+  showModal('反馈与诊断信息','<p>诊断信息已'+(copied?'尝试复制':'生成')+'。请将问题现象和诊断信息提交给测试负责人。</p>'
+    +'<div class="code">'+escapeHtml(text).replace(/\n/g,'<br>')+'</div>'
+    +'<p><b>请勿附带：</b>涉密图纸、API Key、分享码或客户隐私信息。</p>');
+}(function injectFeedbackButton(){if(document.getElementById('btnFeedback'))return;const help=document.getElementById('btnHelp');if(!help)return;const btn=document.createElement('button');btn.className='tb';btn.id='btnFeedback';btn.title='复制版本和浏览器诊断信息，便于反馈问题';btn.textContent='💬 反馈';btn.onclick=showFeedbackDialog;help.after(btn);})();
+document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.8.0',
   `<p><b>机械图纸智能审查平台</b>——面向设计审图与制造工艺审查的一体化工具。<br>设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助</p>
    <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg / .pdf 拖入窗口。PDF 图纸为查看型：分页预览、缩放/平移/翻页、导出当前页 PNG。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
@@ -4261,7 +4287,7 @@ document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审�
    <p><b>DWG</b>：浏览器内 acadrust(WASM) 转 DXF，支持 R13~R2018。</p>
    <p><b>3D 模式（V1.3.3）</b>：工具栏「🧊 3D 视图」可随时切回当前模型；支持前/后/左/右/俯视与等轴测、PNG 截图，支持 STEP/STP · IGES/IGS · STL · OBJ · GLTF/GLB · PLY · DAE · 3MF · FBX。点选模型后可 移动(M)/旋转(R)/缩放(S)、改色、复制、删除、重置（↺），Ctrl+Z 撤销；编辑完成点「⬇ 导出 GLB」保存为通用格式。注意：.gltf 需内嵌资源（推荐 GLB）。</p>
    <p><b>AI 工程助手</b>：点工具栏「✨ AI 工程助手」打开面板，可解释当前审图问题、汇总设计与工艺风险、生成整改清单、解析技术要求和标题栏；草图与 3D 生成保留为 Beta。工艺相关分析只使用审图侧栏明确勾选的加工方式。</p>
-   <p>— <b>WorkBuddy 模型</b>：免配置，打开面板即用。在线版锁定平台指定模型 <b>Hy3（混元思考）</b>，无需选择；生成走流式返回。仅<b>在线版</b>（cad-editor.app.workbuddy.host）可用——本地 file:// 打开时该选项置灰（服务端按来源域名校验）。使用即表示知悉提示词会发送至 WorkBuddy 云服务。</p>
+   <p>— <b>WorkBuddy 模型</b>：在线版锁定平台指定模型 <b>Hy3（混元思考）</b>。必须主动勾选数据发送确认后才能使用；确认仅在当前浏览器会话有效。</p>
    <p>— <b>2D 绘图</b>：输入文字描述 → 大模型输出几何 JSON → 自动插入当前图纸的 <b>AI_GEN</b> 图层（未打开文件时自动新建图纸），随后可用 偏移/列阵/标注/导出DXF 全套能力。</p>
    <p>— <b>3D 建模</b>：输入形体描述 → 生成 基本图元（box/cylinder/sphere/cone/torus）与 轮廓挤出（extrude）实体 → 加入 3D 场景（命名 AI_GEN_*），可 点选/变换/改色/导出 GLB。</p>
    <p>— <b>CORS 提示</b>：file:// 本地页面请求第三方 API 时 Origin 为 null，部分服务商可能拒绝；若报错请换支持 CORS 的服务商，或使用本地 Ollama（设置 <code>OLLAMA_ORIGINS=*</code>，Base URL 填 <code>http://localhost:11434/v1</code>）。AI 生成结果以 JSON 校验后入库，非法内容会被拦截并在面板中显示原始返回供调试。</p>`);

@@ -44,6 +44,8 @@ const CORS_HEADERS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Head
   vis=await p.evaluate(()=>document.getElementById('aiPanel').classList.contains('show'));
   chk('再次点击关闭面板', vis===false);
   await p.click('#btnAI');
+  const consentInit=await p.evaluate(()=>({checked:document.getElementById('aiConsent').checked,ls:localStorage.getItem('cad3d_ai_consent'),ss:sessionStorage.getItem('cad3d_ai_consent')}));
+  chk('AI 数据发送确认默认为关闭', consentInit.checked===false && consentInit.ls===null && consentInit.ss===null, JSON.stringify(consentInit));
 
   // ===== 2) 配置存取（Key 默认仅会话保存 + 密码框） =====
   await p.fill('#aiBase','https://api.deepseek.com/v1');
@@ -60,6 +62,8 @@ const CORS_HEADERS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Head
   chk('刷新后配置回填', restored.b==='https://api.deepseek.com/v1' && restored.k==='sk-test-123456' && restored.m==='deepseek-chat', JSON.stringify(restored));
   await p.click('#btnAI');   // reload 后面板默认关闭，重新打开
   await p.check('#aiConsent');
+  const consentSaved=await p.evaluate(()=>({ls:localStorage.getItem('cad3d_ai_consent'),ss:sessionStorage.getItem('cad3d_ai_consent')}));
+  chk('AI 确认仅写入 sessionStorage', consentSaved.ls===null && consentSaved.ss==='1', JSON.stringify(consentSaved));
   const security = await p.evaluate(() => {
     const base = document.getElementById('aiBase');
     const consent = document.getElementById('aiConsent');

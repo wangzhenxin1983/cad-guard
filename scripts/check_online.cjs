@@ -11,6 +11,7 @@ const edge = resolveEdge();
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { writeTempPDF } = require('./pdf_fixture.cjs');
 
 const target = process.env.CAD_ONLINE_URL || '';
 const argv = process.argv.slice(2);
@@ -52,6 +53,7 @@ async function waitApp(page, timeout){
         lazy: typeof window.CADLoad3D === 'function',
         rules: window.CADReview ? Object.keys(window.CADReview._rules || {}).length : 0,
         hasKB: !!window.CADKB, hasPC: !!window.CADProcessCapability, hasStructured: !!window.CADStructured,
+        hasPDF: !!window.CADPDF, pdfLazy: typeof window.CADLoadPDF === 'function',
       }));
       if (last.ready) return last;
     }catch(_e){}
@@ -124,8 +126,8 @@ async function appGate(buf, res){
     page.on('pageerror', e => errors.push('pageerror: ' + e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
     page.on('response', r => { if (r.status() >= 400) errors.push('HTTP ' + r.status() + ': ' + redact(r.url())); });
-    const runtimeRequests = [];
-    page.on('request', r => { if (/3d-runtime\.[0-9a-f]+\.js/.test(r.url())) runtimeRequests.push(redact(r.url())); });
+    const runtimeRequests = [], pdfRequests = [];
+    page.on('request', r => { if (/3d-runtime\.[0-9a-f]+\.js/.test(r.url())) runtimeRequests.push(redact(r.url())); if (/pdf-runtime\.[0-9a-f]+\.js/.test(r.url())) pdfRequests.push(redact(r.url())); });
     await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60000 });
     const meta = await waitApp(page, 45000);
     const mode = meta.mode || (meta.lazy ? 'split' : (meta.has3D ? 'single-file' : 'unknown'));
@@ -136,6 +138,7 @@ async function appGate(buf, res){
     chk('app','审图规则 >= 70', meta.rules >= 70, meta.rules);
     chk('app','AI/审图入口', !!(await page.$('#btnAI')) && !!(await page.$('#btnReview')));
     chk('app','知识库/工艺能力/结构化抽取可用', meta.hasKB && meta.hasPC && meta.hasStructured, JSON.stringify(meta));
+    chk('app','PDF 查看器入口可用', meta.hasPDF, JSON.stringify({hasPDF:meta.hasPDF,pdfLazy:meta.pdfLazy}));
 
     if (mode === 'single-file'){
       chk('app','单文件版首屏已包含 3D', meta.has3D && !meta.lazy, JSON.stringify({ has3D: meta.has3D, lazy: meta.lazy }));
@@ -179,6 +182,19 @@ async function appGate(buf, res){
       }catch(e){ stepDetail = 'EXC: ' + e.message; }
       chk('app','分包版真实 STEP 加载', stepOk, stepDetail);
     }
+    let pdfFixture = null;
+    try{
+      pdfFixture = writeTempPDF();
+      await page.setInputFiles('#fileInput', pdfFixture.file);
+      const pdfOk = await waitFor(page, 60000, () => {
+        const ov = document.getElementById('pdfOverlay');
+        return !!ov && ov.style.display !== 'none' && /第\s*1\s*\/\s*3\s*页/.test(document.querySelector('#pdfOverlay > div')?.textContent || '');
+      });
+      chk('app','真实 PDF 加载', pdfOk);
+      if (mode === 'split') chk('app','PDF runtime 懒加载请求成功', pdfRequests.length >= 1, pdfRequests.join(', '));
+      else chk('app','单文件版无 PDF 子资源请求', pdfRequests.length === 0, pdfRequests.join(', '));
+    }catch(e){ chk('app','真实 PDF 加载', false, e.message); }
+    finally{ if(pdfFixture){ try{ fs.rmSync(pdfFixture.dir,{recursive:true,force:true}); }catch(_e){} } }
     chk('app','页面无运行错误', errors.length === 0, errors.join(' || '));
 
     const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });

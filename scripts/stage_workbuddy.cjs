@@ -26,11 +26,12 @@ if(SINGLE){
 }else{
  const infoPath=path.join(ROOT,'online','release-info-online.json');if(!fs.existsSync(infoPath))fail('分包信息不存在，请先运行 npm run build:online');
  info=JSON.parse(fs.readFileSync(infoPath,'utf8'));fs.copyFileSync(path.join(ROOT,'online','index.html'),path.join(SITE,'index.html'));
- const runtimeFiles=fs.readdirSync(path.join(ROOT,'online')).filter(n=>/^3d-runtime\.[0-9a-f]+\.js$/.test(n));
+ const runtimeFiles=fs.readdirSync(path.join(ROOT,'online')).filter(n=>/^(3d|pdf)-runtime\.[0-9a-f]+\.js$/.test(n));
  if(!runtimeFiles.length)fail('online 缺少根级 3D runtime');
  for(const n of runtimeFiles)fs.copyFileSync(path.join(ROOT,'online',n),path.join(SITE,n));
  fs.copyFileSync(infoPath,path.join(SITE,'release-info-online.json'));
  if(!info.runtime||!runtimeFiles.includes(path.basename(info.runtime.path)))fail('release-info runtime 与文件不一致');
+ if(info.pdfRuntime&&(!runtimeFiles.includes(path.basename(info.pdfRuntime.path))||hash(path.join(SITE,path.basename(info.pdfRuntime.path)))!==info.pdfRuntime.sha256))fail('PDF runtime SHA-256 不一致');
  if(hash(path.join(SITE,path.basename(info.runtime.path)))!==info.runtime.sha256)fail('runtime SHA-256 不一致');
  manifest={target:'workbuddy-cloud',deploymentMode:'split',deployable:true,entry:'index.html',uploadDirectory:'site',shareCodePropagation:'loader-appends-query-to-root-runtime',requiredPlatformCapabilities:['root-level-multi-file-hosting','sharecode-query-on-root-assets','custom-security-headers-or-platform-approved-equivalent','brotli-or-gzip-compression','javascript-mime','versioned-rollback'],note:'生产模式：根级 3D runtime + sharecode 查询参数传播。'};
 }

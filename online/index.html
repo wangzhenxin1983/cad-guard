@@ -11,11 +11,11 @@
      严格 CSP（去除 unsafe-inline）需待平台侧为单文件版提供 nonce 注入能力。 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; object-src 'none'; base-uri 'none'; worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:11434 http://127.0.0.1:11434">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
-<meta name="cad-viewer-version" content="1.7.2" data-page-node-id="v133version">
-<meta name="cad-viewer-build" content="2026-11-12T02:57:24.562Z" data-page-node-id="v130build">
+<meta name="cad-viewer-version" content="1.8.0" data-page-node-id="v133version">
+<meta name="cad-viewer-build" content="2026-11-12T04:34:17.324Z" data-page-node-id="v130build">
 <meta name="cad-viewer-deployment" content="split">
 <meta name="description" content="面向设计审图与制造工艺审查的一体化工具 —— 设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助">
-<title>机械图纸智能审查平台 V1.7.2</title>
+<title>机械图纸智能审查平台 V1.8.0</title>
 <style>
   :root{
     --bg:#1a1d23; --panel:#22272e; --panel2:#2b313a; --line:#3a414c;
@@ -186,7 +186,7 @@
     <span data-page-node-id="R1UmC7kDo2zqD2UJBJEBxU">缩放 <b id="stZoom" data-page-node-id="09XIT6Hr16mCnsUAnjSF5Y">100%</b></span>
     <span data-page-node-id="XQYmhlnS84cldAfMnjxhO8">实体 <b id="stCount" data-page-node-id="lvGroIzBavWAppe29ED7q4">0</b></span>
     <span data-page-node-id="zumwo6HeDn1MAlJANDudw7">文件 <b id="stFile" data-page-node-id="1HahFUt6JPUxmVERRTOOfJ">无</b></span>
-    <span>版本 <b id="stVersion">v1.7.2</b></span>
+    <span>版本 <b id="stVersion">v1.8.0</b></span><span title="免费 Beta 测试版">免费 Beta</span>
   </div>
 </div>
 
@@ -4528,7 +4528,33 @@ document.getElementById('btnSnap').onclick=function(){
   render();
 };
 document.getElementById('menuBtn').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
-document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.7.2',
+function buildDiagnosticInfo(){
+  const meta = n => document.querySelector('meta[name="'+n+'"]')?.content || '';
+  return [
+    '应用版本: ' + (meta('cad-viewer-version') || '未知'),
+    '构建时间: ' + (meta('cad-viewer-build') || '未知'),
+    '部署模式: ' + (meta('cad-viewer-deployment') || '未知'),
+    '页面地址: ' + location.origin + location.pathname,
+    '浏览器: ' + navigator.userAgent,
+    '语言: ' + navigator.language,
+    '时间: ' + new Date().toISOString(),
+  ].join('\n');
+}
+async function copyText(text){
+  try{ await navigator.clipboard.writeText(text); return true; }
+  catch(_e){
+    try{ const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); return true; }
+    catch(_e2){ return false; }
+  }
+}
+async function showFeedbackDialog(){
+  const text=buildDiagnosticInfo();
+  const copied=await copyText(text);
+  showModal('反馈与诊断信息','<p>诊断信息已'+(copied?'尝试复制':'生成')+'。请将问题现象和诊断信息提交给测试负责人。</p>'
+    +'<div class="code">'+escapeHtml(text).replace(/\n/g,'<br>')+'</div>'
+    +'<p><b>请勿附带：</b>涉密图纸、API Key、分享码或客户隐私信息。</p>');
+}(function injectFeedbackButton(){if(document.getElementById('btnFeedback'))return;const help=document.getElementById('btnHelp');if(!help)return;const btn=document.createElement('button');btn.className='tb';btn.id='btnFeedback';btn.title='复制版本和浏览器诊断信息，便于反馈问题';btn.textContent='💬 反馈';btn.onclick=showFeedbackDialog;help.after(btn);})();
+document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.8.0',
   `<p><b>机械图纸智能审查平台</b>——面向设计审图与制造工艺审查的一体化工具。<br>设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助</p>
    <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg / .pdf 拖入窗口。PDF 图纸为查看型：分页预览、缩放/平移/翻页、导出当前页 PNG。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
@@ -4553,7 +4579,7 @@ document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审�
    <p><b>DWG</b>：浏览器内 acadrust(WASM) 转 DXF，支持 R13~R2018。</p>
    <p><b>3D 模式（V1.3.3）</b>：工具栏「🧊 3D 视图」可随时切回当前模型；支持前/后/左/右/俯视与等轴测、PNG 截图，支持 STEP/STP · IGES/IGS · STL · OBJ · GLTF/GLB · PLY · DAE · 3MF · FBX。点选模型后可 移动(M)/旋转(R)/缩放(S)、改色、复制、删除、重置（↺），Ctrl+Z 撤销；编辑完成点「⬇ 导出 GLB」保存为通用格式。注意：.gltf 需内嵌资源（推荐 GLB）。</p>
    <p><b>AI 工程助手</b>：点工具栏「✨ AI 工程助手」打开面板，可解释当前审图问题、汇总设计与工艺风险、生成整改清单、解析技术要求和标题栏；草图与 3D 生成保留为 Beta。工艺相关分析只使用审图侧栏明确勾选的加工方式。</p>
-   <p>— <b>WorkBuddy 模型</b>：免配置，打开面板即用。在线版锁定平台指定模型 <b>Hy3（混元思考）</b>，无需选择；生成走流式返回。仅<b>在线版</b>（cad-editor.app.workbuddy.host）可用——本地 file:// 打开时该选项置灰（服务端按来源域名校验）。使用即表示知悉提示词会发送至 WorkBuddy 云服务。</p>
+   <p>— <b>WorkBuddy 模型</b>：在线版锁定平台指定模型 <b>Hy3（混元思考）</b>。必须主动勾选数据发送确认后才能使用；确认仅在当前浏览器会话有效。</p>
    <p>— <b>2D 绘图</b>：输入文字描述 → 大模型输出几何 JSON → 自动插入当前图纸的 <b>AI_GEN</b> 图层（未打开文件时自动新建图纸），随后可用 偏移/列阵/标注/导出DXF 全套能力。</p>
    <p>— <b>3D 建模</b>：输入形体描述 → 生成 基本图元（box/cylinder/sphere/cone/torus）与 轮廓挤出（extrude）实体 → 加入 3D 场景（命名 AI_GEN_*），可 点选/变换/改色/导出 GLB。</p>
    <p>— <b>CORS 提示</b>：file:// 本地页面请求第三方 API 时 Origin 为 null，部分服务商可能拒绝；若报错请换支持 CORS 的服务商，或使用本地 Ollama（设置 <code>OLLAMA_ORIGINS=*</code>，Base URL 填 <code>http://localhost:11434/v1</code>）。AI 生成结果以 JSON 校验后入库，非法内容会被拦截并在面板中显示原始返回供调试。</p>`);
@@ -5845,7 +5871,7 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
       +   '<div class="aiRow"><label></label><label class="aiCheck" style="font-weight:normal;font-size:12px"><input type="checkbox" id="aiKeySession" checked> 仅本次会话保存 Key（推荐，不写 localStorage）</label></div>'
       +   '<div class="aiRow"><label>模型名</label><input id="aiModel" placeholder="deepseek-chat" spellcheck="false"></div>'
       +  '</div>'
-      +   '<label class="aiHelp" style="border:0;padding:2px 0"><input type="checkbox" id="aiConsent" checked> 我已知晓提示词/审图摘要会发送到所选模型服务</label>'
+      +   '<label class="aiHelp" style="border:0;padding:2px 0"><input type="checkbox" id="aiConsent"> 我明确同意将当前审图摘要、所选工艺及必要时最多 200 条可读文字发送到所选模型服务（不发送图形实体或原始文件）</label>'
       +  '<textarea id="aiPrompt" placeholder="可直接提问，如：当前最优先修改哪三项？"></textarea>'
       +  '<div class="aiBtnRow"><button id="aiGen">生成建议</button><span id="aiBusy" style="display:none">⏳ 正在请求模型…</span></div>'
       +  '<div id="aiStatus"></div>'
@@ -5904,7 +5930,8 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
     ui.base.value  = localStorage.getItem(LS.base)  || '';
     ui.key.value   = sessionStorage.getItem(LS.key) || '';
     ui.keySess.checked = !localStorage.getItem(LS.key);
-    ui.consent.checked = localStorage.getItem(LS.consent) !== '0';  // 默认勾选数据发送确认；仅当用户曾显式取消(存'0')才不勾，跨刷新持久
+    localStorage.removeItem(LS.consent);  // 清理旧版持久化确认
+    ui.consent.checked = sessionStorage.getItem(LS.consent) === '1';  // 默认关闭，仅当前浏览器会话有效
     ui.model.value = localStorage.getItem(LS.model) || '';
     // file:// 降级：WorkBuddy 选项置灰并标注（服务端按来源域名校验，本地 file:// 打不开此通道），
     // 自动选中「自定义 API」。检测在面板初始化完成，不依赖网络。
@@ -5926,7 +5953,7 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
       else { localStorage.setItem(LS.key, v); sessionStorage.removeItem(LS.key); }
     };
     ui.keySess.onchange = () => { ui.key.dispatchEvent(new Event('change')); };
-    ui.consent.onchange = () => { localStorage.setItem(LS.consent, ui.consent.checked ? '1' : '0'); };  // 跨刷新持久化，默认开启
+    ui.consent.onchange = () => { if (ui.consent.checked) sessionStorage.setItem(LS.consent, '1'); else sessionStorage.removeItem(LS.consent); };  // 显式 Opt-in，仅当前会话有效
     ui.model.onchange = () => localStorage.setItem(LS.model, ui.model.value.trim());
     ui.srcWb.onclick = () => { setProvider('wb', true); };
     ui.srcCustom.onclick = () => { setProvider('custom', true); };

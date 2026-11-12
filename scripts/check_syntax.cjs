@@ -30,6 +30,7 @@ const files = [
   'CADViewer-3D/test_review_session.cjs',
   'CADViewer-3D/test_ai_engineer_v14.cjs',
   'CADViewer-3D/test_wb_v13.cjs',
+  'scripts/pdf_fixture.cjs',
   'scripts/check_online.cjs',
   'scripts/check_online_bundle.cjs',
   'scripts/stage_workbuddy.cjs',
