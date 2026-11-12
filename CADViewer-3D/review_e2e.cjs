@@ -242,6 +242,29 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
       circle33(0, 0, 1, '孔'), circle33(5, 0, 1, '孔'),
     ]}).length;
 
+    // R33 误报回归（2026-11-12 用户截图）：法兰中心大孔 Ø81 + PCD R48 上 8 个 Ø10 孔，
+    // 右侧有紧邻螺栓孔的「8-M10Ø10」引线标注。旧算法把中心大孔当螺栓孔，
+    // 报出「孔间距偏小：48.00mm（≈0.59×Ø）／较小孔直径 81.00mm」——纯误报。
+    const flange33 = [circle33(0, 0, 40.5, '轮廓实线层')];
+    for (let i = 0; i < 8; i++){
+      const a = i * Math.PI / 4;
+      flange33.push(circle33(48 * Math.cos(a), 48 * Math.sin(a), 5, '轮廓实线层'));
+    }
+    const mkTxt33 = (t, x, y) => ({ text: t, ent: txtEnt(t, x, y, '标注层') });
+    out.r33_flangeNoFalsePositive = R.ruleHoleSpacing(
+      [mkTxt33('8-M10Ø10 均布', 50, 2)], { entities: flange33 }
+    ).length;
+    out.r33_flangeMultiLabel = R.ruleHoleSpacing(
+      [mkTxt33('8-M10Ø10', 50, 2), mkTxt33('6-Ø10', 60, 30), mkTxt33('B-8Ø10', 10, 50)],
+      { entities: flange33 }
+    ).length;
+    out.r33_mixedDiaSilent = R.ruleHoleSpacing([], { entities: [       // 异径孔（中心孔 vs 分布孔）不互比
+      circle33(0, 0, 40.5, '孔'), circle33(48, 0, 5, '孔'),
+    ]}).length;
+    out.r33_equalDiaBad = R.ruleHoleSpacing([], { entities: [          // 正例保护：等径孔确实过近仍要检出
+      circle33(0, 0, 5, '孔'), circle33(8, 0, 5, '孔'),
+    ]}).length;
+
     // 规则 34：孔边距必须排除中心线，并使用孔边净距而不是圆心距
     // 关键修复：孔和轮廓**必须在同一图层内**才算边距（跨图层 = 不同视图）
     const circle = (x, y, r, layer='轮廓') => {
@@ -575,6 +598,10 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
   chk('R33 不同图层（不同视图）的孔不误报', unit.r33_diffLayerSilent === 0, JSON.stringify({ diffLayer: unit.r33_diffLayerSilent }));
   chk('R33 虚线/隐藏线图层的圆跳过', unit.r33_hiddenLayerSkip === 0, JSON.stringify({ hidden: unit.r33_hiddenLayerSkip }));
   chk('R33 极小圆（中心标记）跳过', unit.r33_tinyCircleSkip === 0, JSON.stringify({ tiny: unit.r33_tinyCircleSkip }));
+  chk('R33 中心大孔 vs PCD 分布孔不误报（截图回归）', unit.r33_flangeNoFalsePositive === 0, JSON.stringify({ n: unit.r33_flangeNoFalsePositive }));
+  chk('R33 多条孔引线标注下仍不误报', unit.r33_flangeMultiLabel === 0, JSON.stringify({ n: unit.r33_flangeMultiLabel }));
+  chk('R33 异径孔不互比间距', unit.r33_mixedDiaSilent === 0, JSON.stringify({ n: unit.r33_mixedDiaSilent }));
+  chk('R33 等径孔过近仍能检出（正例保护）', unit.r33_equalDiaBad === 1, JSON.stringify({ n: unit.r33_equalDiaBad }));
   chk('R34 穿过孔心的中心线不再产生 0.00mm 误报', unit.r34_centerline0 === 0, JSON.stringify({ centerline0: unit.r34_centerline0 }));
   chk('R34 中心线图层即使靠近孔边也跳过', unit.r34_centerLayer === 0, JSON.stringify({ centerLayer: unit.r34_centerLayer }));
   chk('R34 孔边距偏小（3.5-3.2=0.3 < 6.4）能检出 1 条', unit.r34_close === 1, JSON.stringify({ close: unit.r34_close }));

@@ -2159,13 +2159,14 @@
       circles.push({ x: g.x, y: g.y, r: g.r, layer: g.layer, e: null, isHole: true });
     }
     if (circles.length < 2) return [];
-    // ========== 关键修复：孔 vs 外轮廓圆 ==========
-    // 只有圆数量足够多（≥5）才启用"排除大圆"启发式——小样本下容易误杀
+    // ========== 关键修复：孔 vs 外轮廓/中心大孔 ==========
+    // 旧算法用 top-15% 阈值：孔数 ≥7 时会退化成「取第 2 大半径」，把全部圆都当疑似轮廓，
+    // 再靠 hasHoleTextNear 的 r*3 豁免救回；中心大孔 r=40.5 的豁免半径达 121.5mm，
+    // 会被图面任意一条含 Ø/M 的引线标注救回当螺栓孔，产生「孔间距偏小」误报。
+    // 改为按孔组中位半径做离群判定，并给文字豁免加固定上限。
     if (circles.length >= 5){
-      const sortedByR = [...circles].sort((a, b) => b.r - a.r);
-      const topCutoffIdx = Math.max(1, Math.floor(sortedByR.length * 0.15));
-      const topRThreshold = sortedByR[Math.min(topCutoffIdx, sortedByR.length-1)].r;
-      // 收集孔相关 TEXT 信号
+      const rs = circles.map(c => c.r).sort((a, b) => a - b);
+      const medianR = rs[Math.floor(rs.length / 2)] || 0;
       const HOLE_TEXT_SIG = /[Øøφ]|M\s*\d|螺栓|通孔|沉孔|铰孔|攻丝|内螺纹|bore|bolt/i;
       const txs = [];
       for (const t of (texts || [])){
@@ -2174,15 +2175,18 @@
         txs.push({ x: Number(getG(t.ent, 10)) || 0, y: Number(getG(t.ent, 20)) || 0 });
       }
       function hasHoleTextNear(cx, cy, r){
+        // 豁免半径有上限，避免大圆覆盖整张图被任意标注救回
+        const reach = Math.min(Math.max(r * 1.5, 12), 40);
         for (const tx of txs){
-          if (Math.hypot(tx.x - cx, tx.y - cy) < r * 3) return true;
+          if (Math.hypot(tx.x - cx, tx.y - cy) < reach) return true;
         }
         return false;
       }
       for (const c of circles){
-        if (c.r >= topRThreshold && !hasHoleTextNear(c.x, c.y, c.r)){
-          c.isHole = false;
-        }
+        // 半径显著大于孔组中位数的圆 = 外轮廓 / 中心大孔，直接排除，不允许文字救回
+        if (c.r > medianR * 2.5){ c.isHole = false; continue; }
+        // 其余偏大圆：无邻近孔文字者视为轮廓
+        if (c.r > medianR * 1.25 && !hasHoleTextNear(c.x, c.y, c.r)) c.isHole = false;
       }
     }
     // 真正参与孔间距计算的只有 isHole=true 的圆
@@ -2205,9 +2209,13 @@
           const d = Math.hypot(dx, dy);
           // 同心孔 / 近同心孔跳过（底孔+大径 圆心差可能到 0.2mm）
           if (d < 1e-6) continue;
-          const rRatio = Math.min(a.r, b.r) / Math.max(a.r, b.r);
-          if (rRatio > 0.6 && rRatio < 0.99 && d < Math.min(a.r, b.r) * 0.5) continue;
-          const minDia = Math.max(a.r, b.r) * 2;
+          const rMin = Math.min(a.r, b.r), rMax = Math.max(a.r, b.r);
+          const rRatio = rMin / rMax;
+          if (rRatio > 0.6 && rRatio < 0.99 && d < rMin * 0.5) continue;
+          // 螺栓孔组是同规格等径圆；直径差 >20% 属不同孔组（中心大孔 vs PCD 分布孔），
+          // 互相比间距没有工艺意义，直接跳过 —— 这是「孔间距偏小」误报的第二道防线。
+          if (rRatio < 0.8) continue;
+          const minDia = rMin * 2;   // 与文案「较小孔直径」一致（旧代码误用 Math.max）
           const spacingRatio = d / minDia;
           if (spacingRatio < 2 && d > 1e-6){
             issues.push({
@@ -2215,7 +2223,7 @@
               title: `孔间距偏小：${d.toFixed(2)}mm（≈${spacingRatio.toFixed(2)}×Ø）`,
               detail: `两个圆孔圆心距 ${d.toFixed(2)}mm，较小孔直径 ${minDia.toFixed(2)}mm。` +
                       '金属板件上螺栓孔间距建议 ≥ 2×孔径，过近会导致孔壁金属过薄、拧紧时板材变形。' +
-                      `（图层「${layer}」内检测，已排除外轮廓大圆和不同视图）`,
+                      `（图层「${layer}」内同规格孔组检测，已排除外轮廓/中心大圆与不同视图）`,
               ent: a.e || null,
             });
           }
