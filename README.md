@@ -71,6 +71,21 @@ npm run publish:online:single
 release/workbuddy-stage/single/site/
 ```
 
+### 本地生产包镜像（线上 SHA 门禁基准）
+
+`npm run publish:online` / `npm run stage:workbuddy:split` 生成上传包时，会把
+`split/site` 的 4 个根级文件自动同步到 `工作/CAD编辑器在线版/`，使
+`test:online:app` 的「SHA-256 与本地生产包一致」基准恒等于实际部署目录。
+`test:full` 末尾会重写 `online/`，但不会触碰该镜像或上传包。
+
+```powershell
+npm run sync:prod-mirror:check   # 只读比对，不一致退出码 1
+npm run sync:prod-mirror         # 手动补同步（部署后）
+```
+
+可用 `CAD_PROD_MIRROR_DIR` 覆盖镜像目录、`CAD_SYNC_PROD_MIRROR=0` 关闭自动同步。
+注意：重新构建后若**尚未上传**，`test:online:app` 会因线上仍是旧版而报 SHA 不一致，属预期提示。
+
 
 ## 测试
 

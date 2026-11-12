@@ -33,6 +33,8 @@
     "publish:online:split": "node scripts/publish.cjs --online:split",
     "stage:workbuddy:single": "node scripts/stage_workbuddy.cjs --single",
     "stage:workbuddy:split": "node scripts/stage_workbuddy.cjs --split",
+    "sync:prod-mirror": "node scripts/sync_prod_mirror.cjs",
+    "sync:prod-mirror:check": "node scripts/sync_prod_mirror.cjs --check",
     "test:review:session": "node CADViewer-3D/test_review_session.cjs",
     "test:online:platform:strict": "node scripts/check_online.cjs --platform --strict-platform",
     "test:pdf": "node CADViewer-3D/test_pdf.cjs"

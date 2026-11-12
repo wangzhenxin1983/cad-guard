@@ -51,3 +51,13 @@ fs.writeFileSync(path.join(STAGE,'deploy-manifest.json'),JSON.stringify(manifest
 const outDir=SINGLE?(process.env.CAD_WORKBUDDY_SINGLE_OUTPUT_DIR||''):(process.env.CAD_WORKBUDDY_OUTPUT_DIR||'');
 if(outDir){const target=path.resolve(outDir);fs.mkdirSync(target,{recursive:true});copyTree(SITE,target);console.log('COPIED TO OUTPUT:',target);}
 console.log('STAGED:',STAGE);console.log('UPLOAD DIRECTORY:',SITE);console.log('MODE:',manifest.deploymentMode,'DEPLOYABLE:',manifest.deployable);console.log('VERSION:',info.version,info.buildTime);console.log('FILES:',files.length);
+// 发布运维加固：生成 split 上传包的同时，把该目录同步为「本地生产包镜像」
+// （check_online.cjs 的 SHA 比对基准）。避免 online/ 被 test:full 重写后产生漂移误报。
+// 仅 split 生效；single 回退包绝不污染生产镜像。可用 CAD_SYNC_PROD_MIRROR=0 禁用。
+if(SPLIT&&process.env.CAD_SYNC_PROD_MIRROR!=='0'){
+ const {syncProdMirror}=require('./sync_prod_mirror.cjs');
+ const r=syncProdMirror({site:SITE});
+ if(!r.ok)fail('本地生产镜像同步失败: '+r.reason);
+ console.log('PROD MIRROR:',r.mirror,r.files.length+' 文件'+(r.removed&&r.removed.length?('，清理旧 runtime: '+r.removed.join(',')):''));
+ console.log('  NOTE: 若线上尚未部署该 split/site，请先上传再执行 test:online:app');
+}
