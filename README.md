@@ -4,11 +4,12 @@
 
 ## 当前版本
 
-V1.7.1
+V1.7.2
 
 ## 主要能力
 
 - 2D：DXF/DWG、图层、捕捉、绘图、标注、编辑、撤销/重做、DXF 导出。
+- PDF：打开即查看，分页/缩放/平移/翻页、导出当前页 PNG（查看型，纯本地解析）。
 - 3D：STEP/IGES/STL/OBJ/GLB/PLY/DAE/3MF/FBX，编辑、测量、截图和多格式导出。
 - 审查会话：保存审图版本、Issue 状态和整改历史，支持新增/已修复/持续存在/重新检出差异
 - 审图：70 条本地硬规则，显式选择钣金、激光、CNC、3D 打印或模具工艺后执行对应规则。
@@ -39,9 +40,10 @@ npm run build:online
 输出：
 
 - 离线版：`CADViewer-全能版.html`
-- 离线归档：`release/CADViewer-全能版-1.7.1.html`
+- 离线归档：`release/CADViewer-全能版-1.7.2.html`
 - 在线版：`online/index.html`
 - 在线 3D 懒加载运行时：`online/3d-runtime.<hash>.js`
+- 在线 PDF 懒加载运行时：`online/pdf-runtime.<hash>.js`
 
 ## WorkBuddy 云发布
 

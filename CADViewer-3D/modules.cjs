@@ -41,6 +41,9 @@ const MODULES = [
   { src: 'review/rule-registry.js', note: 'RULE_META Registry：70 条规则元数据 + 中文规则名映射表，必须在 review/rule-engine.js 前' },
   { src: 'ai/title-block-extractor.js', note: 'STRUCTURED_EXTRACT：标题栏结构化抽取 + 技术要求分条 + 企业模板配置，必须在 review/rule-engine.js 前' },
   { src: 'review/rule-engine.js', note: '机械图纸硬规则审查：只读 model，纯本地' },
+
+  { src: 'deps/pdfjs/pdf.min.js', lazyPDF: true, note: 'PDF.js 主库（查看型 PDF 图纸）：在线版首次打开 PDF 时懒加载为 pdf-runtime；单文件版内联' },
+  { src: 'core/pdf-viewer.js', note: 'PDF 查看器控制器（查看型 PDF 图纸）：打开/翻页/缩放/平移/导出当前页 PNG，纯本地解析' },
 ];
 
 function scriptTag(m) {

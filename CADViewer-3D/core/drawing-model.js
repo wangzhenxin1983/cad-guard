@@ -4073,6 +4073,7 @@ function isCAD3DFileName(name){
   if (window.CAD3D && typeof CAD3D.is3D === 'function') return CAD3D.is3D(name);
   return CAD_3D_EXT_RE.test(String(name || ''));
 }
+function isPDFFilename(name){ return /\.pdf$/i.test(String(name || '')); }
 async function ensureCAD3DLoaded(){
   if (window.CAD3D) return window.CAD3D;
   if (typeof window.CADLoad3D !== 'function') return null;
@@ -4125,6 +4126,12 @@ function confirm2DFileSize(f){
 document.getElementById('fileInput').onchange=async e=>{
   const f=e.target.files[0]; if (!f) return;
   if (!confirm2DFileSize(f)){ e.target.value=''; return; }
+  if (isPDFFilename(f.name)){
+    e.target.value='';
+    if (window.CADPDF) await CADPDF.openFile(f);
+    return;
+  }
+  if (window.CADPDF && CADPDF.isActive()) CADPDF.close();
   if (isCAD3DFileName(f.name)){
     e.target.value='';
     const c3d = await ensureCAD3DLoaded();
@@ -4229,9 +4236,9 @@ document.getElementById('btnSnap').onclick=function(){
   render();
 };
 document.getElementById('menuBtn').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
-document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.7.1',
+document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.7.2',
   `<p><b>机械图纸智能审查平台</b>——面向设计审图与制造工艺审查的一体化工具。<br>设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助</p>
-   <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg 拖入窗口。</p>
+   <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg / .pdf 拖入窗口。PDF 图纸为查看型：分页预览、缩放/平移/翻页、导出当前页 PNG。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
    <p><b>选择</b>：单击对象，右侧显示属性，可改图层 / 线型 / 颜色。</p>
    <p><b>夹点修改</b>：选中后实体上出现方块夹点，拖动端点/圆心/半径即可改形（Ctrl+Z 撤销）。</p>
@@ -4264,6 +4271,11 @@ document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审�
   e.preventDefault();
   if (ev==='drop' && e.dataTransfer.files[0]){
     const f=e.dataTransfer.files[0];
+    if (isPDFFilename(f.name)){
+      if (window.CADPDF) await CADPDF.openFile(f);
+      return;
+    }
+    if (window.CADPDF && CADPDF.isActive()) CADPDF.close();
     if (isCAD3DFileName(f.name)){
       const c3d = await ensureCAD3DLoaded();
       if (c3d) c3d.open(f);

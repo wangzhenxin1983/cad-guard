@@ -41,11 +41,16 @@ out = out.split('__DEPLOYMENT_MODE__').join('single-file');
 const engine = fs.readFileSync(path.join(ROOT, 'dwg-runtime.js'), 'utf8');
 if (/<\/script/i.test(engine)) throw new Error('dwg-runtime.js 含未转义的 </script>');
 const engineTag = '<script type="text/plain" id="c3d-dwg-runtime-src">\n' + engine + '\n</script>';
+// PDF worker 源码内联（查看型 PDF 图纸）：运行时转为 Blob URL 交给 pdf.js，file:// 与在线均可用
+const pdfWorker = fs.readFileSync(path.join(DIR, 'deps/pdfjs/pdf.worker.js'), 'utf8');
+if (/<\/script/i.test(pdfWorker)) throw new Error('pdf.worker.js 含未转义的 </script>');
+const pdfWorkerTag = '<script type="text/plain" id="c3d-pdf-worker-src">\n' + pdfWorker + '\n</script>';
+out = out.replace(/<script type="text\/plain" id="c3d-pdf-worker-src">[\s\S]*?<\/script>/, () => pdfWorkerTag);
 const first3D = MODULES.find(m => m.lazy3D);
 if (!first3D) throw new Error('modules.cjs 未声明 lazy3D 模块');
 const first3DTag = '<script src="' + first3D.src + '"></script>';
 if (!out.includes(first3DTag)) throw new Error('首个 3D 模块标签不存在');
-out = out.replace(first3DTag, engineTag + '\n' + first3DTag);
+out = out.replace(first3DTag, () => engineTag + '\n' + first3DTag);
 
 const loaderOld = "      s.src = 'dwg-runtime.js';";
 const loaderNew = [
@@ -72,7 +77,7 @@ for (const m of MODULES){
   out = out.replace(tag, function(){ return '<script>\n' + safe + '\n</script>'; });
 }
 if (out.includes('__APP_VERSION__') || out.includes('__BUILD_TIME__') || out.includes('__DEPLOYMENT_MODE__')) throw new Error('成品仍含未替换占位符');
-for (const marker of ['CADAI', 'CADReview', 'CAD3D', 'wbpk_REMOVED']){
+for (const marker of ['CADAI', 'CADReview', 'CAD3D', 'CADPDF', 'wbpk_REMOVED']){
   if (!out.includes(marker)) throw new Error('成品缺少关键标记: ' + marker);
 }
 

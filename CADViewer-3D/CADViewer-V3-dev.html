@@ -11,11 +11,11 @@
      严格 CSP（去除 unsafe-inline）需待平台侧为单文件版提供 nonce 注入能力。 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; object-src 'none'; base-uri 'none'; worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:11434 http://127.0.0.1:11434">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
-<meta name="cad-viewer-version" content="1.7.1" data-page-node-id="v133version">
+<meta name="cad-viewer-version" content="1.7.2" data-page-node-id="v133version">
 <meta name="cad-viewer-build" content="__BUILD_TIME__" data-page-node-id="v130build">
 <meta name="cad-viewer-deployment" content="__DEPLOYMENT_MODE__">
 <meta name="description" content="面向设计审图与制造工艺审查的一体化工具 —— 设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助">
-<title>机械图纸智能审查平台 V1.7.1</title>
+<title>机械图纸智能审查平台 V1.7.2</title>
 <style>
   :root{
     --bg:#1a1d23; --panel:#22272e; --panel2:#2b313a; --line:#3a414c;
@@ -153,7 +153,7 @@
       <button class="tb warn" id="btnDel" data-page-node-id="9QaK45DQR2WlLj6uIE8Q3M">🗑 删除</button>
       <button class="tb" id="btnHelp" data-page-node-id="2ge9L7l1p6SFBy8iDyClK2">？ 帮助</button>
     </div>
-    <input type="file" id="fileInput" accept=".dxf,.dwg,.step,.stp,.iges,.igs,.stl,.obj,.gltf,.glb,.ply,.dae,.3mf,.fbx" data-page-node-id="89OTxQafoWn9pJHBTRKVXL">
+    <input type="file" id="fileInput" accept=".dxf,.dwg,.step,.stp,.iges,.igs,.stl,.obj,.gltf,.glb,.ply,.dae,.3mf,.fbx,.pdf" data-page-node-id="89OTxQafoWn9pJHBTRKVXL">
   </div>
 
   <div id="main" data-page-node-id="59u5P3P34VudIJvnNbwVyn">
@@ -177,7 +177,7 @@
 
     <div id="stage" data-page-node-id="21S29iCBNARcC1L8cAPWv9">
       <canvas id="cv" data-page-node-id="f1YBYmZBdeVYte7RjhP3T0"></canvas>
-      <div id="hint" data-page-node-id="nw05h5fDDLVCDVVG1mMBJs">打开一个 DXF / DWG 文件开始 · V2 支持绘图/修改/标注 · 滚轮缩放 · 拖拽平移 · 点击选择</div>
+      <div id="hint" data-page-node-id="nw05h5fDDLVCDVVG1mMBJs">打开一个 DXF / DWG / PDF 文件开始 · V2 支持绘图/修改/标注 · 滚轮缩放 · 拖拽平移 · 点击选择</div>
     </div>
   </div>
 
@@ -186,7 +186,7 @@
     <span data-page-node-id="R1UmC7kDo2zqD2UJBJEBxU">缩放 <b id="stZoom" data-page-node-id="09XIT6Hr16mCnsUAnjSF5Y">100%</b></span>
     <span data-page-node-id="XQYmhlnS84cldAfMnjxhO8">实体 <b id="stCount" data-page-node-id="lvGroIzBavWAppe29ED7q4">0</b></span>
     <span data-page-node-id="zumwo6HeDn1MAlJANDudw7">文件 <b id="stFile" data-page-node-id="1HahFUt6JPUxmVERRTOOfJ">无</b></span>
-    <span>版本 <b id="stVersion">v1.7.1</b></span>
+    <span>版本 <b id="stVersion">v1.7.2</b></span>
   </div>
 </div>
 
@@ -198,6 +198,8 @@
   </div>
 </div>
 
+<!-- PDF 查看器 worker 源码：构建脚本从 deps/pdfjs/pdf.worker.js 注入；dev 由 sync_html.cjs 内联以便本地调试 -->
+<script type="text/plain" id="c3d-pdf-worker-src"><!--PDF_WORKER--></script>
 <!-- MODULES:START（由 modules.cjs 生成，修改加载顺序请改 modules.cjs 后跑 node sync_html.cjs） -->
 <script src="core/drawing-model.js"></script>
 <script src="deps/package/build/three.min.js"></script>
@@ -238,6 +240,10 @@
 <script src="ai/title-block-extractor.js"></script>
 <!-- 机械图纸硬规则审查：只读 model，纯本地 -->
 <script src="review/rule-engine.js"></script>
+<!-- PDF.js 主库（查看型 PDF 图纸）：在线版首次打开 PDF 时懒加载为 pdf-runtime；单文件版内联 -->
+<script src="deps/pdfjs/pdf.min.js"></script>
+<!-- PDF 查看器控制器（查看型 PDF 图纸）：打开/翻页/缩放/平移/导出当前页 PNG，纯本地解析 -->
+<script src="core/pdf-viewer.js"></script>
 <!-- MODULES:END -->
 </body>
 </html>
