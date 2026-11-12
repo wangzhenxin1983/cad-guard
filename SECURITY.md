@@ -44,3 +44,7 @@
 - 分享码通过环境变量传给线上检查脚本，不写入源码、文档、日志或发布元数据。
 - WorkBuddy 模型接口的服务端权限、配额、审计和 key 轮换要求见 `docs/workbuddy-llm-security-checklist.md`。
 - 单文件当前仍需内联脚本；在完成 DOM 安全渲染改造前，不应把 CSP 中的 `unsafe-inline` 当作已解决风险。
+
+## 平台风险接受
+
+WorkBuddy 当前不支持自定义安全响应头。平台残余风险和补偿措施记录于 `SECURITY-RISK-ACCEPTANCE.md`。

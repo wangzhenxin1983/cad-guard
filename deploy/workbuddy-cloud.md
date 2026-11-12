@@ -31,7 +31,9 @@ npm run publish:online:single
 release/workbuddy-stage/single/site/
 ```
 
-## 平台侧待完成
+## 平台侧限制
+
+WorkBuddy 当前不支持自定义安全响应头、Cache-Control 和压缩。默认平台门禁为诊断模式，不阻断应用发布；严格门禁保留给未来网关能力。
 
 - HSTS
 - X-Content-Type-Options: nosniff

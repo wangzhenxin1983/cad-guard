@@ -1,4 +1,4 @@
-// CADAI 模块 —— AI 工程助手（审图解释、风险汇总、整改清单、技术要求解析、受控生成 Beta）V1.7.0
+// CADAI 模块 —— AI 工程助手（审图解释、风险汇总、整改清单、技术要求解析、受控生成 Beta）V1.7.1
 // 文字 → LLM（模型来源二选一）→ 几何 JSON → 插入编辑器
 //   来源① WorkBuddy 模型：内置通道（免 API Key），经 @tencent-ai/workbuddy-cloud-sdk
 //         （IIFE 全局 WorkBuddyCloud）调用云服务 LLM；stream:true 强制，SSE delta 累积成全文。
@@ -14,7 +14,7 @@
 'use strict';
 (function(){
   if (window.CADAI) return;   // 防重复注入
-  const MODULE_VERSION = window.CAD_APP_VERSION || '1.7.0';
+  const MODULE_VERSION = window.CAD_APP_VERSION || '1.7.1';
 
   // ---------- 常量 ----------
   const LS = {

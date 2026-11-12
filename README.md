@@ -4,7 +4,7 @@
 
 ## 当前版本
 
-V1.7.0
+V1.7.1
 
 ## 主要能力
 
@@ -39,7 +39,7 @@ npm run build:online
 输出：
 
 - 离线版：`CADViewer-全能版.html`
-- 离线归档：`release/CADViewer-全能版-1.7.0.html`
+- 离线归档：`release/CADViewer-全能版-1.7.1.html`
 - 在线版：`online/index.html`
 - 在线 3D 懒加载运行时：`online/3d-runtime.<hash>.js`
 

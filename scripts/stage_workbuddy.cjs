@@ -34,6 +34,16 @@ if(SINGLE){
  if(hash(path.join(SITE,path.basename(info.runtime.path)))!==info.runtime.sha256)fail('runtime SHA-256 不一致');
  manifest={target:'workbuddy-cloud',deploymentMode:'split',deployable:true,entry:'index.html',uploadDirectory:'site',shareCodePropagation:'loader-appends-query-to-root-runtime',requiredPlatformCapabilities:['root-level-multi-file-hosting','sharecode-query-on-root-assets','custom-security-headers-or-platform-approved-equivalent','brotli-or-gzip-compression','javascript-mime','versioned-rollback'],note:'生产模式：根级 3D runtime + sharecode 查询参数传播。'};
 }
+const platformSecurity = {
+  customHeadersSupported: false,
+  compressionManagedByPlatform: false,
+  httpsEnforced: true,
+  riskAccepted: true,
+  riskOwner: '待指定',
+  reviewDate: '2026-11-12',
+  strictGateCommand: 'npm run test:online:platform:strict',
+};
+manifest.platformSecurity = platformSecurity;
 const files=walk(SITE,SITE);
 Object.assign(manifest,{version:info.version,buildTime:info.buildTime,gitCommit:info.gitCommit,gitTag:info.gitTag,gitDirty:info.gitDirty,files,requiredHeaders:{'Strict-Transport-Security':'max-age=31536000; includeSubDomains','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','X-Frame-Options':'DENY'}});
 fs.writeFileSync(path.join(STAGE,'deploy-manifest.json'),JSON.stringify(manifest,null,2)+'\n','utf8');

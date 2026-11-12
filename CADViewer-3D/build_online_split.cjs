@@ -143,6 +143,7 @@ const allFiles = [htmlOut, ...distFiles];
 const info = {
   name: 'CADViewer-在线分包版', version: APP_VERSION,
   deploymentMode: 'split', onlineAssetStrategy: 'multi-file', shareCodeAssetSupport: true, deployable: true,
+  platformSecurity: { customHeadersSupported: false, compressionManagedByPlatform: false, riskAccepted: true, reviewDate: '2026-11-12' },
   buildTime: BUILD_TIME, builtAt: BUILD_TIME,
   gitCommit, gitTag, gitDirty,
   lazy3D: true,

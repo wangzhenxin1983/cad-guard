@@ -1,6 +1,6 @@
 {
   "name": "cad-viewer-desktop",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "private": true,
   "description": "机械图纸智能审查平台——面向设计审图与制造工艺审查的一体化工具",
   "scripts": {
@@ -33,7 +33,8 @@
     "publish:online:split": "node scripts/publish.cjs --online:split",
     "stage:workbuddy:single": "node scripts/stage_workbuddy.cjs --single",
     "stage:workbuddy:split": "node scripts/stage_workbuddy.cjs --split",
-    "test:review:session": "node CADViewer-3D/test_review_session.cjs"
+    "test:review:session": "node CADViewer-3D/test_review_session.cjs",
+    "test:online:platform:strict": "node scripts/check_online.cjs --platform --strict-platform"
   },
   "devDependencies": {
     "playwright-core": "1.62.1"
