@@ -4287,7 +4287,9 @@ document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审�
    <p><b>DWG</b>：浏览器内 acadrust(WASM) 转 DXF，支持 R13~R2018。</p>
    <p><b>3D 模式（V1.3.3）</b>：工具栏「🧊 3D 视图」可随时切回当前模型；支持前/后/左/右/俯视与等轴测、PNG 截图，支持 STEP/STP · IGES/IGS · STL · OBJ · GLTF/GLB · PLY · DAE · 3MF · FBX。点选模型后可 移动(M)/旋转(R)/缩放(S)、改色、复制、删除、重置（↺），Ctrl+Z 撤销；编辑完成点「⬇ 导出 GLB」保存为通用格式。注意：.gltf 需内嵌资源（推荐 GLB）。</p>
    <p><b>AI 工程助手</b>：点工具栏「✨ AI 工程助手」打开面板，可解释当前审图问题、汇总设计与工艺风险、生成整改清单、解析技术要求和标题栏；草图与 3D 生成保留为 Beta。工艺相关分析只使用审图侧栏明确勾选的加工方式。</p>
-   <p>— <b>WorkBuddy 模型</b>：在线版锁定平台指定模型 <b>Hy3（混元思考）</b>。必须主动勾选数据发送确认后才能使用；确认仅在当前浏览器会话有效。</p>
+   <p>${window.CAD_PUBLIC_AI_MODE === 'byok-only'
+      ? '— <b>公开版 AI</b>：平台 AI 未公开提供，请使用自定义 OpenAI 兼容 API 或本地 Ollama。必须主动勾选数据发送确认后才能使用；确认仅在当前浏览器会话有效。'
+      : '— <b>WorkBuddy 模型</b>：在线版锁定平台指定模型 <b>Hy3（混元思考）</b>。必须主动勾选数据发送确认后才能使用；确认仅在当前浏览器会话有效。'}</p>
    <p>— <b>2D 绘图</b>：输入文字描述 → 大模型输出几何 JSON → 自动插入当前图纸的 <b>AI_GEN</b> 图层（未打开文件时自动新建图纸），随后可用 偏移/列阵/标注/导出DXF 全套能力。</p>
    <p>— <b>3D 建模</b>：输入形体描述 → 生成 基本图元（box/cylinder/sphere/cone/torus）与 轮廓挤出（extrude）实体 → 加入 3D 场景（命名 AI_GEN_*），可 点选/变换/改色/导出 GLB。</p>
    <p>— <b>CORS 提示</b>：file:// 本地页面请求第三方 API 时 Origin 为 null，部分服务商可能拒绝；若报错请换支持 CORS 的服务商，或使用本地 Ollama（设置 <code>OLLAMA_ORIGINS=*</code>，Base URL 填 <code>http://localhost:11434/v1</code>）。AI 生成结果以 JSON 校验后入库，非法内容会被拦截并在面板中显示原始返回供调试。</p>`);

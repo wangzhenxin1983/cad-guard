@@ -38,12 +38,13 @@
 
 ## 在线版本
 
-当前线上版由 WorkBuddy 云托管。平台侧能力、响应头、压缩、分享码鉴权和回滚要求见 `deploy/workbuddy-cloud.md`。前端 meta 标签不能替代 HSTS、nosniff、Permissions-Policy 或 frame-ancestors。
+当前线上版继续由 WorkBuddy 云托管，并使用分享码访问。生产包为自包含单文件，避免分包 runtime 无法继承入口 `sharecode`。
 
-- 在线网关必须配置 HSTS、CSP、nosniff、Referrer-Policy、Permissions-Policy 和防嵌入策略，详见 `deploy/security-headers.md`。
-- 分享码通过环境变量传给线上检查脚本，不写入源码、文档、日志或发布元数据。
-- WorkBuddy 模型接口的服务端权限、配额、审计和 key 轮换要求见 `docs/workbuddy-llm-security-checklist.md`。
-- 单文件当前仍需内联脚本；在完成 DOM 安全渲染改造前，不应把 CSP 中的 `unsafe-inline` 当作已解决风险。
+平台侧能力、响应头、压缩和回滚限制见 `deploy/workbuddy-cloud.md`。前端 meta 标签不能替代 HSTS、nosniff、Permissions-Policy 或 frame-ancestors。
+
+可选 `public-split` 已保留但暂不启用；公开包不包含 WorkBuddy publishable key 或 SDK，AI 只允许 BYOK / 本地 Ollama。
+
+WorkBuddy 模型接口的服务端权限、配额、审计和 key 轮换要求见 `docs/workbuddy-llm-security-checklist.md`。
 
 ## 平台风险接受
 

@@ -14,15 +14,23 @@
 
 `CADViewer-全能版.html` 内联业务模块、DWG 运行时、Three.js、OCCT 和 WASM，可在 `file://` 下运行。
 
-## WorkBuddy 在线版
+## WorkBuddy 在线版（当前生产）
 
-生产部署使用 B 方案分包版：根级 `3d-runtime.<hash>.js`，加载器从入口 URL 提取 `sharecode` 并追加到 runtime 请求。单文件版保留为回退方案。
+当前 WorkBuddy 生产包使用自包含单文件：`CADViewer-全能版.html`。平台分享码用于入口鉴权，页面不加载 `3d-runtime` 或 `pdf-runtime` 子资源，因此不会出现浏览器子资源不继承 `sharecode` 的问题。
 
-- `online/index.html`：2D 首屏，不包含 3D 依赖。
-- `online/3d-runtime.<hash>.js`：根级 3D runtime，首次进入 3D 时由 `CADLoad3D()` 加载，并传播 sharecode。
-- `online/release-info-online.json`：版本、构建时间和资源哈希。
+- 暂存：`scripts/stage_workbuddy.cjs --single`
+- 上传目录：`release/workbuddy-stage/single/site/`
+- 文件：`index.html`、`release-info-online.json`
 
-`scripts/stage_workbuddy.cjs` 将在线产物组装到 `release/workbuddy-stage/site/`，供 WorkBuddy 云上传。
+## 可选公开静态分包（暂不启用）
+
+`build_online_split.cjs` 仍保留无分享码 `public-split`：根级 3D/PDF runtime，入口与 runtime 均不携带查询参数，AI 强制 BYOK / 本地 Ollama。
+
+- 生成：`npm run publish:online:public-split`
+- 暂存：`release/workbuddy-stage/public-split/site/`
+- 托管适配：`scripts/stage_public_host.cjs`
+
+该模式不能在当前 WorkBuddy 网关公开使用，因为无分享码入口返回 403。
 
 ## 审图与 AI
 
@@ -32,7 +40,7 @@
 - `ai/model-gateway.js`：AI 上下文构建、模型调用和受控生成。
 - `ai/knowledge-base.js`、`ai/process-capability.js`：当前为本地原型，企业多用户版本需要服务端持久化和权限隔离。
 
-工艺规则必须由用户明确选择后执行，AI 不得猜测加工方式。
+工艺规则必须由用户明确选择后执行，AI 不得猜测加工方式。WorkBuddy 单文件版可受控使用平台模型；可选 public-split 设置 `CAD_PUBLIC_AI_MODE=byok-only`，只允许自定义 API 或本地 Ollama。
 
 ## 平台占位模块
 

@@ -19,4 +19,5 @@ jobs:
           name: CADViewer-${{ github.sha }}
           path: |
             CADViewer-全能版.html
-            release/
+            release/release-info.json
+            release/CADViewer-全能版-*.html

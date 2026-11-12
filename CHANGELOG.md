@@ -1,5 +1,17 @@
 # 变更记录
 
+## 未发布 - 无分享码公开版
+
+- 在线构建切换为 `public-split`，3D/PDF runtime 不再读取或传播 `sharecode`
+- 公开包移除 WorkBuddy SDK 和 publishable key，公开 AI 强制 BYOK / 本地 Ollama
+- 新增公开入口、runtime 查询参数、AI 策略和敏感字符串门禁
+- 暂存目录迁移为 `release/workbuddy-stage/public-split/site`
+- 确认 WorkBuddy 无分享码访问返回 403，公开版需迁移到支持公开静态访问的托管
+- 新增 Cloudflare Pages、Nginx、Caddy 公开托管配置与专用暂存包生成脚本
+- CI 增加公开静态托管制品上传
+- 记录 Cloudflare Pages 大陆可达性和企业内网 Nginx/Caddy 备选边界
+- 明确当前生产继续使用 WorkBuddy 分享码单文件版；public-split 仅保留为未来可选方案
+
 ## 1.8.0 - 2026-11-12
 
 ### 免费 Beta 基线

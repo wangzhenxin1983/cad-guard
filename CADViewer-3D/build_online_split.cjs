@@ -1,5 +1,5 @@
 // WorkBuddy 在线分包构建：按 modules.cjs 的唯一顺序构建。
-// lazy3D=true 的模块合并为根级 3d-runtime.<hash>.js，首次进入 3D 时加载并传播 sharecode。
+// lazy3D=true 的模块合并为根级 runtime；public-split 直接加载同源资源，不读取或传播 sharecode。
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -45,14 +45,20 @@ for (const name of fs.readdirSync(ONLINE_DIR)){
 let html = fs.readFileSync(path.join(DIR, 'CADViewer-V3-dev.html'), 'utf8');
 if (!html.includes('V' + APP_VERSION)) throw new Error('页面版本与 package.json 不一致: ' + APP_VERSION);
 html = html.split('__BUILD_TIME__').join(BUILD_TIME);
-html = html.split('__DEPLOYMENT_MODE__').join('split');
+html = html.split('__DEPLOYMENT_MODE__').join('public-split');
 
 const engine = fs.readFileSync(path.join(ROOT, 'dwg-runtime.js'), 'utf8');
 if (/<\/script/i.test(engine)) throw new Error('dwg-runtime.js 含未转义的 </script>');
 const engineTag = '<script type="text/plain" id="c3d-dwg-runtime-src">\n' + engine + '\n</script>';
 const lazyModules = MODULES.filter(m => m.lazy3D);
 const lazyPDFModules = MODULES.filter(m => m.lazyPDF);
-const inlineModules = MODULES.filter(m => !m.lazy3D && !m.lazyPDF);
+const PUBLIC_OMIT_MODULES = new Set(['wbc_sdk.global.js']);
+for (const src of PUBLIC_OMIT_MODULES){
+  const tag = '<script src="' + src + '"></script>';
+  if (!html.includes(tag)) throw new Error('待移除的公开版模块标签不存在: ' + src);
+  html = html.replace(tag, '');
+}
+const inlineModules = MODULES.filter(m => !m.lazy3D && !m.lazyPDF && !PUBLIC_OMIT_MODULES.has(m.src));
 if (!lazyModules.length) throw new Error('modules.cjs 未声明 lazy3D 模块');
 const firstLazyTag = '<script src="' + lazyModules[0].src + '"></script>';
 if (!html.includes(firstLazyTag)) throw new Error('首个 lazy3D 标签不存在');
@@ -70,6 +76,7 @@ const runtimeHash = crypto.createHash('sha256').update(runtime).digest('hex');
 const runtimeRel = '3d-runtime.' + runtimeHash.slice(0, 16) + '.js';
 const runtimeFile = path.join(ONLINE_DIR, runtimeRel);
 fs.writeFileSync(runtimeFile, runtime, 'utf8');
+if (runtime.includes('wbpk_') || runtime.includes('sharecode=') || runtime.includes('wbc_sdk.global.js')) throw new Error('3D runtime 含公开版禁止字符串');
 
 // ---- PDF 运行时（查看型 PDF 图纸）：lazyPDF 模块抽成根级 pdf-runtime.<hash>.js ----
 let pdfRuntime = '';
@@ -85,12 +92,14 @@ if (pdfRuntime){
   const pdfHash = crypto.createHash('sha256').update(pdfRuntime).digest('hex');
   pdfRuntimeRel = 'pdf-runtime.' + pdfHash.slice(0, 16) + '.js';
   pdfRuntimeFile = path.join(ONLINE_DIR, pdfRuntimeRel);
+  if (pdfRuntime.includes('wbpk_') || pdfRuntime.includes('sharecode=') || pdfRuntime.includes('wbc_sdk.global.js')) throw new Error('PDF runtime 含公开版禁止字符串');
   fs.writeFileSync(pdfRuntimeFile, pdfRuntime, 'utf8');
 }
 
 const loader = [
   '<script>',
   '(function(){',
+  '  window.CAD_PUBLIC_AI_MODE = \'byok-only\';',
   '  window.CAD_LAZY_3D = true;',
   '  window.CAD_3D_RUNTIME = ' + JSON.stringify(runtimeRel) + ';',
   '  let pending = null;',
@@ -99,12 +108,7 @@ const loader = [
   '    if (pending) return pending;',
   '    pending = new Promise(function(resolve, reject){',
   '      const s = document.createElement(\'script\');',
-      '      let _src = window.CAD_3D_RUNTIME;',
-      '      try {',
-      '        const _sc = new URLSearchParams(location.search).get(\'sharecode\');',
-      '        if (_sc) _src += (_src.indexOf(\'?\') >= 0 ? \'&\' : \'?\') + \'sharecode=\' + encodeURIComponent(_sc);',
-      '      } catch (e) {}',
-      '      s.src = _src;',
+      '      s.src = window.CAD_3D_RUNTIME;',
       '      s.async = true;',
   '      s.charset = \'utf-8\';',
   '      s.onload = function(){',
@@ -130,12 +134,7 @@ const pdfLoader = pdfRuntimeRel ? [
   '    if (pendingPDF) return pendingPDF;',
   '    pendingPDF = new Promise(function(resolve, reject){',
   '      const s = document.createElement(\'script\');',
-  '      let _src = window.CAD_PDF_RUNTIME;',
-  '      try {',
-  '        const _sc = new URLSearchParams(location.search).get(\'sharecode\');',
-  '        if (_sc) _src += (_src.indexOf(\'?\') >= 0 ? \'&\' : \'?\') + \'sharecode=\' + encodeURIComponent(_sc);',
-  '      } catch (e) {}',
-  '      s.src = _src;',
+      '      s.src = window.CAD_PDF_RUNTIME;',
   '      s.async = true;',
   '      s.charset = \'utf-8\';',
   '      s.onload = function(){',
@@ -184,11 +183,17 @@ for (const m of inlineModules){
     if (!code.includes(loaderOld)) throw new Error('dwg lazy loader not found');
     code = code.replace(loaderOld, loaderNew);
   }
+  if (m.src === 'ai/model-gateway.js'){
+    const before = code;
+    code = code.replace(/publishableKey:\s*'wbpk_[^']*'/, "publishableKey: ''");
+    if (code === before) throw new Error('公开版未移除 WorkBuddy publishable key');
+  }
   const safe = code.replace(/<\/script>/gi, '<\\/script>');
   html = html.replace(tag, function(){ return '<script>\n' + safe + '\n</script>'; });
 }
 if (html.includes('__APP_VERSION__') || html.includes('__BUILD_TIME__') || html.includes('__DEPLOYMENT_MODE__')) throw new Error('成品仍含未替换占位符');
-if (!html.includes('CADLoad3D') || !html.includes('CADAI') || !html.includes('CADReview') || !html.includes('wbpk_REMOVED') || !html.includes('CADPDF')) throw new Error('在线成品缺少关键模块');
+if (!html.includes('CADLoad3D') || !html.includes('CADAI') || !html.includes('CADReview') || !html.includes('CADPDF') || !html.includes('CAD_PUBLIC_AI_MODE')) throw new Error('在线成品缺少关键模块');
+if (html.includes('wbpk_') || /[?&]sharecode=/.test(html) || html.includes('wbc_sdk.global.js')) throw new Error('公开版仍含 WorkBuddy key、sharecode 或 SDK 引用');
 for (const m of lazyModules){
   if (html.includes('<script src="' + m.src + '"></script>')) throw new Error('lazy3D 模块仍在首屏: ' + m.src);
 }
@@ -204,7 +209,7 @@ const distFiles = fs.readdirSync(ONLINE_DIR).filter(f => /^(3d|pdf)-runtime\.[0-
 const allFiles = [htmlOut, ...distFiles];
 const info = {
   name: 'CADViewer-在线分包版', version: APP_VERSION,
-  deploymentMode: 'split', onlineAssetStrategy: 'multi-file', shareCodeAssetSupport: true, deployable: true,
+  deploymentMode: 'public-split', onlineAssetStrategy: 'multi-file', shareCodeAssetSupport: false, publicAccess: true, aiMode: 'byok-only', workBuddySdkIncluded: false, deployable: true,
   platformSecurity: { customHeadersSupported: false, compressionManagedByPlatform: false, riskAccepted: true, reviewDate: '2026-11-12' },
   buildTime: BUILD_TIME, builtAt: BUILD_TIME,
   gitCommit, gitTag, gitDirty,

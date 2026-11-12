@@ -1,6 +1,6 @@
 # 机械图纸设计及工艺审查平台
 
-单文件离线版 + WorkBuddy 在线分包版的 CAD 查看、编辑、审图与 AI 工程助手。
+单文件离线版 + WorkBuddy 分享码在线版的 CAD 查看、编辑、审图与 AI 工程助手。
 
 ## 当前版本
 
@@ -16,7 +16,8 @@ V1.8.0
 - 分类：设计审图与加工审图分开展示，支持报告、CSV、Markdown、标记和误报管理。
 - AI：解释问题、设计/工艺风险汇总、整改清单、技术要求和标题栏解析。
 - 受控生成：2D 草图和 3D 基本体生成为 Beta，必须预览确认后插入。
-- 在线分包：2D 首屏不加载 Three.js、OCCT 和 WASM；首次进入 3D 时才加载 3D 运行时。
+- WorkBuddy 在线版：当前以自包含单文件发布，完整分享码 URL 直接可用。
+- 可选公开分包：2D 首屏不加载 Three.js、OCCT 和 WASM，仅作为未来迁移公开托管时使用。
 
 ## 源码结构
 
@@ -41,51 +42,66 @@ npm run build:online
 
 - 离线版：`CADViewer-全能版.html`
 - 离线归档：`release/CADViewer-全能版-1.8.0.html`
-- 在线版：`online/index.html`
-- 在线 3D 懒加载运行时：`online/3d-runtime.<hash>.js`
-- 在线 PDF 懒加载运行时：`online/pdf-runtime.<hash>.js`
+- 可选公开分包入口：`online/index.html`
+- 可选公开分包 3D runtime：`online/3d-runtime.<hash>.js`
+- 可选公开分包 PDF runtime：`online/pdf-runtime.<hash>.js`
 
-## WorkBuddy 云发布
+## WorkBuddy 发布（当前生产）
 
-生产模式使用根级 3D runtime 分包版，加载器会把入口 sharecode 传给 runtime：
+当前继续发布到 WorkBuddy，并使用平台分享码访问。生产包采用自包含单文件版，避免分包 runtime 无法继承入口 `sharecode` 的问题。
 
 ```powershell
 npm run publish:online
 ```
 
-生产上传目录：
-
-```text
-release/workbuddy-stage/split/site/
-```
-
-单文件版保留为回退模式：
-
-```powershell
-npm run publish:online:single
-```
-
-回退目录：
+WorkBuddy 上传目录：
 
 ```text
 release/workbuddy-stage/single/site/
+├── index.html
+└── release-info-online.json
 ```
 
-### 本地生产包镜像（线上 SHA 门禁基准）
+发布约定：
 
-`npm run publish:online` / `npm run stage:workbuddy:split` 生成上传包时，会把
-`split/site` 的 4 个根级文件自动同步到 `工作/CAD编辑器在线版/`，使
-`test:online:app` 的「SHA-256 与本地生产包一致」基准恒等于实际部署目录。
-`test:full` 末尾会重写 `online/`，但不会触碰该镜像或上传包。
+- WorkBuddy 分享码只出现在访问 URL 中，不写入源码、文档、构建元数据或 Git。
+- 单文件版已内联 3D、PDF、DWG 引擎和业务模块，不产生需要分享码的子资源请求。
+- AI 默认关闭；WorkBuddy 平台模型仅用于受控测试，也可切换自定义 API 或本地 Ollama。
+- 平台当前不支持自定义安全响应头、Cache-Control 和 Brotli/Gzip，残余风险继续按既有清单跟踪。
+
+### 本地生产包镜像
+
+`npm run publish:online` / `npm run stage:workbuddy` 会把 WorkBuddy 单文件入口同步到
+`工作/CAD编辑器在线版/`，作为 `test:online:app` 的 SHA-256 比对基准。
 
 ```powershell
-npm run sync:prod-mirror:check   # 只读比对，不一致退出码 1
-npm run sync:prod-mirror         # 手动补同步（部署后）
+npm run sync:prod-mirror:check
+npm run sync:prod-mirror
 ```
 
-可用 `CAD_PROD_MIRROR_DIR` 覆盖镜像目录、`CAD_SYNC_PROD_MIRROR=0` 关闭自动同步。
-注意：重新构建后若**尚未上传**，`test:online:app` 会因线上仍是旧版而报 SHA 不一致，属预期提示。
+## 可选公开静态分包（暂不启用）
 
+该模式不使用分享码，公开 AI 强制为 BYOK / 本地 Ollama。它只在未来迁移到支持公开静态访问的托管时使用，不是当前 WorkBuddy 生产方案。
+
+```powershell
+npm run publish:online:public-split
+```
+
+输出目录：
+
+```text
+release/workbuddy-stage/public-split/site/
+```
+
+可生成 Cloudflare Pages、Nginx、Caddy 专用包：
+
+```powershell
+npm run stage:public:cloudflare
+npm run stage:public:nginx
+npm run stage:public:caddy
+```
+
+> WorkBuddy 当前无分享码访问返回 `403 Forbidden`，因此 public-split 不能直接部署到当前 WorkBuddy 网关。详见 `deploy/public-static/README.md`。
 
 ## 测试
 
@@ -95,10 +111,10 @@ npm run test:full
 ```
 
 - `npm test`：规则注册表、语法、发布指纹和冒烟测试。
-- `npm run test:full`：2D/3D、AI、WorkBuddy、审图、在线分包和 3D 懒加载。
+- `npm run test:full`：2D/3D、AI、WorkBuddy、BYOK、审图、PDF/3D 和可选公开分包门禁。
 - `npm run test:online`：部署后的平台安全能力、版本、懒加载和移动端检查。
 
-真实企业图纸、分享码和模型密钥不得进入仓库。
+真实企业图纸、访问凭据和模型密钥不得进入仓库。
 
 ## 免费 Beta 文档
 

@@ -54,6 +54,11 @@ async function waitApp(page, timeout){
         rules: window.CADReview ? Object.keys(window.CADReview._rules || {}).length : 0,
         hasKB: !!window.CADKB, hasPC: !!window.CADProcessCapability, hasStructured: !!window.CADStructured,
         hasPDF: !!window.CADPDF, pdfLazy: typeof window.CADLoadPDF === 'function',
+        publicAiMode: window.CAD_PUBLIC_AI_MODE || '',
+        byokOnly: !!(window.CADAI && window.CADAI._test && window.CADAI._test.BYOK_ONLY),
+        provider: window.CADAI && window.CADAI._test ? window.CADAI._test.provider : '',
+        effectiveProvider: window.CADAI && window.CADAI._test ? window.CADAI._test.effectiveProvider() : '',
+        hasWbSdk: !!window.WorkBuddyCloud,
       }));
       if (last.ready) return last;
     }catch(_e){}
@@ -131,6 +136,7 @@ async function appGate(buf, res){
     await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60000 });
     const meta = await waitApp(page, 45000);
     const mode = meta.mode || (meta.lazy ? 'split' : (meta.has3D ? 'single-file' : 'unknown'));
+    const isSplit = mode === 'split' || mode === 'public-split';
     console.log('MODE | ' + mode);
     chk('app','版本元数据', !!meta.version, meta.version);
     chk('app','构建时间元数据', !!meta.build, meta.build);
@@ -139,6 +145,18 @@ async function appGate(buf, res){
     chk('app','AI/审图入口', !!(await page.$('#btnAI')) && !!(await page.$('#btnReview')));
     chk('app','知识库/工艺能力/结构化抽取可用', meta.hasKB && meta.hasPC && meta.hasStructured, JSON.stringify(meta));
     chk('app','PDF 查看器入口可用', meta.hasPDF, JSON.stringify({hasPDF:meta.hasPDF,pdfLazy:meta.pdfLazy}));
+    if (mode === 'public-split'){
+      chk('app','公开入口不含 WorkBuddy key', !buf.includes('wbpk_'), 'wbpk_');
+      chk('app','公开入口不依赖分享码', !buf.includes('sharecode'), 'sharecode');
+      chk('app','公开版 AI 为 BYOK-only', meta.publicAiMode === 'byok-only' && meta.byokOnly && meta.provider === 'custom' && meta.effectiveProvider === 'custom' && !meta.hasWbSdk, JSON.stringify(meta));
+      await page.click('#btnAI');
+      const publicAi = await page.evaluate(() => ({
+        wbHidden: getComputedStyle(document.getElementById('aiSrcWb')).display === 'none',
+        notice: document.getElementById('aiPublicAiState')?.textContent || '',
+      }));
+      chk('app','公开版隐藏平台模型并显示 BYOK 提示', publicAi.wbHidden && /平台 AI 未公开提供/.test(publicAi.notice), JSON.stringify(publicAi));
+      await page.click('#aiClose');
+    }
 
     if (mode === 'single-file'){
       chk('app','单文件版首屏已包含 3D', meta.has3D && !meta.lazy, JSON.stringify({ has3D: meta.has3D, lazy: meta.lazy }));
@@ -162,12 +180,13 @@ async function appGate(buf, res){
         stepDetail = 'meshes/tris=' + d;
       }catch(e){ stepDetail = 'EXC: ' + e.message; }
       chk('app','单文件版真实 STEP 加载', stepOk, stepDetail);
-    } else if (mode === 'split'){
+    } else if (isSplit){
       chk('app','分包版首屏未加载 3D', meta.lazy && !meta.has3D, JSON.stringify({ has3D: meta.has3D, lazy: meta.lazy }));
       chk('app','分包版首屏未请求 3D 运行时', runtimeRequests.length === 0, runtimeRequests.join(', '));
       await page.click('#btn3D');
       chk('app','首次进入 3D 后运行时加载成功', await wait3D(page, 60000));
       chk('app','分包 runtime 请求成功', runtimeRequests.length >= 1, runtimeRequests.join(', '));
+      if (mode === 'public-split') chk('app','公开分包 runtime 请求不带查询参数', runtimeRequests.length > 0 && runtimeRequests.every(u => !new URL(u).search), runtimeRequests.join(', '));
       // 加载 cube.stp 样例，断言真实 STEP 加载（与单文件版对称）
       let stepOk = false, stepDetail = '';
       try{
@@ -191,8 +210,12 @@ async function appGate(buf, res){
         return !!ov && ov.style.display !== 'none' && /第\s*1\s*\/\s*3\s*页/.test(document.querySelector('#pdfOverlay > div')?.textContent || '');
       });
       chk('app','真实 PDF 加载', pdfOk);
-      if (mode === 'split') chk('app','PDF runtime 懒加载请求成功', pdfRequests.length >= 1, pdfRequests.join(', '));
-      else chk('app','单文件版无 PDF 子资源请求', pdfRequests.length === 0, pdfRequests.join(', '));
+      if (isSplit){
+        chk('app','PDF runtime 懒加载请求成功', pdfRequests.length >= 1, pdfRequests.join(', '));
+        if (mode === 'public-split') chk('app','公开分包 PDF runtime 请求不带查询参数', pdfRequests.length > 0 && pdfRequests.every(u => !new URL(u).search), pdfRequests.join(', '));
+      } else {
+        chk('app','单文件版无 PDF 子资源请求', pdfRequests.length === 0, pdfRequests.join(', '));
+      }
     }catch(e){ chk('app','真实 PDF 加载', false, e.message); }
     finally{ if(pdfFixture){ try{ fs.rmSync(pdfFixture.dir,{recursive:true,force:true}); }catch(_e){} } }
     chk('app','页面无运行错误', errors.length === 0, errors.join(' || '));

@@ -4,7 +4,7 @@
 // 背景：check_online.cjs 的「SHA-256 与本地生产包一致」门禁，默认基准是
 //   工作/CAD编辑器在线版/index.html
 // 而实际部署目录是
-//   release/workbuddy-stage/split/site
+//   release/workbuddy-stage/single/site（WorkBuddy 生产）或 public-split/site（未来公开托管）
 // online/ 会被 test:full 末尾的 build_online_split 重写，与上述两者发生漂移，
 // 导致门禁误报。此模块以「实际上传目录」为唯一权威源同步镜像，消除漂移。
 //
@@ -18,7 +18,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const ROOT = path.resolve(__dirname, '..');
-const DEFAULT_SITE = path.join(ROOT, 'release', 'workbuddy-stage', 'split', 'site');
+const DEFAULT_SITE = path.join(ROOT, 'release', 'workbuddy-stage', 'single', 'site');
 const DEFAULT_MIRROR = path.resolve(ROOT, '..', 'CAD编辑器在线版');
 const RUNTIME_RE = /^(3d|pdf)-runtime\.[0-9a-f]+\.js$/;
 const SYNC_RE = /^(index\.html|release-info-online\.json|(3d|pdf)-runtime\.[0-9a-f]+\.js)$/;
@@ -28,20 +28,25 @@ function sha256(p) {
 }
 
 function resolveTargets(opts) {
-  const site = path.resolve(opts.site || process.env.CAD_SPLIT_SITE_DIR || DEFAULT_SITE);
+  const site = path.resolve(opts.site || process.env.CAD_WORKBUDDY_SITE_DIR || process.env.CAD_PUBLIC_SITE_DIR || process.env.CAD_SPLIT_SITE_DIR || DEFAULT_SITE);
   const mirror = path.resolve(opts.mirror || process.env.CAD_PROD_MIRROR_DIR || DEFAULT_MIRROR);
   return { site, mirror };
 }
 
-// 上传目录必须是计划要求的 4 个根级文件，缺 pdf-runtime 直接拒绝（禁止发布）
+// single：index.html + release-info；public-split：额外要求 3D/PDF runtime。
 function inspect(site) {
   if (!fs.existsSync(site)) return { ok: false, reason: '上传暂存目录不存在: ' + site };
   const all = fs.readdirSync(site);
   const names = all.filter(n => fs.statSync(path.join(site, n)).isFile() && SYNC_RE.test(n)).sort();
   if (!names.includes('index.html')) return { ok: false, reason: '暂存目录缺少 index.html' };
-  if (!names.some(n => /^3d-runtime\./.test(n))) return { ok: false, reason: '暂存目录缺少 3d-runtime' };
-  if (!names.some(n => /^pdf-runtime\./.test(n))) return { ok: false, reason: '暂存目录缺少 pdf-runtime（禁止发布）' };
   if (!names.includes('release-info-online.json')) return { ok: false, reason: '暂存目录缺少 release-info-online.json' };
+  const infoPath = path.join(site, 'release-info-online.json');
+  let info; try { info = JSON.parse(fs.readFileSync(infoPath, 'utf8')); } catch (e) { return { ok: false, reason: 'release-info-online.json 不可解析: ' + e.message }; }
+  const single = info.deploymentMode === 'single-file';
+  if (!single) {
+    if (!names.some(n => /^3d-runtime\./.test(n))) return { ok: false, reason: '暂存目录缺少 3d-runtime' };
+    if (!names.some(n => /^pdf-runtime\./.test(n))) return { ok: false, reason: '暂存目录缺少 pdf-runtime（禁止发布）' };
+  }
   const files = names.map(n => ({
     name: n,
     sha256: sha256(path.join(site, n)),
@@ -117,5 +122,5 @@ if (require.main === module) {
   }
   if (r.removed && r.removed.length) console.log('     | 清理旧 runtime: ' + r.removed.join(', '));
   if (r.extras && r.extras.length) console.log('WARN | 暂存目录存在未同步的根级项: ' + r.extras.join(', '));
-  if (!checkOnly) console.log('NOTE | 若线上尚未部署该 split/site，请先上传再执行 test:online:app');
+  if (!checkOnly) console.log('NOTE | 默认镜像为 WorkBuddy single；public-split 仍可通过 CAD_PUBLIC_SITE_DIR 指定。');
 }

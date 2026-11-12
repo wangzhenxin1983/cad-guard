@@ -2,7 +2,7 @@
 // 文字 → LLM（模型来源二选一）→ 几何 JSON → 插入编辑器
 //   来源① WorkBuddy 模型：内置通道（免 API Key），经 @tencent-ai/workbuddy-cloud-sdk
 //         （IIFE 全局 WorkBuddyCloud）调用云服务 LLM；stream:true 强制，SSE delta 累积成全文。
-//         仅在线版可用：file:// 下面板初始化即置灰（不依赖网络），强制回退「自定义 API」。
+//         仅私有单文件/旧在线版可用；public-split 通过 CAD_PUBLIC_AI_MODE 强制回退「自定义 API / Ollama」。
 //   来源② 自定义 API：OpenAI 兼容 /chat/completions（原有逻辑原样保留）。
 //   2D：解析为 DXF 组码实体，插入 state.model（独立 AI_GEN 图层），复用全套 2D 编辑能力
 //   3D：THREE.ExtrudeGeometry（轮廓挤出）+ 基本图元（box/cylinder/sphere/cone/torus），
@@ -37,6 +37,7 @@
   const WB_LOCKED_LABEL = 'Hy3（混元思考 · 平台指定）';
   // file:// 检测放在模块加载期（面板初始化即用，不依赖网络）
   const IS_FILE = (typeof location !== 'undefined') && location.protocol === 'file:';
+  const BYOK_ONLY = window.CAD_PUBLIC_AI_MODE === 'byok-only';
   const TIMEOUT_MS   = 60000;   // LLM 请求超时
   const AI_LAYER     = 'AI_GEN';// 2D 生成内容独立图层
   const AI_LAYER_ACI = 3;       // 图层颜色（绿）
@@ -368,6 +369,15 @@
       previewMeta: document.getElementById('aiPreviewMeta'), apply: document.getElementById('aiApply'), discard: document.getElementById('aiDiscard'),
       close: document.getElementById('aiClose'), hd: document.getElementById('aiPanelHd'),
     };
+    if (BYOK_ONLY){
+      if (ui.srcWb){ ui.srcWb.style.display = 'none'; ui.srcWb.disabled = true; }
+      if (ui.wbCfg) ui.wbCfg.style.display = 'none';
+      ui.srcCustom.textContent = '自定义 API / 本地 Ollama';
+      ui.customCfg.insertAdjacentHTML('afterbegin', '<div class="aiHelp" id="aiPublicAiState" style="border-color:#31506f">平台 AI 未公开提供；请使用自定义 OpenAI 兼容 API 或本地 Ollama。</div>');
+      if (ui.geometryHelp){
+        ui.geometryHelp.innerHTML = ui.geometryHelp.innerHTML.replace(/<b>WorkBuddy 模型<\/b>[\s\S]*?<br>/, '<b>公开版 AI</b>：平台 AI 未公开提供，请使用自定义 OpenAI 兼容 API 或本地 Ollama；发送前必须勾选数据确认。<br>');
+      }
+    }
     // 旧版明文 Key 一次性迁移到 sessionStorage，随后删除持久化副本
     const legacyKey = localStorage.getItem(LS.key) || '';
     if (legacyKey){ if (!sessionStorage.getItem(LS.key)) sessionStorage.setItem(LS.key, legacyKey); localStorage.removeItem(LS.key); }
@@ -467,13 +477,13 @@
 
   // ---------- 模型来源（WorkBuddy 模型 / 自定义 API） ----------
   let provider = 'custom';
-  // 实际生效的来源：file:// 一律 custom；否则读持久化，缺省 wb（默认 WorkBuddy 模型）
+  // 实际生效的来源：file:// 与 public-split 一律 custom；私有在线版才允许 wb。
   function effectiveProvider(){
-    if (IS_FILE) return 'custom';
+    if (IS_FILE || BYOK_ONLY) return 'custom';
     return localStorage.getItem(LS.provider) === 'custom' ? 'custom' : 'wb';
   }
   function setProvider(p, save){
-    if (IS_FILE) p = 'custom';
+    if (IS_FILE || BYOK_ONLY) p = 'custom';
     provider = (p === 'wb') ? 'wb' : 'custom';
     if (ui.srcWb){
       ui.srcWb.classList.toggle('on', provider === 'wb');
@@ -798,11 +808,12 @@
   function getWbSdk(){
     const sdk = window.WorkBuddyCloud;
     if (!sdk || typeof sdk.createWorkBuddyCloud !== 'function'){
-      throw new Error('WorkBuddy 云 SDK 未加载（wbc_sdk.global.js 内联缺失）');
+      throw new Error('WorkBuddy 云 SDK 未加载');
     }
     return sdk;
   }
   async function getWBClient(){
+    if (BYOK_ONLY) throw new Error('免费公开版不提供平台 AI，请使用自定义 API 或本地 Ollama');
     if (wbClient) return wbClient;
     const sdk = getWbSdk();
     wbClient = sdk.createWorkBuddyCloud({ endpoint: WB_CFG.endpoint, publishableKey: WB_CFG.publishableKey });
@@ -818,6 +829,7 @@
   // 拉取并填充模型下拉：过滤 disabled===true；展示 name ?? id；空目录是合法结果（明确提示）
   async function loadWBModels(){
     if (wbModelsLoading) return;
+    if (BYOK_ONLY){ setWbState('免费公开版不提供平台 AI；请使用自定义 API 或本地 Ollama', 'err'); return; }
     if (IS_FILE){ setWbState('WorkBuddy 模型仅在线版可用（本地 file:// 已禁用）', 'err'); return; }
     wbModelsLoading = true;
     if (ui.wbRefresh) ui.wbRefresh.disabled = true;
@@ -1416,6 +1428,7 @@
       SYS_2D, SYS_3D, SYS_REVIEW, SYS_ENGINEER, ENGINEER_TASKS, buildEngineeringContext, LS,
       // 模型来源（WorkBuddy / 自定义 API）
       IS_FILE,
+      BYOK_ONLY,
       get provider(){ return provider; },
       setProvider,
       effectiveProvider,
