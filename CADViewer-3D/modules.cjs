@@ -37,6 +37,7 @@ const MODULES = [
   { src: 'ai/process-capability.js', note: '阶段 4：工艺能力配置（window.CADProcessCapability），必须在 ai/model-gateway.js 前' },
   { src: 'ai/model-gateway.js', note: 'AI 工程助手：审图解释/整改建议 + 受控 2D/3D 生成 Beta' },
   { src: 'review/view-layout.js', note: '审图视图/图框识别：提供跨视图隔离' },
+  { src: 'review/review-session.js', note: '审查会话与整改状态持久化，必须在 rule-engine.js 前' },
   { src: 'review/rule-registry.js', note: 'RULE_META Registry：70 条规则元数据 + 中文规则名映射表，必须在 review/rule-engine.js 前' },
   { src: 'ai/title-block-extractor.js', note: 'STRUCTURED_EXTRACT：标题栏结构化抽取 + 技术要求分条 + 企业模板配置，必须在 review/rule-engine.js 前' },
   { src: 'review/rule-engine.js', note: '机械图纸硬规则审查：只读 model，纯本地' },

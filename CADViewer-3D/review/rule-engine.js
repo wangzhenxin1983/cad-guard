@@ -9,6 +9,7 @@
   if (window.CADReview) return;   // 防重复注入
 
   // ---------- 常量 ----------
+  const MODULE_VERSION = '0.20.0';
   const LEVEL = { error: '错误', warn: '警告', info: '提示' };
   const COLOR = { error: '#d9534f', warn: '#e0a03a', info: '#4a9eff' };
   const MAX_PER_RULE = 40;        // 单条规则最多输出条数，防刷屏
@@ -16,6 +17,17 @@
   let _ignored = new Set();
   try { const raw = localStorage.getItem(IGNORE_KEY); if (raw) _ignored = new Set(JSON.parse(raw)); } catch(_e) {}
   function issueKey(it){ return String((it && it.rule) || '') + '|' + String((it && it.title) || ''); }
+  function issueInstanceKey(it){
+    let loc = '';
+    if (it && it.ent){
+      const c = centerOf(it.ent);
+      const x = c && Number.isFinite(Number(c[0])) ? Number(c[0]).toFixed(2) : '';
+      const y = c && Number.isFinite(Number(c[1])) ? Number(c[1]).toFixed(2) : '';
+      loc = [it.ent.type || '', getG(it.ent, 8) || '0', x, y].join('@');
+    }
+    if (!loc) loc = 'detail@' + String((it && it.detail) || '').slice(0, 240);
+    return issueKey(it) + '|' + loc;
+  }
   function saveIgnored(){ try { localStorage.setItem(IGNORE_KEY, JSON.stringify(Array.from(_ignored))); } catch(_e) {} }
   function clearIgnored(){ _ignored.clear(); saveIgnored(); }
 
@@ -86,8 +98,10 @@
       it._seq = ++seq;  // 稳定排序辅助
 
       // issueId：基于 rule + title + ent 哈希（短 hash，可溯源）
-      const key = issueKey(it) || (it.rule + '::' + it.title);
+      const key = issueInstanceKey(it) || (it.rule + '::' + it.title);
+      const legacyKey = issueKey(it) || (it.rule + '::' + it.title);
       it.issueId = it.issueId || ('I-' + Math.abs(hashStr(key)).toString(36).slice(0, 8));
+      it.legacyIssueId = 'I-' + Math.abs(hashStr(legacyKey)).toString(36).slice(0, 8);
 
       // 从 RULE_META 查元数据（四级匹配策略，显式优先于模糊）
       const rawRule = String(it.rule || '');
@@ -156,11 +170,19 @@
         const _disps = it.__dispsCache || (function(){
           try { return JSON.parse(localStorage.getItem(dispKey) || '{}'); } catch(_e) { return {}; }
         })();
-        const dispEntry = _disps[it.issueId];
+        const dispEntry = _disps[it.issueId] || _disps[it.legacyIssueId];
         if (dispEntry){
-          it.disposition = dispEntry.status || 'open';
-          if (dispEntry.reason) it.dispositionReason = dispEntry.reason;
-          if (dispEntry.note) it.dispositionNote = dispEntry.note;
+          const stored = dispEntry.status || 'open';
+          if (['fixed','pending-verification','verified','closed'].includes(stored)){
+            it.reopened = true;
+            it.disposition = 'open';
+            it.dispositionReason = '重新检出';
+            it.dispositionNote = '上一审查版本标记为已处理，但本次审查仍命中';
+          } else {
+            it.disposition = stored;
+            if (dispEntry.reason) it.dispositionReason = dispEntry.reason;
+            if (dispEntry.note) it.dispositionNote = dispEntry.note;
+          }
         }
       } catch(_e) {}
       it.disposition = it.disposition || 'open';
@@ -4573,7 +4595,38 @@
   let _issues = [];
   let _geoStat = null;
   let _hasRun = false;
+  let _lastReviewSession = null;
   let activeLayout = null;
+  function recordReviewSession(issues){
+    if (!window.CADReviewSession) return null;
+    const c3d = window.CAD3D && window.CAD3D.isActive && window.CAD3D.isActive();
+    const content = {
+      entityCount: c3d ? (window.CAD3D.getMeshSrcs ? (window.CAD3D.getMeshSrcs() || []).length : 0) : ((state.model && state.model.entities) ? state.model.entities.length : 0),
+      bounds: state.bounds || null,
+      layers: state.model ? Object.keys(state.model.layers || {}) : [],
+    };
+    const safeIssues = (issues || []).map(it => {
+      let position = null;
+      if (it.ent){
+        const c = centerOf(it.ent);
+        if (c && Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1]))) position = { x: Number(c[0]), y: Number(c[1]) };
+      }
+      return Object.assign({}, it, { position });
+    });
+    try{
+      return window.CADReviewSession.recordRun({
+        fileName: state.fileName || '未命名',
+        issues: safeIssues,
+        processes: selectedProcesses.slice(),
+        processSummary: processSummary(),
+        rulesVersion: MODULE_VERSION,
+        layoutSummary: activeLayout && activeLayout.summary ? activeLayout.summary() : null,
+        structuredFields: _structured || {},
+        techReqSections: _techReq || {},
+        content,
+      });
+    }catch(e){ console.warn('[CADReview] 审查会话保存失败:', e.message); return null; }
+  }
   function viewIdOf(e){ return activeLayout && e ? activeLayout.viewOf(e) : null; }
   function sameViewOrLayer(a,b){
     if (a === b) return true;
@@ -4594,12 +4647,17 @@
       'z-index:10001;display:flex;flex-direction:column;transform:translateX(0);transition:transform .2s ease;}',
       '#rvSidebar.hidden{transform:translateX(100%);pointer-events:none}',
       '#rvSidebar.collapsed{height:42px;bottom:auto}',
-      '#rvSidebar.collapsed #rvTabs,#rvSidebar.collapsed #rvPaneRules,#rvSidebar.collapsed #rvPaneFields,#rvSidebar.collapsed #rvPaneAI{display:none}',
+      '#rvSidebar.collapsed #rvTabs,#rvSidebar.collapsed #rvSessionBar,#rvSidebar.collapsed #rvPaneRules,#rvSidebar.collapsed #rvPaneFields,#rvSidebar.collapsed #rvPaneAI{display:none}',
       '#rvSidebar.collapsed .rvTools,#rvSidebar.collapsed #rvList{display:none}',
       '#rvHead{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid rgba(128,128,128,.18);' +
       'font-size:12.5px;font-weight:600;flex:0 0 auto;cursor:pointer;user-select:none}',
       '#rvHead .rvSub{opacity:.55;font-weight:400;margin-left:auto;font-size:11.5px}',
       '#rvTabs{display:flex;gap:0;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.06);flex:0 0 auto}',
+      '#rvSessionBar{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(74,158,255,.06);font-size:10.5px;line-height:1.4;flex:0 0 auto}' +
+      '#rvSessionMeta{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}' +
+      '#rvSessionInfo{color:var(--txt,#e6e9ef);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '#rvCompareInfo{opacity:.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '#rvSessionExport{flex:none;background:transparent;border:1px solid rgba(128,128,128,.35);border-radius:4px;color:inherit;padding:3px 7px;cursor:pointer;font-size:10.5px}',
       '#rvCategoryBar{display:flex;gap:5px;padding:7px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.04);flex:0 0 auto}' +
       '.rvCatBtn{flex:1;background:transparent;border:1px solid rgba(128,128,128,.3);border-radius:5px;color:inherit;padding:4px 6px;font-size:11px;cursor:pointer;opacity:.72}' +
       '.rvCatBtn.active{opacity:1;background:rgba(74,158,255,.14);border-color:rgba(74,158,255,.55);color:#8dc4ff}' +
@@ -4936,14 +4994,14 @@
     for (const i of issues) cnt[i.level] = (cnt[i.level] || 0) + 1;
     let rows = '';
     const catCounts = { design: 0, manufacturing: 0 };
-    let dispCounts = { open: 0, fixed: 0, verified: 0, ignored: 0 };
+    let dispCounts = { open: 0, accepted: 0, fixed: 0, 'pending-verification': 0, verified: 0, closed: 0, ignored: 0, 'wont-fix': 0 };
     for (const i of issues){
       catCounts[reviewCategory(i)]++;
       const d = i.disposition || 'open';
       if (dispCounts[d] != null) dispCounts[d]++; else dispCounts.open++;
     }
-    const DISP_LABEL = { open: '待处理', fixed: '已修复', verified: '已复核', ignored: '误报' };
-    const DISP_COLOR = { open: '#e0a03a', fixed: '#30a46c', verified: '#1898ff', ignored: '#8b949c' };
+    const DISP_LABEL = { open: '待处理', accepted: '已接受', fixed: '已修复', 'pending-verification': '待复核', verified: '已复核', closed: '已关闭', ignored: '误报', 'wont-fix': '不处理' };
+    const DISP_COLOR = { open: '#e0a03a', accepted: '#5d8ef7', fixed: '#30a46c', 'pending-verification': '#f5a524', verified: '#1898ff', closed: '#3ddc84', ignored: '#8b949c', 'wont-fix': '#b07cc6' };
     for (const cat of ['design', 'manufacturing']){
       const catIssues = issues.filter(i => reviewCategory(i) === cat);
       if (!catIssues.length) continue;
@@ -4988,7 +5046,7 @@
       '.badge{padding:4px 12px;border-radius:4px;font-size:12.5px;color:#fff}' +
       '.badge.error{background:#d9534f}.badge.warn{background:#e0a03a}.badge.info{background:#4a9eff}' +
       '.badge.cat-design{background:#2f6fb0}.badge.cat-mfg{background:#a66b16}' +
-      '.badge.disp-open{background:#e0a03a}.badge.disp-fixed{background:#30a46c}' +
+      '.badge.disp-open{background:#e0a03a}.badge.disp-accepted{background:#5d8ef7}.badge.disp-fixed{background:#30a46c}.badge.disp-pending{background:#f5a524}.badge.disp-closed{background:#3ddc84}.badge.disp-wont{background:#b07cc6}' +
       '.badge.disp-verified{background:#1898ff}.badge.disp-ignored{background:#8b949c}' +
       'h2.catHeader{font-size:17px;margin:30px 0 8px;padding:8px 12px;border-radius:6px;border:none}' +
       'h2.catHeader.design{background:#eaf3fc;color:#235d94}' +
@@ -5068,7 +5126,7 @@
 
   // buildMD：Markdown 整改清单（可导入 GitHub Issue / 飞书文档）
   function buildMD(issues){
-    const DISP_LABEL = { open: '待处理', fixed: '已修复', verified: '已复核', ignored: '误报' };
+    const DISP_LABEL = { open: '待处理', accepted: '已接受', fixed: '已修复', 'pending-verification': '待复核', verified: '已复核', closed: '已关闭', ignored: '误报', 'wont-fix': '不处理' };
     const lines = [];
     lines.push('# ' + escapeMd(baseName()) + ' · 机械图纸审图整改清单');
     lines.push('');
@@ -5142,6 +5200,13 @@
     return csv;
   }
 
+  function exportSessionJSON(){
+    if (!window.CADReviewSession){ alert('审查会话模块未加载'); return; }
+    const s = window.CADReviewSession.getCurrent();
+    if (!s){ alert('当前没有可导出的审查会话'); return; }
+    download(baseName() + '_审查会话_' + stamp(new Date()) + '.json', JSON.stringify(s, null, 2), 'application/json;charset=utf-8');
+  }
+
   function exportMD(){
     const md = buildMD(_issues);
     download(baseName() + '_整改清单_' + stamp(new Date()) + '.md', md, 'text/markdown;charset=utf-8');
@@ -5158,7 +5223,7 @@
     { id: 'exempt',   label: '企业规范豁免', hint: '企业/项目标准明确豁免该规则' },
     { id: 'other',    label: '其他',       hint: '请在备注里说明原因' },
   ];
-  const DISP_LABEL = { open: '待处理', fixed: '已修复', verified: '已复核', ignored: '误报' };
+  const DISP_LABEL = { open: '待处理', accepted: '已接受', fixed: '已修复', 'pending-verification': '待复核', verified: '已复核', closed: '已关闭', ignored: '误报', 'wont-fix': '不处理' };
 
   function loadDispositions(){
     try { return JSON.parse(localStorage.getItem(DISP_KEY) || '{}'); } catch(_e) { return {}; }
@@ -5170,6 +5235,9 @@
     const disps = loadDispositions();
     disps[issueId] = { status: status || 'open', reason: reason || '', note: note || '', at: new Date().toISOString() };
     saveDispositions(disps);
+    if (window.CADReviewSession && window.CADReviewSession.updateIssue){
+      try { window.CADReviewSession.updateIssue(issueId, { disposition: status || 'open', dispositionReason: reason || '', dispositionNote: note || '' }); } catch(_e) {}
+    }
     // 黄金案例库：误报单独存一份（供后续规则调优参考）
     if (status === 'ignored' && reason){
       pushFeedback({ issueId, status, reason, note, at: disps[issueId].at });
@@ -5279,6 +5347,10 @@
         '<button class="rvTab active" data-tab="rules">硬规则 <b id="rvTabCnt">0</b></button>' +
         '<button class="rvTab" data-tab="fields">📋 字段 <b id="rvFieldCnt">0</b></button>' +
         '<button class="rvTab" data-tab="ai">✨ AI 审图</button>' +
+      '</div>' +
+      '<div id="rvSessionBar">' +
+        '<div id="rvSessionMeta"><span id="rvSessionInfo">本次审查会话尚未保存</span><span id="rvCompareInfo"></span></div>' +
+        '<button id="rvSessionExport" type="button" title="导出当前审查会话 JSON">导出会话</button>' +
       '</div>' +
       '<div id="rvPaneRules">' +
         '<div id="rvCategoryBar">' +
@@ -5549,6 +5621,29 @@
     if (sb) sb.classList.add('hidden');
   }
 
+  function renderSessionBar(){
+    const sb = document.getElementById('rvSidebar');
+    if (!sb) return;
+    const info = sb.querySelector('#rvSessionInfo');
+    const cmp = sb.querySelector('#rvCompareInfo');
+    const btn = sb.querySelector('#rvSessionExport');
+    const s = (window.CADReviewSession && window.CADReviewSession.getCurrent && window.CADReviewSession.getCurrent()) || _lastReviewSession;
+    if (!info || !cmp || !btn) return;
+    if (!s){
+      info.textContent = '本次审查会话尚未保存';
+      cmp.textContent = window.CADReviewSession ? '' : '会话模块未加载';
+      btn.disabled = true;
+      return;
+    }
+    btn.disabled = false;
+    const hist = window.CADReviewSession.list ? window.CADReviewSession.list(s.drawingId) : [];
+    info.textContent = '会话 ' + String(s.id).slice(-10) + ' · 第 ' + hist.length + ' 次审查 · 待处理 ' + s.summary.open + ' / 已修复 ' + s.summary.fixed + ' / 已关闭 ' + s.summary.closed;
+    const c = s.comparison || {};
+    cmp.textContent = c.previousSessionId
+      ? ('对比上一版：新增 ' + (c.added || []).length + ' · 已修复 ' + (c.fixed || []).length + ' · 持续 ' + (c.persistent || []).length + ' · 重新检出 ' + (c.reopened || []).length)
+      : '首次审查，已建立版本基线';
+  }
+
   function renderReport(issues){
     styleOnce();
     _issues = issues;
@@ -5610,10 +5705,10 @@
     // 列表
     const list = sb.querySelector('#rvList');
     const DISP_STYLE = {
-      open:     { text: '待处理', cls: 'dispOpen' },
-      fixed:    { text: '已修复', cls: 'dispFixed' },
-      verified: { text: '已复核', cls: 'dispVerified' },
-      ignored:  { text: '误报',   cls: 'dispIgnored' },
+      open: { text: '待处理', cls: 'dispOpen' }, accepted: { text: '已接受', cls: 'dispAccepted' },
+      fixed: { text: '已修复', cls: 'dispFixed' }, 'pending-verification': { text: '待复核', cls: 'dispPending' },
+      verified: { text: '已复核', cls: 'dispVerified' }, closed: { text: '已关闭', cls: 'dispClosed' },
+      ignored: { text: '误报', cls: 'dispIgnored' }, 'wont-fix': { text: '不处理', cls: 'dispWont' },
     };
     list.innerHTML = issues.length
       ? issues.map((it, i) => {
@@ -5637,9 +5732,13 @@
               '<div class="rvItemBar">' +
                 '<select class="rvDispSel" data-disp="' + curDisp + '">' +
                 '<option value="open"' + (curDisp==='open'?' selected':'') + '>待处理</option>' +
+                '<option value="accepted"' + (curDisp==='accepted'?' selected':'') + '>已接受</option>' +
                 '<option value="fixed"' + (curDisp==='fixed'?' selected':'') + '>已修复</option>' +
+                '<option value="pending-verification"' + (curDisp==='pending-verification'?' selected':'') + '>待复核</option>' +
                 '<option value="verified"' + (curDisp==='verified'?' selected':'') + '>已复核</option>' +
+                '<option value="closed"' + (curDisp==='closed'?' selected':'') + '>已关闭</option>' +
                 '<option value="ignored"' + (curDisp==='ignored'?' selected':'') + '>误报</option>' +
+                '<option value="wont-fix"' + (curDisp==='wont-fix'?' selected':'') + '>不处理</option>' +
                 '</select>' +
                 '<span class="rvConf" title="规则判定置信度">' + confStr.trim() + '</span>' +
                 '<button class="rvIgnore" data-ignore="' + i + '" title="忽略此类问题（需选择原因）">选原因忽略</button>' +
@@ -5685,6 +5784,7 @@
         const next = sel.value;
         setDisposition(it.issueId, next);
         it.disposition = next;
+        renderSessionBar();
         toast('已更新为 ' + DISP_LABEL[next]);
       });
     });
@@ -5707,6 +5807,8 @@
     if (bCsv) bCsv.onclick = (e) => { e.stopPropagation(); exportCSV(); };
     const bMd = sb.querySelector('#rvExpMd');
     if (bMd) bMd.onclick = (e) => { e.stopPropagation(); exportMD(); };
+    const bSession = sb.querySelector('#rvSessionExport');
+    if (bSession) bSession.onclick = (e) => { e.stopPropagation(); exportSessionJSON(); };
     const bMark = sb.querySelector('#rvMarkBtn');
     if (bMark) bMark.onclick = (e) => {
       e.stopPropagation();
@@ -5718,6 +5820,7 @@
     applySidebarFilter();
 
     // 阶段 3：渲染结构化字段 pane
+    renderSessionBar();
     renderStructuredFields(issues);
   }
 
@@ -6020,6 +6123,7 @@
         _techReq = window.CADStructured.extractTechReqSections(texts);
       } catch(e){ console.warn('[CADReview] 结构化抽取失败:', e.message); }
     }
+    _lastReviewSession = recordReviewSession(issues);
     renderReport(issues);
     _lastKey = '';          // 审查结果变化，下一帧强制重绘标记
     return issues;
@@ -6040,7 +6144,7 @@
   }
 
   window.CADReview = {
-    version: '0.19.0',
+    version: MODULE_VERSION,
     run,
     focusEnt,
     // 供测试/外部调用

@@ -11,11 +11,11 @@
      严格 CSP（去除 unsafe-inline）需待平台侧为单文件版提供 nonce 注入能力。 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; object-src 'none'; base-uri 'none'; worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:11434 http://127.0.0.1:11434">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
-<meta name="cad-viewer-version" content="1.6.4" data-page-node-id="v133version">
-<meta name="cad-viewer-build" content="2026-11-11T12:25:43.337Z" data-page-node-id="v130build">
+<meta name="cad-viewer-version" content="1.7.0" data-page-node-id="v133version">
+<meta name="cad-viewer-build" content="2026-11-12T01:52:22.929Z" data-page-node-id="v130build">
 <meta name="cad-viewer-deployment" content="single-file">
 <meta name="description" content="面向设计审图与制造工艺审查的一体化工具 —— 设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助">
-<title>机械图纸智能审查平台 V1.6.4</title>
+<title>机械图纸智能审查平台 V1.7.0</title>
 <style>
   :root{
     --bg:#1a1d23; --panel:#22272e; --panel2:#2b313a; --line:#3a414c;
@@ -186,7 +186,7 @@
     <span data-page-node-id="R1UmC7kDo2zqD2UJBJEBxU">缩放 <b id="stZoom" data-page-node-id="09XIT6Hr16mCnsUAnjSF5Y">100%</b></span>
     <span data-page-node-id="XQYmhlnS84cldAfMnjxhO8">实体 <b id="stCount" data-page-node-id="lvGroIzBavWAppe29ED7q4">0</b></span>
     <span data-page-node-id="zumwo6HeDn1MAlJANDudw7">文件 <b id="stFile" data-page-node-id="1HahFUt6JPUxmVERRTOOfJ">无</b></span>
-    <span>版本 <b id="stVersion">v1.6.2</b></span>
+    <span>版本 <b id="stVersion">v1.7.0</b></span>
   </div>
 </div>
 
@@ -206,7 +206,7 @@
  *  （单文件、无后端；设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助）
  *  纯 Canvas2D 渲染，无外部依赖。
  * ============================================================ */
-window.CAD_APP_VERSION = '1.6.2';
+window.CAD_APP_VERSION = '1.7.0';
 
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
@@ -4439,7 +4439,7 @@ document.getElementById('btnSnap').onclick=function(){
   render();
 };
 document.getElementById('menuBtn').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
-document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.6.2',
+document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.7.0',
   `<p><b>机械图纸智能审查平台</b>——面向设计审图与制造工艺审查的一体化工具。<br>设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助</p>
    <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg 拖入窗口。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
@@ -24882,7 +24882,7 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
 'use strict';
 (function(){
   if (window.CAD3D) return;   // 防重复注入
-  const MODULE_VERSION = window.CAD_APP_VERSION || '1.6.2';
+  const MODULE_VERSION = window.CAD_APP_VERSION || '1.7.0';
   const EXT_RE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx|brep|brp|sldprt|sldasm|slddrw|prt|asm|drw|creo|x_t|x_b|sat|sab|ifc)$/i;
   // 真正能被 occt-import-js 直接解析的格式（专有格式会触发引导提示）
   const EXT_PARSEABLE = /\.(step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx|brep|brp)$/i;
@@ -26663,7 +26663,7 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
 </script>
 <!-- AI 工程助手：审图解释/整改建议 + 受控 2D/3D 生成 Beta -->
 <script>
-// CADAI 模块 —— AI 工程助手（审图解释、风险汇总、整改清单、技术要求解析、受控生成 Beta）V1.6.2
+// CADAI 模块 —— AI 工程助手（审图解释、风险汇总、整改清单、技术要求解析、受控生成 Beta）V1.7.0
 // 文字 → LLM（模型来源二选一）→ 几何 JSON → 插入编辑器
 //   来源① WorkBuddy 模型：内置通道（免 API Key），经 @tencent-ai/workbuddy-cloud-sdk
 //         （IIFE 全局 WorkBuddyCloud）调用云服务 LLM；stream:true 强制，SSE delta 累积成全文。
@@ -26679,7 +26679,7 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
 'use strict';
 (function(){
   if (window.CADAI) return;   // 防重复注入
-  const MODULE_VERSION = window.CAD_APP_VERSION || '1.6.2';
+  const MODULE_VERSION = window.CAD_APP_VERSION || '1.7.0';
 
   // ---------- 常量 ----------
   const LS = {
@@ -26980,7 +26980,7 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
       +   '<div class="aiRow"><label></label><label class="aiCheck" style="font-weight:normal;font-size:12px"><input type="checkbox" id="aiKeySession" checked> 仅本次会话保存 Key（推荐，不写 localStorage）</label></div>'
       +   '<div class="aiRow"><label>模型名</label><input id="aiModel" placeholder="deepseek-chat" spellcheck="false"></div>'
       +  '</div>'
-      +   '<label class="aiHelp" style="border:0;padding:2px 0"><input type="checkbox" id="aiConsent"> 我已知晓提示词/审图摘要会发送到所选模型服务</label>'
+      +   '<label class="aiHelp" style="border:0;padding:2px 0"><input type="checkbox" id="aiConsent" checked> 我已知晓提示词/审图摘要会发送到所选模型服务</label>'
       +  '<textarea id="aiPrompt" placeholder="可直接提问，如：当前最优先修改哪三项？"></textarea>'
       +  '<div class="aiBtnRow"><button id="aiGen">生成建议</button><span id="aiBusy" style="display:none">⏳ 正在请求模型…</span></div>'
       +  '<div id="aiStatus"></div>'
@@ -27039,7 +27039,7 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
     ui.base.value  = localStorage.getItem(LS.base)  || '';
     ui.key.value   = sessionStorage.getItem(LS.key) || '';
     ui.keySess.checked = !localStorage.getItem(LS.key);
-    ui.consent.checked = sessionStorage.getItem(LS.consent) === '1';
+    ui.consent.checked = localStorage.getItem(LS.consent) !== '0';  // 默认勾选数据发送确认；仅当用户曾显式取消(存'0')才不勾，跨刷新持久
     ui.model.value = localStorage.getItem(LS.model) || '';
     // file:// 降级：WorkBuddy 选项置灰并标注（服务端按来源域名校验，本地 file:// 打不开此通道），
     // 自动选中「自定义 API」。检测在面板初始化完成，不依赖网络。
@@ -27061,7 +27061,7 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
       else { localStorage.setItem(LS.key, v); sessionStorage.removeItem(LS.key); }
     };
     ui.keySess.onchange = () => { ui.key.dispatchEvent(new Event('change')); };
-    ui.consent.onchange = () => { if (ui.consent.checked) sessionStorage.setItem(LS.consent, '1'); else sessionStorage.removeItem(LS.consent); };
+    ui.consent.onchange = () => { localStorage.setItem(LS.consent, ui.consent.checked ? '1' : '0'); };  // 跨刷新持久化，默认开启
     ui.model.onchange = () => localStorage.setItem(LS.model, ui.model.value.trim());
     ui.srcWb.onclick = () => { setProvider('wb', true); };
     ui.srcCustom.onclick = () => { setProvider('custom', true); };
@@ -28367,6 +28367,163 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
   }
 
   window.CADReviewLayout = { version: VERSION, build, bboxOfEntity, SKIP_LAYER };
+})();
+</script>
+<!-- 审查会话与整改状态持久化，必须在 rule-engine.js 前 -->
+<script>
+// review/review-session.js — V1.7.0 审查会话与整改状态持久化
+// 纯本地、无网络；记录审查运行结果、Issue 状态和同一图纸的版本差异。
+(function(){
+  if (window.CADReviewSession) return;
+  const VERSION = '1.0.0';
+  const STORE_KEY = 'cad_review_sessions_v2';
+  const CURRENT_KEY = 'cad_review_session_current_v2';
+  const MAX_SESSIONS = 40;
+  const STATUSES = ['open','accepted','fixed','pending-verification','verified','closed','ignored','wont-fix'];
+
+  function hash(s){
+    let h = 2166136261;
+    const str = String(s || '');
+    for (let i = 0; i < str.length; i++){
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36);
+  }
+  function clip(v, n){
+    const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+    return s.length > n ? s.slice(0, n) + '…' : s;
+  }
+  function readStore(){
+    try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}') || {}; }
+    catch(_e) { return {}; }
+  }
+  function writeStore(store){
+    const entries = Object.values(store || {}).sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    const keep = {};
+    for (const s of entries.slice(0, MAX_SESSIONS)) keep[s.id] = s;
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(keep)); } catch(_e) {}
+    return keep;
+  }
+  function normalizedDrawingName(fileName){
+    const base = String(fileName || '未命名').replace(/^.*[\\/]/, '').replace(/\.(dxf|dwg)$/i, '').trim().toLowerCase();
+    return base.replace(/[_\-\s](?:rev(?:ision)?|r|v)\d+$/i, '') || '未命名';
+  }
+  function drawingIdOf(fileName){ return 'D-' + hash(normalizedDrawingName(fileName)); }
+  function contentFingerprintOf(content){
+    content = content || {};
+    const bounds = content.bounds ? [content.bounds.minx,content.bounds.miny,content.bounds.maxx,content.bounds.maxy].map(v => Number(v).toFixed(3)).join(',') : '';
+    const layers = Array.isArray(content.layers) ? content.layers.slice().sort().join(',') : '';
+    return 'F-' + hash([content.entityCount || 0,bounds,layers].join('|'));
+  }
+  function normalizeStatus(v){ return STATUSES.includes(v) ? v : 'open'; }
+  function sanitizeIssue(it){
+    return {
+      issueId: clip(it.issueId, 40), ruleId: clip(it.ruleId, 20), rule: clip(it.rule, 100),
+      title: clip(it.title, 260), detail: clip(it.detail, 800), level: clip(it.level, 20),
+      severity: clip(it.severity, 20), category: clip(it.category, 30),
+      processScope: Array.isArray(it.processScope) ? it.processScope.slice(0, 10).map(x => clip(x, 40)) : [],
+      standardReference: clip(it.standardReference, 240),
+      confidence: Number.isFinite(Number(it.confidence)) ? Number(it.confidence) : null,
+      disposition: normalizeStatus(it.disposition), dispositionReason: clip(it.dispositionReason, 160),
+      dispositionNote: clip(it.dispositionNote, 500), reopened: !!it.reopened,
+      position: it.position && Number.isFinite(Number(it.position.x)) && Number.isFinite(Number(it.position.y))
+        ? { x: Number(it.position.x), y: Number(it.position.y) } : null,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  function sanitizeStructured(fields){
+    const out = {};
+    for (const [k, arr] of Object.entries(fields || {})){
+      out[k] = (arr || []).slice(0, 5).map(it => ({
+        value: clip(it.value, 300), raw: clip(it.raw, 300), source: clip(it.source, 40),
+        confidence: Number.isFinite(Number(it.confidence)) ? Number(it.confidence) : null,
+      }));
+    }
+    return out;
+  }
+  function sanitizeTechReq(tech){
+    tech = tech || {};
+    return {
+      header: tech.header ? clip(tech.header.text || tech.header, 300) : '',
+      confidence: Number.isFinite(Number(tech.confidence)) ? Number(tech.confidence) : null,
+      items: (tech.items || []).slice(0, 80).map(it => ({ no: clip(it.no, 20), content: clip(it.content || it.text, 500) })),
+    };
+  }
+  function summaryOf(issues){
+    const summary = { total: issues.length, open: 0, accepted: 0, fixed: 0, pendingVerification: 0, verified: 0, closed: 0, ignored: 0, wontFix: 0, reopened: 0 };
+    for (const it of issues){
+      const s = normalizeStatus(it.disposition);
+      if (s === 'pending-verification') summary.pendingVerification++;
+      else if (s === 'wont-fix') summary.wontFix++;
+      else summary[s]++;
+      if (it.reopened) summary.reopened++;
+    }
+    return summary;
+  }
+  function issueRef(it){ return { issueId: it.issueId, ruleId: it.ruleId, rule: it.rule, title: it.title, disposition: it.disposition }; }
+  function compare(previous, currentIssues){
+    const result = { previousSessionId: previous ? previous.id : null, added: [], fixed: [], persistent: [], reopened: [], statusChanged: [] };
+    if (!previous) return result;
+    const prevMap = new Map((previous.issues || []).map(it => [it.issueId, it]));
+    const curMap = new Map((currentIssues || []).map(it => [it.issueId, it]));
+    for (const it of currentIssues || []){
+      const p = prevMap.get(it.issueId);
+      if (!p){ result.added.push(issueRef(it)); continue; }
+      result.persistent.push(issueRef(it));
+      if (p.disposition !== it.disposition) result.statusChanged.push({ before: issueRef(p), after: issueRef(it) });
+      if (['fixed','pending-verification','verified','closed'].includes(p.disposition) || it.reopened) result.reopened.push(issueRef(it));
+    }
+    for (const p of previous.issues || []){
+      if (curMap.has(p.issueId)) continue;
+      if (!['ignored','wont-fix'].includes(p.disposition)) result.fixed.push(issueRef(p));
+    }
+    return result;
+  }
+  function recordRun(input){
+    input = input || {};
+    const store = readStore();
+    const drawingName = String(input.fileName || '未命名');
+    const drawingId = input.drawingId || drawingIdOf(drawingName);
+    const previous = Object.values(store).filter(s => s.drawingId === drawingId).sort((a,b) => String(a.createdAt).localeCompare(String(b.createdAt))).pop() || null;
+    const issues = (input.issues || []).map(sanitizeIssue);
+    const createdAt = new Date().toISOString();
+    const id = 'S-' + drawingId.slice(2,8) + '-' + Date.now().toString(36) + '-' + hash(Math.random()).slice(0,4);
+    const session = {
+      id, version: VERSION, drawingId, drawingName,
+      revisionLabel: clip(input.revisionLabel || drawingName, 160),
+      contentFingerprint: contentFingerprintOf(input.content),
+      createdAt, updatedAt: createdAt,
+      rulesVersion: clip(input.rulesVersion, 40),
+      processes: (input.processes || []).slice(), processSummary: clip(input.processSummary, 300),
+      layoutSummary: input.layoutSummary || null,
+      structuredFields: sanitizeStructured(input.structuredFields),
+      techReqSections: sanitizeTechReq(input.techReqSections),
+      issues,
+      summary: summaryOf(issues),
+    };
+    session.comparison = compare(previous, issues);
+    store[id] = session;
+    writeStore(store);
+    try { localStorage.setItem(CURRENT_KEY, id); } catch(_e) {}
+    return session;
+  }
+  function list(drawingId){
+    return Object.values(readStore()).filter(s => !drawingId || s.drawingId === drawingId).sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  }
+  function get(id){ return readStore()[id] || null; }
+  function currentId(){ try { return localStorage.getItem(CURRENT_KEY) || ''; } catch(_e) { return ''; } }
+  function getCurrent(){ return get(currentId()); }
+  function updateIssue(issueId, patch){
+    const id = currentId(); if (!id) return null;
+    const store = readStore(); const s = store[id]; if (!s) return null;
+    const it = (s.issues || []).find(x => x.issueId === issueId); if (!it) return s;
+    Object.assign(it, patch || {}); it.disposition = normalizeStatus(it.disposition); it.updatedAt = new Date().toISOString();
+    s.updatedAt = it.updatedAt; s.summary = summaryOf(s.issues); writeStore(store); return s;
+  }
+  function exportSession(id){ const s = id ? get(id) : getCurrent(); return s ? JSON.stringify(s, null, 2) : ''; }
+  function clearAll(){ try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(CURRENT_KEY); } catch(_e) {} }
+  window.CADReviewSession = { VERSION, STATUSES, recordRun, list, get, getCurrent, updateIssue, exportSession, clearAll, drawingIdOf, contentFingerprintOf, _test:{ hash, compare } };
 })();
 </script>
 <!-- RULE_META Registry：70 条规则元数据 + 中文规则名映射表，必须在 review/rule-engine.js 前 -->
@@ -29988,6 +30145,7 @@ const RULE_DISAMBIGUATION = {
   if (window.CADReview) return;   // 防重复注入
 
   // ---------- 常量 ----------
+  const MODULE_VERSION = '0.20.0';
   const LEVEL = { error: '错误', warn: '警告', info: '提示' };
   const COLOR = { error: '#d9534f', warn: '#e0a03a', info: '#4a9eff' };
   const MAX_PER_RULE = 40;        // 单条规则最多输出条数，防刷屏
@@ -29995,6 +30153,17 @@ const RULE_DISAMBIGUATION = {
   let _ignored = new Set();
   try { const raw = localStorage.getItem(IGNORE_KEY); if (raw) _ignored = new Set(JSON.parse(raw)); } catch(_e) {}
   function issueKey(it){ return String((it && it.rule) || '') + '|' + String((it && it.title) || ''); }
+  function issueInstanceKey(it){
+    let loc = '';
+    if (it && it.ent){
+      const c = centerOf(it.ent);
+      const x = c && Number.isFinite(Number(c[0])) ? Number(c[0]).toFixed(2) : '';
+      const y = c && Number.isFinite(Number(c[1])) ? Number(c[1]).toFixed(2) : '';
+      loc = [it.ent.type || '', getG(it.ent, 8) || '0', x, y].join('@');
+    }
+    if (!loc) loc = 'detail@' + String((it && it.detail) || '').slice(0, 240);
+    return issueKey(it) + '|' + loc;
+  }
   function saveIgnored(){ try { localStorage.setItem(IGNORE_KEY, JSON.stringify(Array.from(_ignored))); } catch(_e) {} }
   function clearIgnored(){ _ignored.clear(); saveIgnored(); }
 
@@ -30065,8 +30234,10 @@ const RULE_DISAMBIGUATION = {
       it._seq = ++seq;  // 稳定排序辅助
 
       // issueId：基于 rule + title + ent 哈希（短 hash，可溯源）
-      const key = issueKey(it) || (it.rule + '::' + it.title);
+      const key = issueInstanceKey(it) || (it.rule + '::' + it.title);
+      const legacyKey = issueKey(it) || (it.rule + '::' + it.title);
       it.issueId = it.issueId || ('I-' + Math.abs(hashStr(key)).toString(36).slice(0, 8));
+      it.legacyIssueId = 'I-' + Math.abs(hashStr(legacyKey)).toString(36).slice(0, 8);
 
       // 从 RULE_META 查元数据（四级匹配策略，显式优先于模糊）
       const rawRule = String(it.rule || '');
@@ -30135,11 +30306,19 @@ const RULE_DISAMBIGUATION = {
         const _disps = it.__dispsCache || (function(){
           try { return JSON.parse(localStorage.getItem(dispKey) || '{}'); } catch(_e) { return {}; }
         })();
-        const dispEntry = _disps[it.issueId];
+        const dispEntry = _disps[it.issueId] || _disps[it.legacyIssueId];
         if (dispEntry){
-          it.disposition = dispEntry.status || 'open';
-          if (dispEntry.reason) it.dispositionReason = dispEntry.reason;
-          if (dispEntry.note) it.dispositionNote = dispEntry.note;
+          const stored = dispEntry.status || 'open';
+          if (['fixed','pending-verification','verified','closed'].includes(stored)){
+            it.reopened = true;
+            it.disposition = 'open';
+            it.dispositionReason = '重新检出';
+            it.dispositionNote = '上一审查版本标记为已处理，但本次审查仍命中';
+          } else {
+            it.disposition = stored;
+            if (dispEntry.reason) it.dispositionReason = dispEntry.reason;
+            if (dispEntry.note) it.dispositionNote = dispEntry.note;
+          }
         }
       } catch(_e) {}
       it.disposition = it.disposition || 'open';
@@ -34552,7 +34731,38 @@ const RULE_DISAMBIGUATION = {
   let _issues = [];
   let _geoStat = null;
   let _hasRun = false;
+  let _lastReviewSession = null;
   let activeLayout = null;
+  function recordReviewSession(issues){
+    if (!window.CADReviewSession) return null;
+    const c3d = window.CAD3D && window.CAD3D.isActive && window.CAD3D.isActive();
+    const content = {
+      entityCount: c3d ? (window.CAD3D.getMeshSrcs ? (window.CAD3D.getMeshSrcs() || []).length : 0) : ((state.model && state.model.entities) ? state.model.entities.length : 0),
+      bounds: state.bounds || null,
+      layers: state.model ? Object.keys(state.model.layers || {}) : [],
+    };
+    const safeIssues = (issues || []).map(it => {
+      let position = null;
+      if (it.ent){
+        const c = centerOf(it.ent);
+        if (c && Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1]))) position = { x: Number(c[0]), y: Number(c[1]) };
+      }
+      return Object.assign({}, it, { position });
+    });
+    try{
+      return window.CADReviewSession.recordRun({
+        fileName: state.fileName || '未命名',
+        issues: safeIssues,
+        processes: selectedProcesses.slice(),
+        processSummary: processSummary(),
+        rulesVersion: MODULE_VERSION,
+        layoutSummary: activeLayout && activeLayout.summary ? activeLayout.summary() : null,
+        structuredFields: _structured || {},
+        techReqSections: _techReq || {},
+        content,
+      });
+    }catch(e){ console.warn('[CADReview] 审查会话保存失败:', e.message); return null; }
+  }
   function viewIdOf(e){ return activeLayout && e ? activeLayout.viewOf(e) : null; }
   function sameViewOrLayer(a,b){
     if (a === b) return true;
@@ -34573,12 +34783,17 @@ const RULE_DISAMBIGUATION = {
       'z-index:10001;display:flex;flex-direction:column;transform:translateX(0);transition:transform .2s ease;}',
       '#rvSidebar.hidden{transform:translateX(100%);pointer-events:none}',
       '#rvSidebar.collapsed{height:42px;bottom:auto}',
-      '#rvSidebar.collapsed #rvTabs,#rvSidebar.collapsed #rvPaneRules,#rvSidebar.collapsed #rvPaneFields,#rvSidebar.collapsed #rvPaneAI{display:none}',
+      '#rvSidebar.collapsed #rvTabs,#rvSidebar.collapsed #rvSessionBar,#rvSidebar.collapsed #rvPaneRules,#rvSidebar.collapsed #rvPaneFields,#rvSidebar.collapsed #rvPaneAI{display:none}',
       '#rvSidebar.collapsed .rvTools,#rvSidebar.collapsed #rvList{display:none}',
       '#rvHead{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid rgba(128,128,128,.18);' +
       'font-size:12.5px;font-weight:600;flex:0 0 auto;cursor:pointer;user-select:none}',
       '#rvHead .rvSub{opacity:.55;font-weight:400;margin-left:auto;font-size:11.5px}',
       '#rvTabs{display:flex;gap:0;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.06);flex:0 0 auto}',
+      '#rvSessionBar{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(74,158,255,.06);font-size:10.5px;line-height:1.4;flex:0 0 auto}' +
+      '#rvSessionMeta{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}' +
+      '#rvSessionInfo{color:var(--txt,#e6e9ef);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '#rvCompareInfo{opacity:.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '#rvSessionExport{flex:none;background:transparent;border:1px solid rgba(128,128,128,.35);border-radius:4px;color:inherit;padding:3px 7px;cursor:pointer;font-size:10.5px}',
       '#rvCategoryBar{display:flex;gap:5px;padding:7px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.04);flex:0 0 auto}' +
       '.rvCatBtn{flex:1;background:transparent;border:1px solid rgba(128,128,128,.3);border-radius:5px;color:inherit;padding:4px 6px;font-size:11px;cursor:pointer;opacity:.72}' +
       '.rvCatBtn.active{opacity:1;background:rgba(74,158,255,.14);border-color:rgba(74,158,255,.55);color:#8dc4ff}' +
@@ -34915,14 +35130,14 @@ const RULE_DISAMBIGUATION = {
     for (const i of issues) cnt[i.level] = (cnt[i.level] || 0) + 1;
     let rows = '';
     const catCounts = { design: 0, manufacturing: 0 };
-    let dispCounts = { open: 0, fixed: 0, verified: 0, ignored: 0 };
+    let dispCounts = { open: 0, accepted: 0, fixed: 0, 'pending-verification': 0, verified: 0, closed: 0, ignored: 0, 'wont-fix': 0 };
     for (const i of issues){
       catCounts[reviewCategory(i)]++;
       const d = i.disposition || 'open';
       if (dispCounts[d] != null) dispCounts[d]++; else dispCounts.open++;
     }
-    const DISP_LABEL = { open: '待处理', fixed: '已修复', verified: '已复核', ignored: '误报' };
-    const DISP_COLOR = { open: '#e0a03a', fixed: '#30a46c', verified: '#1898ff', ignored: '#8b949c' };
+    const DISP_LABEL = { open: '待处理', accepted: '已接受', fixed: '已修复', 'pending-verification': '待复核', verified: '已复核', closed: '已关闭', ignored: '误报', 'wont-fix': '不处理' };
+    const DISP_COLOR = { open: '#e0a03a', accepted: '#5d8ef7', fixed: '#30a46c', 'pending-verification': '#f5a524', verified: '#1898ff', closed: '#3ddc84', ignored: '#8b949c', 'wont-fix': '#b07cc6' };
     for (const cat of ['design', 'manufacturing']){
       const catIssues = issues.filter(i => reviewCategory(i) === cat);
       if (!catIssues.length) continue;
@@ -34967,7 +35182,7 @@ const RULE_DISAMBIGUATION = {
       '.badge{padding:4px 12px;border-radius:4px;font-size:12.5px;color:#fff}' +
       '.badge.error{background:#d9534f}.badge.warn{background:#e0a03a}.badge.info{background:#4a9eff}' +
       '.badge.cat-design{background:#2f6fb0}.badge.cat-mfg{background:#a66b16}' +
-      '.badge.disp-open{background:#e0a03a}.badge.disp-fixed{background:#30a46c}' +
+      '.badge.disp-open{background:#e0a03a}.badge.disp-accepted{background:#5d8ef7}.badge.disp-fixed{background:#30a46c}.badge.disp-pending{background:#f5a524}.badge.disp-closed{background:#3ddc84}.badge.disp-wont{background:#b07cc6}' +
       '.badge.disp-verified{background:#1898ff}.badge.disp-ignored{background:#8b949c}' +
       'h2.catHeader{font-size:17px;margin:30px 0 8px;padding:8px 12px;border-radius:6px;border:none}' +
       'h2.catHeader.design{background:#eaf3fc;color:#235d94}' +
@@ -35047,7 +35262,7 @@ const RULE_DISAMBIGUATION = {
 
   // buildMD：Markdown 整改清单（可导入 GitHub Issue / 飞书文档）
   function buildMD(issues){
-    const DISP_LABEL = { open: '待处理', fixed: '已修复', verified: '已复核', ignored: '误报' };
+    const DISP_LABEL = { open: '待处理', accepted: '已接受', fixed: '已修复', 'pending-verification': '待复核', verified: '已复核', closed: '已关闭', ignored: '误报', 'wont-fix': '不处理' };
     const lines = [];
     lines.push('# ' + escapeMd(baseName()) + ' · 机械图纸审图整改清单');
     lines.push('');
@@ -35121,6 +35336,13 @@ const RULE_DISAMBIGUATION = {
     return csv;
   }
 
+  function exportSessionJSON(){
+    if (!window.CADReviewSession){ alert('审查会话模块未加载'); return; }
+    const s = window.CADReviewSession.getCurrent();
+    if (!s){ alert('当前没有可导出的审查会话'); return; }
+    download(baseName() + '_审查会话_' + stamp(new Date()) + '.json', JSON.stringify(s, null, 2), 'application/json;charset=utf-8');
+  }
+
   function exportMD(){
     const md = buildMD(_issues);
     download(baseName() + '_整改清单_' + stamp(new Date()) + '.md', md, 'text/markdown;charset=utf-8');
@@ -35137,7 +35359,7 @@ const RULE_DISAMBIGUATION = {
     { id: 'exempt',   label: '企业规范豁免', hint: '企业/项目标准明确豁免该规则' },
     { id: 'other',    label: '其他',       hint: '请在备注里说明原因' },
   ];
-  const DISP_LABEL = { open: '待处理', fixed: '已修复', verified: '已复核', ignored: '误报' };
+  const DISP_LABEL = { open: '待处理', accepted: '已接受', fixed: '已修复', 'pending-verification': '待复核', verified: '已复核', closed: '已关闭', ignored: '误报', 'wont-fix': '不处理' };
 
   function loadDispositions(){
     try { return JSON.parse(localStorage.getItem(DISP_KEY) || '{}'); } catch(_e) { return {}; }
@@ -35149,6 +35371,9 @@ const RULE_DISAMBIGUATION = {
     const disps = loadDispositions();
     disps[issueId] = { status: status || 'open', reason: reason || '', note: note || '', at: new Date().toISOString() };
     saveDispositions(disps);
+    if (window.CADReviewSession && window.CADReviewSession.updateIssue){
+      try { window.CADReviewSession.updateIssue(issueId, { disposition: status || 'open', dispositionReason: reason || '', dispositionNote: note || '' }); } catch(_e) {}
+    }
     // 黄金案例库：误报单独存一份（供后续规则调优参考）
     if (status === 'ignored' && reason){
       pushFeedback({ issueId, status, reason, note, at: disps[issueId].at });
@@ -35258,6 +35483,10 @@ const RULE_DISAMBIGUATION = {
         '<button class="rvTab active" data-tab="rules">硬规则 <b id="rvTabCnt">0</b></button>' +
         '<button class="rvTab" data-tab="fields">📋 字段 <b id="rvFieldCnt">0</b></button>' +
         '<button class="rvTab" data-tab="ai">✨ AI 审图</button>' +
+      '</div>' +
+      '<div id="rvSessionBar">' +
+        '<div id="rvSessionMeta"><span id="rvSessionInfo">本次审查会话尚未保存</span><span id="rvCompareInfo"></span></div>' +
+        '<button id="rvSessionExport" type="button" title="导出当前审查会话 JSON">导出会话</button>' +
       '</div>' +
       '<div id="rvPaneRules">' +
         '<div id="rvCategoryBar">' +
@@ -35528,6 +35757,29 @@ const RULE_DISAMBIGUATION = {
     if (sb) sb.classList.add('hidden');
   }
 
+  function renderSessionBar(){
+    const sb = document.getElementById('rvSidebar');
+    if (!sb) return;
+    const info = sb.querySelector('#rvSessionInfo');
+    const cmp = sb.querySelector('#rvCompareInfo');
+    const btn = sb.querySelector('#rvSessionExport');
+    const s = (window.CADReviewSession && window.CADReviewSession.getCurrent && window.CADReviewSession.getCurrent()) || _lastReviewSession;
+    if (!info || !cmp || !btn) return;
+    if (!s){
+      info.textContent = '本次审查会话尚未保存';
+      cmp.textContent = window.CADReviewSession ? '' : '会话模块未加载';
+      btn.disabled = true;
+      return;
+    }
+    btn.disabled = false;
+    const hist = window.CADReviewSession.list ? window.CADReviewSession.list(s.drawingId) : [];
+    info.textContent = '会话 ' + String(s.id).slice(-10) + ' · 第 ' + hist.length + ' 次审查 · 待处理 ' + s.summary.open + ' / 已修复 ' + s.summary.fixed + ' / 已关闭 ' + s.summary.closed;
+    const c = s.comparison || {};
+    cmp.textContent = c.previousSessionId
+      ? ('对比上一版：新增 ' + (c.added || []).length + ' · 已修复 ' + (c.fixed || []).length + ' · 持续 ' + (c.persistent || []).length + ' · 重新检出 ' + (c.reopened || []).length)
+      : '首次审查，已建立版本基线';
+  }
+
   function renderReport(issues){
     styleOnce();
     _issues = issues;
@@ -35589,10 +35841,10 @@ const RULE_DISAMBIGUATION = {
     // 列表
     const list = sb.querySelector('#rvList');
     const DISP_STYLE = {
-      open:     { text: '待处理', cls: 'dispOpen' },
-      fixed:    { text: '已修复', cls: 'dispFixed' },
-      verified: { text: '已复核', cls: 'dispVerified' },
-      ignored:  { text: '误报',   cls: 'dispIgnored' },
+      open: { text: '待处理', cls: 'dispOpen' }, accepted: { text: '已接受', cls: 'dispAccepted' },
+      fixed: { text: '已修复', cls: 'dispFixed' }, 'pending-verification': { text: '待复核', cls: 'dispPending' },
+      verified: { text: '已复核', cls: 'dispVerified' }, closed: { text: '已关闭', cls: 'dispClosed' },
+      ignored: { text: '误报', cls: 'dispIgnored' }, 'wont-fix': { text: '不处理', cls: 'dispWont' },
     };
     list.innerHTML = issues.length
       ? issues.map((it, i) => {
@@ -35616,9 +35868,13 @@ const RULE_DISAMBIGUATION = {
               '<div class="rvItemBar">' +
                 '<select class="rvDispSel" data-disp="' + curDisp + '">' +
                 '<option value="open"' + (curDisp==='open'?' selected':'') + '>待处理</option>' +
+                '<option value="accepted"' + (curDisp==='accepted'?' selected':'') + '>已接受</option>' +
                 '<option value="fixed"' + (curDisp==='fixed'?' selected':'') + '>已修复</option>' +
+                '<option value="pending-verification"' + (curDisp==='pending-verification'?' selected':'') + '>待复核</option>' +
                 '<option value="verified"' + (curDisp==='verified'?' selected':'') + '>已复核</option>' +
+                '<option value="closed"' + (curDisp==='closed'?' selected':'') + '>已关闭</option>' +
                 '<option value="ignored"' + (curDisp==='ignored'?' selected':'') + '>误报</option>' +
+                '<option value="wont-fix"' + (curDisp==='wont-fix'?' selected':'') + '>不处理</option>' +
                 '</select>' +
                 '<span class="rvConf" title="规则判定置信度">' + confStr.trim() + '</span>' +
                 '<button class="rvIgnore" data-ignore="' + i + '" title="忽略此类问题（需选择原因）">选原因忽略</button>' +
@@ -35664,6 +35920,7 @@ const RULE_DISAMBIGUATION = {
         const next = sel.value;
         setDisposition(it.issueId, next);
         it.disposition = next;
+        renderSessionBar();
         toast('已更新为 ' + DISP_LABEL[next]);
       });
     });
@@ -35686,6 +35943,8 @@ const RULE_DISAMBIGUATION = {
     if (bCsv) bCsv.onclick = (e) => { e.stopPropagation(); exportCSV(); };
     const bMd = sb.querySelector('#rvExpMd');
     if (bMd) bMd.onclick = (e) => { e.stopPropagation(); exportMD(); };
+    const bSession = sb.querySelector('#rvSessionExport');
+    if (bSession) bSession.onclick = (e) => { e.stopPropagation(); exportSessionJSON(); };
     const bMark = sb.querySelector('#rvMarkBtn');
     if (bMark) bMark.onclick = (e) => {
       e.stopPropagation();
@@ -35697,6 +35956,7 @@ const RULE_DISAMBIGUATION = {
     applySidebarFilter();
 
     // 阶段 3：渲染结构化字段 pane
+    renderSessionBar();
     renderStructuredFields(issues);
   }
 
@@ -35999,6 +36259,7 @@ const RULE_DISAMBIGUATION = {
         _techReq = window.CADStructured.extractTechReqSections(texts);
       } catch(e){ console.warn('[CADReview] 结构化抽取失败:', e.message); }
     }
+    _lastReviewSession = recordReviewSession(issues);
     renderReport(issues);
     _lastKey = '';          // 审查结果变化，下一帧强制重绘标记
     return issues;
@@ -36019,7 +36280,7 @@ const RULE_DISAMBIGUATION = {
   }
 
   window.CADReview = {
-    version: '0.19.0',
+    version: MODULE_VERSION,
     run,
     focusEnt,
     // 供测试/外部调用
