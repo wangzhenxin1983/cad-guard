@@ -93,7 +93,10 @@ const RULE_META = {
       "通用"
     ],
     "standards": [
-      "GB/T 714"
+      "GB/T 700",
+      "GB/T 699",
+      "GB/T 3190",
+      "JIS H 4000"
     ],
     "allowAIExplain": true,
     "allowAutoFix": false,

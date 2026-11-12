@@ -110,6 +110,17 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
     ], []).length;
     out.r6_ra = R.ruleRoughness([dim({})], [{ text: '粗糙度 Ra1.5', ent: null }]).length;
     out.r7_mat = R.ruleMaterial([{ text: '材料 45#', ent: null }]).length;
+    // R7 材料牌号：JIS 铝 A 前缀 / 形状后缀 / 非 T 状态（用户截图 A6061-T6 误报）
+    out.r7_jisAlu = R.ruleMaterial([{ text: '材料：A6061-T6', ent: null }]).length;
+    out.r7_jisAluSeries = [
+      '材料 A6061', '材料 A6061P-T6', '材料 A6061BD-T6', '材料 AA6061-T6',
+      '材料 A5052-H32', '材料 A7075-T651', '材料 A6063-T5', '材料 A1100-H14',
+      '材料 A2017-T4', '材料 6061-O', '材料 5052-H32',
+    ].filter(s => R.ruleMaterial([{ text: s, ent: null }])
+      .some(i => /未识别为已知材料牌号/.test(i.title || ''))).length;
+    out.r7_badGrade = R.ruleMaterial([{ text: '材料 2Crl3', ent: null }]).length;
+    out.r7_badGrade2 = R.ruleMaterial([{ text: '材料 40Gr', ent: null }]).length;
+    out.r7_jisBad = R.ruleMaterial([{ text: '材料 A9999-T6', ent: null }]).length;
     out.r5_datum = R.ruleDatumRefs({
       entities: [{ type: 'TOLERANCE', groups: [[1, '{\\Fgdt;j}%%v0.05%%v%%vA%%vA']] }],
       blocks: {},
@@ -555,6 +566,11 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
   chk('R3 公差缺失仍能检出', unit.r3_noTol === 1);
   chk('R6 非标粗糙度仍能检出', unit.r6_ra >= 1);
   chk('R7 非规范材料写法仍能检出', unit.r7_mat >= 1);
+  chk('R7 截图误报：JIS A6061-T6 不再告警', unit.r7_jisAlu === 0, JSON.stringify({ n: unit.r7_jisAlu }));
+  chk('R7 JIS 铝系列 / 非 T 状态 11 项全部识别', unit.r7_jisAluSeries === 0, JSON.stringify({ unrecognized: unit.r7_jisAluSeries }));
+  chk('R7 拼错牌号仍告警（防全放行）',
+      unit.r7_badGrade >= 1 && unit.r7_badGrade2 >= 1 && unit.r7_jisBad >= 1,
+      JSON.stringify({ l: unit.r7_badGrade, gr: unit.r7_badGrade2, a9999: unit.r7_jisBad }));
   chk('R5 基准重复仍能检出', unit.r5_datum >= 1);
   chk('R5 方框基准字母 B 被识别，分区字母 C-F 被排除',
       unit.r5_letters.includes('B') && !unit.r5_letters.includes('C') && unit.r5_zone,

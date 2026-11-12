@@ -12,7 +12,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; object-src 'none'; base-uri 'none'; worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:11434 http://127.0.0.1:11434">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
 <meta name="cad-viewer-version" content="1.8.0" data-page-node-id="v133version">
-<meta name="cad-viewer-build" content="2026-11-12T07:04:09.080Z" data-page-node-id="v130build">
+<meta name="cad-viewer-build" content="2026-11-12T07:55:33.372Z" data-page-node-id="v130build">
 <meta name="cad-viewer-deployment" content="split">
 <meta name="description" content="面向设计审图与制造工艺审查的一体化工具 —— 设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助">
 <title>机械图纸智能审查平台 V1.8.0</title>
@@ -7530,7 +7530,10 @@ const RULE_META = {
       "通用"
     ],
     "standards": [
-      "GB/T 714"
+      "GB/T 700",
+      "GB/T 699",
+      "GB/T 3190",
+      "JIS H 4000"
     ],
     "allowAIExplain": true,
     "allowAutoFix": false,
@@ -10004,7 +10007,9 @@ const RULE_DISAMBIGUATION = {
     { re: /^\d{0,2}Cr\d{1,2}(Ni\d{1,2})?(Ti)?(Mo\d{1,2})?$/i, name: 'GB 不锈钢' },
     { re: /^(HT|QT|RuT|KTH)\d{2,3}(-\d{2})?$/i,         name: 'GB 铸铁' },              // HT200 / QT400-18
     { re: /^ZG\d{2,3}-\d{3}$/i,                         name: 'GB 铸钢' },              // ZG230-450
-    { re: /^(6061|6063|6082|7075|2024|5052|5083|2017|3003|1100)(-T\d{1,4})?$/i, name: '铝合金' },
+    // 铝合金：GB/AA 四位数字牌号 + JIS「A」前缀；状态代号覆盖 T/H/O/F/W（原仅 -T）
+    { re: /^(?:AA)?(6061|6063|6082|7075|2024|5052|5083|2017|3003|1100)(?:P|BD|BE|S|T|W|F|H|PC|EX)?(?:-(?:T|H|O|F|W)\d{0,4}[A-Z]{0,2})?$/i, name: '铝合金 / AA 铝' },
+    { re: /^A(6061|6063|6082|7075|2024|5052|5083|2017|3003|1100)(?:P|BD|BE|S|T|W|F|H|PC|EX)?(?:-(?:T|H|O|F|W)\d{0,4}[A-Z]{0,2})?$/i, name: 'JIS 铝合金' },
     { re: /^ZL\d{3}$/i,                                 name: '铸造铝合金' },
     { re: /^H\d{2}$/i,                                  name: '黄铜' },              // H62
     { re: /^ZCu[A-Za-z0-9]+$/i,                         name: '铸造铜合金' },
