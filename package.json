@@ -1,6 +1,6 @@
 {
   "name": "cad-viewer-desktop",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "description": "机械图纸智能审查平台——面向图纸规范性审查与可加工性审查的一体化工具",
   "scripts": {

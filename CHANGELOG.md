@@ -1,6 +1,8 @@
 # 变更记录
 
-## 未发布 - 可加工性审查 MVP（第二阶段，2026-11-13）
+## 1.9.0 - 2026-11-13（已发布 · WorkBuddy split 生产）
+
+### 第二阶段：可加工性审查 MVP
 
 - 新增三个独立模块：`review/manufacturing-context.js`、`review/difficulty-model.js`、`review/economics-model.js`（均挂入 `modules.cjs`，须早于 `rule-engine.js`）
 - 制造上下文向导：加工方式 / 材料及牌号 / 批量必填，另含毛坯形式、板厚规格、公差等级、表面粗糙度、表面处理、热处理、企业能力配置、4 项可选费率；**工艺绝不自动猜测**，未知字段与非法枚举一律清洗
@@ -11,10 +13,10 @@
 - 会话升级 `VERSION 2.1.0` / `schemaVersion 3`：保存 `manufacturingContext` / `difficulty` / `economics`；旧 v1/v2 会话懒迁移补 `null`，**不改写历史 localStorage**
 - 报告新增「可加工性评估」段（合并报告不混入）、CSV 新增「模块」列、侧栏新增评估面板与「导出评估」JSON（含完整输入快照）
 - 审查引擎 `MODULE_VERSION 0.21.0`；新增回归 `test_mfg_assessment.cjs`（`npm run test:mfg`），并入 `test:full`
-- **仅本地迭代，未发布**；线上仍为 V1.8.0（R6 修复版）
+- **发布**：WorkBuddy split 生产包，tag `v1.9.0`；线上由 V1.8.0（R6 修复版）升级，域名与分享码不变
 - 本阶段不做：工艺专项权重（CNC / 钣金 / 激光 / 3D 打印 / 模具）、企业费率金额化、多工艺方案比较、批量敏感性分析、AI 解释与历史项目对比（属第三～四阶段）
 
-## 未发布 - 审查中心模块拆分（第一阶段，2026-11-13）
+### 第一阶段：审查中心模块拆分（随 1.9.0 一并发布）
 
 - 将混合审查拆为两个独立模块：**图纸规范性审查**（`drawing-standard`）与**可加工性审查**（`manufacturability`）；停止使用「设计审图」名称
 - 新增 `reviewModule` 作为唯一模块标识，由既有 `category` 派生（design→drawing-standard / manufacturing→manufacturability）；**70 条规则归属不变**，历史报告口径保持可比
@@ -27,7 +29,9 @@
 - **本阶段不做**：制造上下文向导、工艺必选门禁、D1～D5 难度模型、经济性分析、规则重新归类（属第二～四阶段）
 - 已知限制：未选择加工工艺时，工艺专项规则仍按既有 `filterIssuesByProcess` 过滤，可加工性审查可能得到空结果；制造上下文引导将在第二阶段补齐
 
-## 未发布 - WorkBuddy split 生产回归与可选公开分包
+## 1.8.0 后续维护（2026-11-12 ~ 11-13，已随重发布上线）
+
+### WorkBuddy split 生产回归与可选公开分包
 
 - 在线构建切换为 `public-split`，3D/PDF runtime 不再读取或传播 `sharecode`
 - 公开包移除 WorkBuddy SDK 和 publishable key，公开 AI 强制 BYOK / 本地 Ollama

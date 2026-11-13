@@ -1,6 +1,6 @@
 {
   "name": "CADViewer-WorkBuddy分包版",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "deploymentMode": "split",
   "onlineAssetStrategy": "multi-file",
   "shareCodeAssetSupport": true,
@@ -14,14 +14,14 @@
     "riskAccepted": true,
     "reviewDate": "2026-11-12"
   },
-  "buildTime": "2026-11-13T04:27:50.358Z",
-  "builtAt": "2026-11-13T04:27:50.358Z",
-  "gitCommit": "b9b2e2422deb93e5bda1f60b54d5a52f0795b4d6",
+  "buildTime": "2026-11-13T04:39:21.448Z",
+  "builtAt": "2026-11-13T04:39:21.448Z",
+  "gitCommit": "461b4ae323e542957d0fd73e975d773eb47251c7",
   "gitTag": null,
   "gitDirty": true,
   "lazy3D": true,
   "lazyPDF": true,
-  "sha256": "c8a8a4bc8fd6b419ea5267462f66f8370693aa7efbae65c29d93d7eec7275e3a",
+  "sha256": "913140c1ac1b67a38122f2567d7a7d83e5af03013d2df1a3c44f3a7db1512d12",
   "totalSize": 14867346,
   "htmlSize": 3062127,
   "runtime": {
