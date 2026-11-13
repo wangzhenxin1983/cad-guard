@@ -14,6 +14,7 @@ V1.8.0
 - 审查会话：保存审图版本、Issue 状态和整改历史，支持新增/已修复/持续存在/重新检出差异
 - 审图：70 条本地硬规则，显式选择钣金、激光、CNC、3D 打印或模具工艺后执行对应规则。
 - 模块：图纸规范性审查与可加工性审查独立运行、独立评分、独立出报告（共用图纸解析与审查会话）；支持报告、CSV、Markdown、标记和误报管理。
+- 可加工性审查 MVP（本地未发布）：先在侧栏「配置制造上下文」确认加工方式 / 材料 / 批量，未确认时审查不可运行；确认后输出 D1～D5 难度等级、置信度、缺失信息、相对成本指数与成本驱动（**估算，不是报价，不输出金额**）。
 - AI：解释问题、设计/工艺风险汇总、整改清单、技术要求和标题栏解析。
 - 受控生成：2D 草图和 3D 基本体生成为 Beta，必须预览确认后插入。
 - WorkBuddy 在线版：当前使用 split 生产，入口 sharecode 会传播到 3D/PDF runtime。
@@ -27,6 +28,9 @@ V1.8.0
 - `CADViewer-3D/ai/model-gateway.js`：AI 工程助手与模型调用。
 - `CADViewer-3D/review/rule-engine.js`：70 条审图规则。
 - `CADViewer-3D/review/rule-registry.js`：规则元数据唯一运行时来源。
+- `CADViewer-3D/review/manufacturing-context.js`：制造上下文与工艺必选门禁。
+- `CADViewer-3D/review/difficulty-model.js`：D1～D5 确定性难度模型。
+- `CADViewer-3D/review/economics-model.js`：相对成本指数（估算）。
 - `CADViewer-3D/ai/title-block-extractor.js`：标题栏和技术要求结构化。
 - `CADViewer-3D/ai/knowledge-base.js`：本地知识库原型。
 - `CADViewer-3D/ai/process-capability.js`：工艺能力配置原型。

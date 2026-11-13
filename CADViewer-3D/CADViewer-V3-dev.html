@@ -238,6 +238,12 @@
 <script src="review/rule-registry.js"></script>
 <!-- STRUCTURED_EXTRACT：标题栏结构化抽取 + 技术要求分条 + 企业模板配置，必须在 review/rule-engine.js 前 -->
 <script src="ai/title-block-extractor.js"></script>
+<!-- 第二阶段：制造上下文（工艺必选门禁），必须在 review/rule-engine.js 前 -->
+<script src="review/manufacturing-context.js"></script>
+<!-- 第二阶段：加工难度 D1～D5 确定性模型，必须在 review/rule-engine.js 前 -->
+<script src="review/difficulty-model.js"></script>
+<!-- 第二阶段：相对成本指数（估算，非报价），必须在 review/rule-engine.js 前 -->
+<script src="review/economics-model.js"></script>
 <!-- 机械图纸硬规则审查：只读 model，纯本地 -->
 <script src="review/rule-engine.js"></script>
 <!-- PDF.js 主库（查看型 PDF 图纸）：在线版首次打开 PDF 时懒加载为 pdf-runtime；单文件版内联 -->

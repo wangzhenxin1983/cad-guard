@@ -40,6 +40,9 @@ const MODULES = [
   { src: 'review/review-session.js', note: '审查会话与整改状态持久化，必须在 rule-engine.js 前' },
   { src: 'review/rule-registry.js', note: 'RULE_META Registry：70 条规则元数据 + 中文规则名映射表，必须在 review/rule-engine.js 前' },
   { src: 'ai/title-block-extractor.js', note: 'STRUCTURED_EXTRACT：标题栏结构化抽取 + 技术要求分条 + 企业模板配置，必须在 review/rule-engine.js 前' },
+  { src: 'review/manufacturing-context.js', note: '第二阶段：制造上下文（工艺必选门禁），必须在 review/rule-engine.js 前' },
+  { src: 'review/difficulty-model.js', note: '第二阶段：加工难度 D1～D5 确定性模型，必须在 review/rule-engine.js 前' },
+  { src: 'review/economics-model.js', note: '第二阶段：相对成本指数（估算，非报价），必须在 review/rule-engine.js 前' },
   { src: 'review/rule-engine.js', note: '机械图纸硬规则审查：只读 model，纯本地' },
 
   { src: 'deps/pdfjs/pdf.min.js', lazyPDF: true, note: 'PDF.js 主库（查看型 PDF 图纸）：在线版首次打开 PDF 时懒加载为 pdf-runtime；单文件版内联' },

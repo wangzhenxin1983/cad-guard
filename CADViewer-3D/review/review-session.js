@@ -2,7 +2,7 @@
 // 纯本地、无网络；记录审查运行结果、Issue 状态和同一图纸的版本差异。
 (function(){
   if (window.CADReviewSession) return;
-  const VERSION = '2.0.0';   // v1 会话无 reviewModule，读取时懒迁移（不改写历史数据）
+  const VERSION = '2.1.0';   // v1 无 reviewModule、v2 无制造上下文/评估；读取时懒迁移（不改写历史数据）
   const MODULE_OF_CATEGORY = { design: 'drawing-standard', manufacturing: 'manufacturability' };
   const REVIEW_MODULES = ['drawing-standard', 'manufacturability', 'all'];
   const STORE_KEY = 'cad_review_sessions_v2';
@@ -29,6 +29,10 @@
   function migrateSession(s){
     if (!s || typeof s !== 'object') return s;
     if (!s.schemaVersion) s.schemaVersion = 1;
+    // 第二阶段新增：旧会话无制造上下文/难度/成本，读取时补 null，绝不写回 localStorage
+    if (!('manufacturingContext' in s)) s.manufacturingContext = null;
+    if (!('difficulty' in s)) s.difficulty = null;
+    if (!('economics' in s)) s.economics = null;
     if (!s.reviewModule){
       const cats = new Set((Array.isArray(s.issues) ? s.issues : []).map(it => it && it.category));
       cats.delete(undefined); cats.delete(null); cats.delete('');
@@ -99,6 +103,15 @@
       items: (tech.items || []).slice(0, 80).map(it => ({ no: clip(it.no, 20), content: clip(it.content || it.text, 500) })),
     };
   }
+  // 第二阶段：难度/成本结果整体入会话（含输入快照），超大时降级为截断标记，避免撑爆 localStorage
+  function safeAssessment(o){
+    if (!o || typeof o !== 'object') return null;
+    let s = '';
+    try { s = JSON.stringify(o); } catch(_e){ return null; }
+    if (!s) return null;
+    if (s.length > 60000) return { truncated: true, size: s.length, modelVersion: clip(o.modelVersion, 20) };
+    try { return JSON.parse(s); } catch(_e){ return null; }
+  }
   function summaryOf(issues){
     const summary = { total: issues.length, open: 0, accepted: 0, fixed: 0, pendingVerification: 0, verified: 0, closed: 0, ignored: 0, wontFix: 0, reopened: 0 };
     for (const it of issues){
@@ -139,7 +152,7 @@
     const createdAt = new Date().toISOString();
     const id = 'S-' + drawingId.slice(2,8) + '-' + Date.now().toString(36) + '-' + hash(Math.random()).slice(0,4);
     const session = {
-      id, version: VERSION, schemaVersion: 2, drawingId, drawingName,
+      id, version: VERSION, schemaVersion: 3, drawingId, drawingName,
       reviewModule: REVIEW_MODULES.includes(input.reviewModule) ? input.reviewModule : 'all',
       revisionLabel: clip(input.revisionLabel || drawingName, 160),
       contentFingerprint: contentFingerprintOf(input.content),
@@ -149,6 +162,9 @@
       layoutSummary: input.layoutSummary || null,
       structuredFields: sanitizeStructured(input.structuredFields),
       techReqSections: sanitizeTechReq(input.techReqSections),
+      manufacturingContext: safeAssessment(input.manufacturingContext),
+      difficulty: safeAssessment(input.difficulty),
+      economics: safeAssessment(input.economics),
       issues,
       summary: summaryOf(issues),
     };

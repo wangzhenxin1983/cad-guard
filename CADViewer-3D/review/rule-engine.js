@@ -9,7 +9,7 @@
   if (window.CADReview) return;   // 防重复注入
 
   // ---------- 常量 ----------
-  const MODULE_VERSION = '0.20.0';
+  const MODULE_VERSION = '0.21.0';
   const LEVEL = { error: '错误', warn: '警告', info: '提示' };
   const COLOR = { error: '#d9534f', warn: '#e0a03a', info: '#4a9eff' };
   const MAX_PER_RULE = 40;        // 单条规则最多输出条数，防刷屏
@@ -4624,8 +4624,9 @@
   let _lastReviewSession = null;
   let _lastReviewModule = 'all';   // 当前结果所属模块
   let _allIssuesCache = [];        // 模块分流前的全量结果（合并报告导出用）
+  let _lastAssessment = null;      // 第二阶段：制造上下文 + 难度 + 相对成本（仅可加工性审查）
   let activeLayout = null;
-  function recordReviewSession(issues, reviewModule){
+  function recordReviewSession(issues, reviewModule, assessment, activeProcesses){
     if (!window.CADReviewSession) return null;
     const c3d = window.CAD3D && window.CAD3D.isActive && window.CAD3D.isActive();
     const content = {
@@ -4646,9 +4647,12 @@
         fileName: state.fileName || '未命名',
         reviewModule: reviewModule || 'all',
         issues: safeIssues,
-        processes: selectedProcesses.slice(),
+        processes: (activeProcesses || selectedProcesses).slice(),
         processSummary: processSummary(),
         rulesVersion: MODULE_VERSION,
+        manufacturingContext: assessment ? assessment.context : null,
+        difficulty: assessment ? assessment.difficulty : null,
+        economics: assessment ? assessment.economics : null,
         layoutSummary: activeLayout && activeLayout.summary ? activeLayout.summary() : null,
         structuredFields: _structured || {},
         techReqSections: _techReq || {},
@@ -4693,6 +4697,30 @@
       '.rvModuleCard.on{border-color:rgba(74,158,255,.8);background:rgba(74,158,255,.12)}' +
       '.rvModuleCard b{display:block;font-size:12px;white-space:nowrap}' +
       '.rvModuleCard small{display:block;opacity:.65;font-size:10px;margin-top:3px}',
+      // ---------- 第二阶段：制造上下文向导 / 难度 / 相对成本 ----------
+      '#rvMfgBar{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(245,165,36,.05);font-size:10.5px;flex:0 0 auto}' +
+      '#rvMfgSummary{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.8}' +
+      '#rvMfgCfg,#rvCtxSave,#rvCtxCancel,#rvCtxReset{flex:none;background:transparent;border:1px solid rgba(128,128,128,.4);border-radius:4px;color:inherit;padding:3px 7px;cursor:pointer;font-size:10.5px}' +
+      '#rvCtxSave{border-color:rgba(74,158,255,.7);color:#8dc4ff}' +
+      '#rvMfgGate{display:none;margin:6px 10px;padding:6px 8px;border:1px solid rgba(224,160,58,.6);background:rgba(224,160,58,.12);color:#f0b74d;border-radius:5px;font-size:11px;line-height:1.5;flex:0 0 auto}' +
+      '#rvMfgForm{display:none;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.15);max-height:330px;overflow-y:auto;flex:0 0 auto}' +
+      '.rvCtxRow{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:11px}' +
+      '.rvCtxRow label{width:84px;flex:none;opacity:.75}' +
+      '.rvCtxRow input,.rvCtxRow select{flex:1;min-width:0;background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.35);border-radius:4px;color:inherit;padding:3px 5px;font-size:11px}' +
+      '.rvCtxReq{color:#f0b74d}' +
+      '#rvCtxHint{font-size:10px;opacity:.62;line-height:1.5;margin:4px 0 8px}' +
+      '.rvCtxBtns{display:flex;gap:6px;justify-content:flex-end}' +
+      '#rvAssessment{display:none;padding:9px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.04);flex:0 0 auto;max-height:300px;overflow-y:auto;font-size:11px}' +
+      '.rvAsmHead{display:flex;align-items:baseline;gap:8px;margin-bottom:6px;flex-wrap:wrap}' +
+      '.rvAsmLevel{font-size:17px;font-weight:700;color:#f5a524}' +
+      '.rvAsmScore{font-size:12px;opacity:.85}' +
+      '.rvAsmTag{font-size:10px;padding:1px 6px;border-radius:3px;border:1px solid rgba(128,128,128,.4)}' +
+      '.rvAsmSec{margin-top:8px;font-weight:600;opacity:.85}' +
+      '.rvAsmRow{display:flex;justify-content:space-between;gap:8px;padding:2px 0;opacity:.8}' +
+      '.rvAsmBar{height:5px;background:rgba(128,128,128,.2);border-radius:3px;overflow:hidden;margin:2px 0 5px}' +
+      '.rvAsmBar i{display:block;height:100%;background:#f5a524}' +
+      '.rvAsmNote{font-size:10px;opacity:.62;line-height:1.5;margin-top:6px}' +
+      '.rvAsmMiss{color:#f0b74d;font-size:10px;line-height:1.5;margin-top:5px}',
       '#rvCategoryBar{display:flex;gap:5px;padding:7px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.04);flex:0 0 auto}' +
       '.rvCatBtn{flex:1;background:transparent;border:1px solid rgba(128,128,128,.3);border-radius:5px;color:inherit;padding:4px 6px;font-size:11px;cursor:pointer;opacity:.72}' +
       '.rvCatBtn.active{opacity:1;background:rgba(74,158,255,.14);border-color:rgba(74,158,255,.55);color:#8dc4ff}' +
@@ -5024,7 +5052,7 @@
     return [c[0].toFixed(2), c[1].toFixed(2)];
   }
 
-  function buildReportHTML(issues, img, moduleLabel){
+  function buildReportHTML(issues, img, moduleLabel, assessment){
     const cnt = { error: 0, warn: 0, info: 0 };
     for (const i of issues) cnt[i.level] = (cnt[i.level] || 0) + 1;
     let rows = '';
@@ -5124,10 +5152,11 @@
       '<span class="badge disp-fixed">已修复 ' + dispCounts.fixed + '</span>' +
       '<span class="badge disp-verified">已复核 ' + dispCounts.verified + '</span>' +
       '<span class="badge disp-ignored">误报 ' + dispCounts.ignored + '</span></div>' +
+      (assessment ? assessmentHTML(assessment) : '') +
       (img ? '<div class="shot"><img src="' + img + '" alt="图面"></div>' +
              '<div class="cap">图面快照（生成时的视图状态，仅供参考定位）</div>' : '') +
       (issues.length ? rows : '<div class="none">未发现规则问题。</div>') +
-      '<footer><b>本次工艺范围：' + escapeHtml(processSummary()) + '</b><br>共 70 条硬规则；每条问题含规则编号、标准依据、置信度、整改状态。' +
+      '<footer><b>本次工艺范围：' + escapeHtml(assessment ? assessment.summary : processSummary()) + '</b><br>共 70 条硬规则；每条问题含规则编号、标准依据、置信度、整改状态。' +
       (_geoStat ? '几何轮廓：拼出 ' + _geoStat.loops + ' 环，其中 ' + _geoStat.judged + ' 环可用于尖角判定。' : '') +
       '规则为形制判定，结果供人工复核参考，不替代正式审图。</footer>' +
       '</body></html>';
@@ -5137,7 +5166,7 @@
     return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
   }
   function buildCSV(issues){
-    const head = ['序号', 'IssueId', '规则号', '分类', '等级', '规则', '问题', '详情', '标准依据', '置信度', '整改状态', '误报原因', 'X', 'Y'];
+    const head = ['序号', 'IssueId', '规则号', '模块', '分类', '等级', '规则', '问题', '详情', '标准依据', '置信度', '整改状态', '误报原因', 'X', 'Y'];
     const lines = [head.map(csvCell).join(',')];
     issues.forEach((it, i) => {
       const [x, y] = entXY(it.ent);
@@ -5145,6 +5174,7 @@
         i + 1,
         it.issueId || '',
         it.ruleId || '',
+        reviewModuleOf(it),
         REVIEW_CATEGORY_LABELS[reviewCategory(it)],
         LEVEL[it.level],
         it.rule,
@@ -5225,7 +5255,7 @@
 
   function exportHTML(){
     if (!_issues.length && !confirm('当前没有发现问题，仍要导出报告吗？')) return null;
-    const html = buildReportHTML(_issues, snapshot(), REVIEW_MODULE_LABELS[_lastReviewModule]);
+    const html = buildReportHTML(_issues, snapshot(), REVIEW_MODULE_LABELS[_lastReviewModule], _lastAssessment);
     download(baseName() + '_审图报告_' + stamp(new Date()) + '.html', html, 'text/html;charset=utf-8');
     return html;
   }
@@ -5234,7 +5264,7 @@
   function exportMergedHTML(){
     const all = _allIssuesCache.length ? _allIssuesCache : _issues;
     if (!all.length && !confirm('当前没有发现问题，仍要导出报告吗？')) return null;
-    const html = buildReportHTML(all, snapshot(), '合并（图纸规范性审查 + 可加工性审查）');
+    const html = buildReportHTML(all, snapshot(), '合并（图纸规范性审查 + 可加工性审查）', null);
     download(baseName() + '_合并审查报告_' + stamp(new Date()) + '.html', html, 'text/html;charset=utf-8');
     return html;
   }
@@ -5378,6 +5408,15 @@
   function ensureSidebar(){
     let sb = document.getElementById('rvSidebar');
     if (sb) return sb;
+    // 第二阶段：制造上下文向导的下拉选项由独立模块提供，缺失时降级为空选项（不影响规范审查）
+    const M = window.CADManufacturingContext;
+    const oa = (s) => String(s == null ? '' : s).replace(/"/g, '&quot;');
+    const opts = (arr, key) => (arr || []).map(x => '<option value="' + oa(x.id) + '">' + escapeHtml(x[key] || x.label || x.id) + '</option>').join('');
+    const procOpts = opts(M ? M.PROCESSES : PROCESS_DEFS, 'label');
+    const batchOpts = opts(M ? M.BATCHES : [], 'label');
+    const blankOpts = opts(M ? M.BLANKS : [], 'label');
+    const tolOpts = (M ? M.TOL_GRADES : []).filter(Boolean).map(v => '<option value="' + oa(v) + '">' + v + '</option>').join('');
+    const capOpts = opts(M ? M.capabilityProfiles() : [], 'label');
     sb = document.createElement('aside');
     sb.id = 'rvSidebar';
     sb.className = 'hidden';
@@ -5405,6 +5444,30 @@
           '<b>⚙️ 可加工性审查</b><small>在指定工艺、材料、批量条件下评估制造难度与风险</small>' +
         '</button>' +
       '</div>' +
+      '<div id="rvMfgBar">' +
+        '<span id="rvMfgSummary">未确认制造上下文</span>' +
+        '<button type="button" id="rvMfgCfg" title="配置加工方式、材料与批量">⚙ 配置制造上下文</button>' +
+      '</div>' +
+      '<div id="rvMfgGate"></div>' +
+      '<div id="rvMfgForm">' +
+        '<div class="rvCtxRow"><label><span class="rvCtxReq">*</span> 加工方式</label><select id="rvCtxProcess"><option value="">— 请选择 —</option>' + procOpts + '</select></div>' +
+        '<div class="rvCtxRow"><label><span class="rvCtxReq">*</span> 材料及牌号</label><input id="rvCtxMaterial" type="text" maxlength="60" placeholder="如 A6061-T6 / 45 钢 / Q235"></div>' +
+        '<div class="rvCtxRow"><label><span class="rvCtxReq">*</span> 批量</label><select id="rvCtxBatch"><option value="">— 请选择 —</option>' + batchOpts + '</select></div>' +
+        '<div class="rvCtxRow"><label>毛坯形式</label><select id="rvCtxBlank">' + blankOpts + '</select></div>' +
+        '<div class="rvCtxRow"><label>板厚/规格</label><input id="rvCtxStock" type="text" maxlength="60" placeholder="如 t=3mm / Φ40 棒料"></div>' +
+        '<div class="rvCtxRow"><label>公差等级</label><select id="rvCtxTol"><option value="">未指定</option>' + tolOpts + '</select></div>' +
+        '<div class="rvCtxRow"><label>表面粗糙度</label><input id="rvCtxFinish" type="text" maxlength="60" placeholder="如 Ra1.6"></div>' +
+        '<div class="rvCtxRow"><label>表面处理</label><input id="rvCtxSurface" type="text" maxlength="60" placeholder="如 阳极氧化"></div>' +
+        '<div class="rvCtxRow"><label>热处理</label><input id="rvCtxHeat" type="text" maxlength="60" placeholder="如 T6 / 调质"></div>' +
+        '<div class="rvCtxRow"><label>企业能力</label><select id="rvCtxCap">' + capOpts + '</select></div>' +
+        '<div class="rvCtxRow"><label>材料单价</label><input id="rvCtxRateMaterial" type="number" min="0" step="0.01" placeholder="可选，仅用于报价准备度"></div>' +
+        '<div class="rvCtxRow"><label>工时费率</label><input id="rvCtxRateHour" type="number" min="0" step="0.01" placeholder="可选，仅用于报价准备度"></div>' +
+        '<div class="rvCtxRow"><label>装夹费</label><input id="rvCtxRateSetup" type="number" min="0" step="0.01" placeholder="可选，仅用于报价准备度"></div>' +
+        '<div class="rvCtxRow"><label>模具费</label><input id="rvCtxRateTooling" type="number" min="0" step="0.01" placeholder="可选，仅用于报价准备度"></div>' +
+        '<div id="rvCtxHint">带 <span class="rvCtxReq">*</span> 为必填；<b>加工方式绝不自动猜测</b>，未确认时可加工性审查不会运行、不产生工艺规则。可选费率仅影响报价准备度，本版本<b>不输出金额</b>，成本结果均为相对估算。</div>' +
+        '<div class="rvCtxBtns"><button type="button" id="rvCtxReset">清空</button><button type="button" id="rvCtxCancel">收起</button><button type="button" id="rvCtxSave">保存并审查</button></div>' +
+      '</div>' +
+      '<div id="rvAssessment"></div>' +
       '<div id="rvPaneRules">' +
         '<div id="rvCategoryBar">' +
           '<button class="rvCatBtn active" data-cat="all">全部 <b id="rvCatAll">0</b></button>' +
@@ -5477,12 +5540,37 @@
         '<button id="rvExpCsv" title="导出问题清单（Excel 可打开）">导出 CSV</button>' +
         '<button id="rvExpMd" title="导出 Markdown 整改清单（可导入 Issue Tracker）">导出 MD</button>' +
         '<button id="rvExpMerged" title="导出两个模块的合并报告（报告内按模块分区）">合并导出</button>' +
+        '<button id="rvExpAsm" title="导出制造上下文、难度与相对成本的完整 JSON（含输入快照）">导出评估</button>' +
       '</div>';
     document.body.appendChild(sb);
-    // 审查中心：两张模块卡片，各自独立运行
+    // 审查中心：两张模块卡片，各自独立运行；可加工性审查走制造上下文门禁
     sb.querySelectorAll('.rvModuleCard').forEach(card => {
-      card.addEventListener('click', () => run({ module: card.dataset.module }));
+      card.addEventListener('click', () => {
+        if (card.dataset.module === 'manufacturability') runManufacturing();
+        else run({ module: card.dataset.module });
+      });
     });
+    // 第二阶段：制造上下文向导（表单读写与渲染由模块级纯函数负责）
+    const form = sb.querySelector('#rvMfgForm');
+    sb.querySelector('#rvMfgCfg').addEventListener('click', () => {
+      const open = form.style.display !== 'block';
+      if (open) fillMfgForm();
+      form.style.display = open ? 'block' : 'none';
+    });
+    sb.querySelector('#rvCtxCancel').addEventListener('click', () => { form.style.display = 'none'; });
+    sb.querySelector('#rvCtxReset').addEventListener('click', () => {
+      if (window.CADManufacturingContext) window.CADManufacturingContext.reset();
+      fillMfgForm(); renderMfgBar(); hideMfgGate();
+    });
+    sb.querySelector('#rvCtxSave').addEventListener('click', () => {
+      if (!window.CADManufacturingContext) return;
+      window.CADManufacturingContext.save(readMfgForm());
+      form.style.display = 'none';
+      renderMfgBar();
+      runManufacturing();
+    });
+    fillMfgForm();
+    renderMfgBar();
     // Tab 切换
     sb.querySelectorAll('.rvTab').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -5869,6 +5957,8 @@
     if (bMd) bMd.onclick = (e) => { e.stopPropagation(); exportMD(); };
     const bMerged = sb.querySelector('#rvExpMerged');
     if (bMerged) bMerged.onclick = (e) => { e.stopPropagation(); exportMergedHTML(); };
+    const bAsm = sb.querySelector('#rvExpAsm');
+    if (bAsm) bAsm.onclick = (e) => { e.stopPropagation(); exportAssessmentJSON(); };
     const bSession = sb.querySelector('#rvSessionExport');
     if (bSession) bSession.onclick = (e) => { e.stopPropagation(); exportSessionJSON(); };
     const bMark = sb.querySelector('#rvMarkBtn');
@@ -6064,10 +6154,242 @@
     return conflicts;
   }
 
+  // ==================== 第二阶段：制造上下文 / 难度模型 / 相对成本 ====================
+  // 铁则：工艺必选门禁在 UI 与 run 入口双重生效；未确认时不产生任何工艺规则/评分/成本结论。
+  const rvEl = (id) => document.getElementById(id);
+  const mfgMod = () => window.CADManufacturingContext || null;
+  const diffMod = () => window.CADReviewDifficulty || null;
+  const econMod = () => window.CADReviewEconomics || null;
+
+  function fillMfgForm(){
+    const C = mfgMod(); if (!C) return;
+    const c = C.load();
+    const set = (id, v) => { const e = rvEl(id); if (e) e.value = (v == null ? '' : v); };
+    set('rvCtxProcess', c.process);
+    set('rvCtxMaterial', c.material);
+    set('rvCtxBatch', c.batchSize);
+    set('rvCtxBlank', c.blankForm);
+    set('rvCtxStock', c.stockSpec);
+    set('rvCtxTol', c.toleranceGrade);
+    set('rvCtxFinish', c.surfaceFinish);
+    set('rvCtxSurface', c.surfaceTreatment);
+    set('rvCtxHeat', c.heatTreatment);
+    set('rvCtxCap', c.capabilityProfileId);
+    const r = c.costParams || {};
+    set('rvCtxRateMaterial', r.materialUnitPrice);
+    set('rvCtxRateHour', r.hourlyRate);
+    set('rvCtxRateSetup', r.setupFee);
+    set('rvCtxRateTooling', r.toolingFee);
+  }
+  function readMfgForm(){
+    const val = (id) => { const e = rvEl(id); return e ? String(e.value || '') : ''; };
+    const numOrNull = (id) => { const s = val(id).trim(); return s === '' ? null : Number(s); };
+    return {
+      process: val('rvCtxProcess'), material: val('rvCtxMaterial'), batchSize: val('rvCtxBatch'),
+      blankForm: val('rvCtxBlank'), stockSpec: val('rvCtxStock'), toleranceGrade: val('rvCtxTol'),
+      surfaceFinish: val('rvCtxFinish'), surfaceTreatment: val('rvCtxSurface'), heatTreatment: val('rvCtxHeat'),
+      capabilityProfileId: val('rvCtxCap'),
+      costParams: {
+        materialUnitPrice: numOrNull('rvCtxRateMaterial'), hourlyRate: numOrNull('rvCtxRateHour'),
+        setupFee: numOrNull('rvCtxRateSetup'), toolingFee: numOrNull('rvCtxRateTooling'),
+      },
+    };
+  }
+  function renderMfgBar(){
+    const e = rvEl('rvMfgSummary'); if (!e) return;
+    const C = mfgMod();
+    const ctx = C ? C.load() : null;
+    e.textContent = C ? C.summary(ctx) : '制造上下文模块未加载';
+    e.style.color = (C && C.validate(ctx).valid) ? '' : '#f0b74d';
+  }
+  function showMfgGate(msg, openForm){
+    const g = rvEl('rvMfgGate');
+    if (g){ g.textContent = msg || '请先确认加工方式'; g.style.display = 'block'; }
+    if (openForm){ const f = rvEl('rvMfgForm'); if (f){ f.style.display = 'block'; fillMfgForm(); } }
+  }
+  function hideMfgGate(){
+    const g = rvEl('rvMfgGate'); if (g) g.style.display = 'none';
+    // 确认上下文并成功进入审查后收起向导，避免一直占据侧栏空间
+    const f = rvEl('rvMfgForm'); if (f && f.style.display === 'block') f.style.display = 'none';
+  }
+
+  // 可加工性审查唯一 UI 入口：未确认上下文时只提示，不运行规则、不评分、不写会话
+  function runManufacturing(){
+    const C = mfgMod();
+    const ctx = C ? C.load() : null;
+    const v = C ? C.validate(ctx) : { valid: false, message: '请先确认加工方式（制造上下文模块未加载）' };
+    if (!v.valid){
+      _lastAssessment = null;
+      showMfgGate(v.message, true);
+      renderAssessment();
+      return null;
+    }
+    hideMfgGate();
+    return run({ module: 'manufacturability', mfgContext: ctx });
+  }
+
+  // 图纸证据：只读 state.model / 规则结果 / 已抽取文本，全部为可序列化的确定值
+  function collectMfgEvidence(texts, issues, dims){
+    const model = state.model || {};
+    const ents = model.entities || [];
+    const ev = {
+      entityCount: ents.length, dimCount: (dims || []).length, textCount: (texts || []).length,
+      holeCount: 0, loopCount: _geoStat ? (Number(_geoStat.loops) || 0) : 0,
+      layerCount: Object.keys(model.layers || {}).length,
+      toleranceMentions: 0, geoTagCount: 0, datumCount: 0, tightTolHits: 0,
+      minRa: null, itGrade: null, materialHint: '', surfaceHint: '', heatHint: '',
+      riskHits: { deepHole: 0, thinWall: 0, sharpCorner: 0, undercut: 0, smallHole: 0, overhang: 0 },
+      issueCount: (issues || []).length, mfgIssueCount: 0,
+    };
+    const RISK_WORDS = [
+      ['deepHole', /深孔|深腔/], ['thinWall', /薄壁/], ['sharpCorner', /尖角|清角|圆角/],
+      ['undercut', /倒扣|拔模/], ['smallHole', /小孔|最小孔/], ['overhang', /悬垂|支撑/],
+    ];
+    for (const it of (issues || [])){
+      const s = String((it && it.rule) || '') + ' ' + String((it && it.title) || '');
+      if (reviewCategory(it) === 'manufacturing') ev.mfgIssueCount++;
+      for (const [k, re] of RISK_WORDS) if (re.test(s)) ev.riskHits[k]++;
+      if (/IT[5-6]|高精度|精密|紧公差/.test(s)) ev.tightTolHits++;
+    }
+    for (const t of (texts || [])){
+      const s = String((t && t.text) || '');
+      if (!s) continue;
+      if (/孔|H\d|Ø|%%c|φ/i.test(s) && /[0-9]/.test(s)) ev.holeCount++;
+      if (/±|公差|IT\d{1,2}|[Hh]\d{1,2}\//.test(s)) ev.toleranceMentions++;
+      if (/[⌖∥⊥◎⌯∠⏥]|形位|同轴|垂直度|平面度/.test(s)) ev.geoTagCount++;
+      if (/基准|DATUM|[A-Z]-?DATUM/i.test(s)) ev.datumCount++;
+      const ra = /Ra\s*([0-9]+(?:\.[0-9]+)?)/i.exec(s);
+      if (ra){ const v = Number(ra[1]); if (Number.isFinite(v) && (ev.minRa == null || v < ev.minRa)) ev.minRa = v; }
+      const it = /IT([0-9]{1,2})/i.exec(s);
+      if (it){ const v = Number(it[1]); if (Number.isFinite(v) && (ev.itGrade == null || v < ev.itGrade)) ev.itGrade = v; }
+      if (!ev.materialHint && /材料|材质|MATERIAL/i.test(s)) ev.materialHint = s.slice(0, 60);
+      if (!ev.surfaceHint && /表面处理|镀|氧化|喷涂|粗糙度/.test(s)) ev.surfaceHint = s.slice(0, 60);
+      if (!ev.heatHint && /热处理|调质|淬火|退火|时效|T6/.test(s)) ev.heatHint = s.slice(0, 60);
+    }
+    if (_structured && _structured.material && _structured.material[0] && _structured.material[0].value){
+      ev.materialHint = String(_structured.material[0].value).slice(0, 60);
+    }
+    return ev;
+  }
+
+  function assessManufacturing(ctx, texts, issues, dims){
+    const C = mfgMod(), D = diffMod(), E = econMod();
+    if (!C || !D || !E) return null;
+    const safeCtx = C.normalize(ctx);
+    const evidence = collectMfgEvidence(texts, issues, dims);
+    const difficulty = D.evaluate(safeCtx, evidence);
+    const economics = E.evaluate(safeCtx, difficulty, evidence);
+    return {
+      contextVersion: C.VERSION, context: C.snapshot(safeCtx), evidence,
+      difficulty, economics, processScope: [safeCtx.process], summary: C.summary(safeCtx),
+    };
+  }
+
+  function renderAssessment(){
+    const box = rvEl('rvAssessment'); if (!box) return;
+    const a = _lastAssessment;
+    if (!a){ box.style.display = 'none'; box.innerHTML = ''; return; }
+    const d = a.difficulty, e = a.economics;
+    box.style.display = 'block';
+    let h = '<div class="rvAsmHead">' +
+      '<span class="rvAsmLevel">' + (d.scorable ? d.level + ' · ' + escapeHtml(d.levelLabel) : '暂不可评分') + '</span>' +
+      (d.scorable ? '<span class="rvAsmScore">' + d.score + '/100</span>' : '') +
+      '<span class="rvAsmTag">置信度 ' + Math.round(d.confidence * 100) + '%</span>' +
+      (e.scorable ? '<span class="rvAsmTag">相对成本 ' + e.relativeIndex + '/100 · ' + escapeHtml(e.rangeLabel) + '</span>'
+                  : '<span class="rvAsmTag">成本暂不可评估</span>') +
+      '</div>';
+    h += '<div class="rvAsmSec">制造上下文</div><div class="rvAsmRow"><span>' + escapeHtml(a.summary) + '</span></div>';
+    if (!d.scorable) h += '<div class="rvAsmMiss">' + escapeHtml(d.reason) + '</div>';
+    h += '<div class="rvAsmSec">难度维度（权重 / 风险 / 证据）</div>';
+    for (const dim of d.dimensions){
+      h += '<div class="rvAsmRow"><span>' + escapeHtml(dim.label) + ' · ' + Math.round(dim.weight * 100) + '%</span>' +
+           '<span>' + (dim.hasData ? Math.round(dim.risk * 100) + '%' : '数据不完整') + '</span></div>';
+      if (dim.hasData){
+        h += '<div class="rvAsmBar"><i style="width:' + Math.round(dim.risk * 100) + '%"></i></div>' +
+             '<div class="rvAsmNote">' + escapeHtml(dim.evidence.join('；')) + '</div>';
+      }
+    }
+    if (d.missingInputs.length) h += '<div class="rvAsmMiss">缺失信息：' + escapeHtml(d.missingInputs.join('；')) + '</div>';
+    if (d.suggestions.length) h += '<div class="rvAsmNote">降低难度建议：' + escapeHtml(d.suggestions.join('；')) + '</div>';
+    if (e.scorable){
+      h += '<div class="rvAsmSec">相对成本指数（估算，非报价）</div>';
+      for (const b of e.breakdown) h += '<div class="rvAsmRow"><span>' + escapeHtml(b.label) + '</span><span>' + b.percent + '%</span></div>';
+      h += '<div class="rvAsmNote">主要驱动：' + escapeHtml(e.drivers.map(x => x.label + ' ' + x.percent + '%').join('、')) + '</div>';
+      h += '<div class="rvAsmNote">降本敏感项：' + escapeHtml(e.costReduction.join('；')) + '</div>';
+    }
+    h += '<div class="rvAsmNote">' + escapeHtml(e.disclaimer) + ' ' + escapeHtml(e.quoteReadiness) +
+         '（难度模型 v' + escapeHtml(d.modelVersion) + ' / 成本模型 v' + escapeHtml(e.modelVersion) + '）</div>';
+    if (e.missingInputs.length) h += '<div class="rvAsmMiss">未录入：' + escapeHtml(e.missingInputs.join('、')) + '（不影响相对指数，但不能报价）</div>';
+    box.innerHTML = h;
+  }
+
+  // 报告中的可加工性评估段落（buildReportHTML 的第 4 参，缺省时不出现）
+  function assessmentHTML(a){
+    if (!a) return '';
+    const d = a.difficulty, e = a.economics;
+    let h = '<h2 class="catHeader manufacturing">可加工性评估 · 难度与相对成本</h2>';
+    h += '<div class="meta">制造上下文：' + escapeHtml(a.summary) +
+         '　｜　难度模型 v' + escapeHtml(d.modelVersion) + '　｜　成本模型 v' + escapeHtml(e.modelVersion) +
+         '　｜　置信度 ' + Math.round(d.confidence * 100) + '%</div>';
+    if (!d.scorable){
+      h += '<div class="none">' + escapeHtml(d.reason) + '。成本结论同步暂停，缺失项不按低风险处理。</div>';
+      return h;
+    }
+    h += '<div class="sum"><span class="badge cat-mfg">难度 ' + escapeHtml(d.level + ' ' + d.levelLabel) + '</span>' +
+         '<span class="badge info">难度分 ' + d.score + '/100</span>' +
+         (e.scorable ? '<span class="badge warn">相对成本指数 ' + e.relativeIndex + '/100（' + escapeHtml(e.rangeLabel) + '）</span>' : '') +
+         '</div>';
+    h += '<h3>难度维度（权重 / 风险 / 证据）</h3><table><thead><tr><th>维度</th><th style="width:60px">权重</th>' +
+         '<th style="width:60px">风险</th><th>证据 / 缺失</th></tr></thead><tbody>';
+    for (const dim of d.dimensions){
+      h += '<tr><td>' + escapeHtml(dim.label) + '</td><td>' + Math.round(dim.weight * 100) + '%</td>' +
+           '<td>' + (dim.hasData ? Math.round(dim.risk * 100) + '%' : '—') + '</td><td>' +
+           escapeHtml(dim.hasData ? dim.evidence.join('；') : dim.missing) + '</td></tr>';
+    }
+    h += '</tbody></table>';
+    if (e.scorable){
+      h += '<h3>成本构成占比（相对指数，估算）</h3><table><thead><tr><th>构成</th><th style="width:70px">占比</th></tr></thead><tbody>';
+      for (const b of e.breakdown) h += '<tr><td>' + escapeHtml(b.label) + '</td><td>' + b.percent + '%</td></tr>';
+      h += '</tbody></table>';
+      h += '<h3>主要成本驱动与降本敏感项</h3><div class="d">驱动：' +
+           escapeHtml(e.drivers.map(x => x.label + ' ' + x.percent + '%').join('、')) + '</div>' +
+           '<div class="d">降本建议：' + escapeHtml(e.costReduction.join('；')) + '</div>';
+    }
+    h += '<div class="d"><b>' + escapeHtml(e.disclaimer) + '</b> ' + escapeHtml(e.quoteReadiness) +
+         '；输入参数快照已随审查会话保存（成本模型 v' + escapeHtml(e.modelVersion) + '）。</div>';
+    return h;
+  }
+
+  function exportAssessmentJSON(){
+    if (!_lastAssessment){ alert('请先运行可加工性审查'); return null; }
+    const txt = JSON.stringify(_lastAssessment, null, 2);
+    download(baseName() + '_可加工性评估_' + stamp(new Date()) + '.json', txt, 'application/json;charset=utf-8');
+    return txt;
+  }
+
   // ---------- 入口 ----------
   // 不传 module（或传 DOM 事件）时保持原有全量行为；传模块时只输出该模块结果。
   function run(options){
-    const mod = (options && typeof options === 'object' && REVIEW_MODULE_LABELS[options.module]) ? options.module : 'all';
+    const opts = (options && typeof options === 'object' && !(typeof Event !== 'undefined' && options instanceof Event)) ? options : {};
+    const mod = REVIEW_MODULE_LABELS[opts.module] ? opts.module : 'all';
+    // 第二阶段：工艺必选门禁（UI 与 run 入口双重生效）
+    let mfgContext = null;
+    let activeProcesses = selectedProcesses;
+    if (mod === 'manufacturability'){
+      const C = mfgMod();
+      const ctx = opts.mfgContext || (C ? C.load() : null);
+      const v = C ? C.validate(ctx) : { valid: false, message: '请先确认加工方式（制造上下文模块未加载）' };
+      if (!v.valid){
+        _lastAssessment = null;
+        if (!rvEl('rvMfgGate')) ensureSidebar();
+        showMfgGate(v.message, true);
+        renderAssessment();
+        return null;   // 不运行规则、不评分、不写会话
+      }
+      mfgContext = C.normalize(ctx);
+      activeProcesses = [mfgContext.process];   // 只执行用户确认工艺的规则，不自动猜测/扩范围
+      hideMfgGate();
+    }
     const is2D = state.model && state.model.entities && state.model.entities.length;
     const c3d = window.CAD3D;
     const is3D = !!(c3d && c3d.isActive && c3d.isActive());
@@ -6077,10 +6399,11 @@
     }
     let issues = [];
     let texts = [];
+    let dims = [];
     try{
       if (is2D){
         activeLayout = window.CADReviewLayout ? window.CADReviewLayout.build(state.model) : null;
-        const dims = collectDims(state.model);
+        dims = collectDims(state.model);
         texts = collectTexts(state.model);
         issues = [].concat(
           ruleDuplicateDims(dims),
@@ -6166,7 +6489,7 @@
           );
         }
       }
-      issues = filterIssuesByProcess(issues, selectedProcesses);
+      issues = filterIssuesByProcess(issues, activeProcesses);
       issues = issues.filter(it => !_ignored.has(issueKey(it)));
       // 统一补齐所有字段：category / ruleId / severity / confidence / disposition / issueId
       enrichIssues(issues);
@@ -6190,8 +6513,11 @@
       } catch(e){ console.warn('[CADReview] 结构化抽取失败:', e.message); }
     }
     _lastReviewModule = mod;
-    _lastReviewSession = recordReviewSession(issues, mod);
+    _lastAssessment = (mod === 'manufacturability' && mfgContext)
+      ? assessManufacturing(mfgContext, texts, issues, dims) : null;
+    _lastReviewSession = recordReviewSession(issues, mod, _lastAssessment, activeProcesses);
     renderReport(issues);
+    renderAssessment();
     _lastKey = '';          // 审查结果变化，下一帧强制重绘标记
     return issues;
   }
@@ -6232,6 +6558,21 @@
     exportMergedHTML,
     getCurrentModule: () => _lastReviewModule,
     getAllIssues: () => _allIssuesCache.slice(),
+    getAssessment: () => _lastAssessment,
+    getManufacturingContext: () => { const C = mfgMod(); return C ? C.load() : null; },
+    setManufacturingContext: (patch) => {
+      const C = mfgMod(); if (!C) return null;
+      const c = C.save(patch); renderMfgBar(); fillMfgForm(); return c;
+    },
+    resetManufacturingContext: () => {
+      const C = mfgMod(); const c = C ? C.reset() : null;
+      renderMfgBar(); fillMfgForm(); hideMfgGate(); return c;
+    },
+    runManufacturing,
+    exportAssessmentJSON,
+    _collectMfgEvidence: collectMfgEvidence,
+    _assessManufacturing: assessManufacturing,
+    _buildAssessmentHTML: assessmentHTML,
     toggleMarks,
     clearIgnored,
     getProcesses: () => selectedProcesses.slice(),
