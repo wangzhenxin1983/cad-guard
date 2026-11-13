@@ -4,24 +4,24 @@
   "deploymentMode": "single-file",
   "onlineAssetStrategy": "inline",
   "shareCodeAssetSupport": false,
-  "buildTime": "2026-11-13T05:15:46.748Z",
-  "builtAt": "2026-11-13T05:15:46.748Z",
-  "gitCommit": "f3be4f8076b7b168b744660dd91890d5dc6740bc",
-  "gitTag": null,
-  "gitDirty": true,
-  "sha256": "32f571024bb1496a4ca1409e8728d3e3d91160ef37dbe76df3c7a3680d1a09e4",
+  "buildTime": "2026-11-13T05:18:07.297Z",
+  "builtAt": "2026-11-13T05:18:07.297Z",
+  "gitCommit": "cf304b6fc0c567c6f1a7fd4221e60c1820fc559d",
+  "gitTag": "v1.9.1",
+  "gitDirty": false,
+  "sha256": "56659afc2767fe978e4ed423899ae84cffdaa1688dd3a44f03c63e6f345393b9",
   "files": {
     "canonical": {
       "path": "CADViewer-全能版.html",
       "size": 14866319,
-      "sha256": "32f571024bb1496a4ca1409e8728d3e3d91160ef37dbe76df3c7a3680d1a09e4",
-      "md5": "89b1a8df90dc08592aba0bf6d3c434ea"
+      "sha256": "56659afc2767fe978e4ed423899ae84cffdaa1688dd3a44f03c63e6f345393b9",
+      "md5": "4070cae190ea9ffd409bcf3e39706d91"
     },
     "archive": {
       "path": "release/CADViewer-全能版-1.9.1.html",
       "size": 14866319,
-      "sha256": "32f571024bb1496a4ca1409e8728d3e3d91160ef37dbe76df3c7a3680d1a09e4",
-      "md5": "89b1a8df90dc08592aba0bf6d3c434ea"
+      "sha256": "56659afc2767fe978e4ed423899ae84cffdaa1688dd3a44f03c63e6f345393b9",
+      "md5": "4070cae190ea9ffd409bcf3e39706d91"
     }
   },
   "deploymentTargets": []
