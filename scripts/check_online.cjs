@@ -3,7 +3,7 @@
 //   node scripts/check_online.cjs            # 默认双门禁全量
 //   node scripts/check_online.cjs --app      # 仅应用门禁（平台 backlog 不阻断应用回归）
 //   node scripts/check_online.cjs --platform # 仅平台门禁（独立列出安全头/压缩/缓存缺失）
-// 应用门禁：版本 / SHA-256 / 部署模式 / 70 条规则 / AI·规范性与可加工性双入口·知识库 / 单文件 3D / 移动端 / 控制台错误
+// 应用门禁：版本 / SHA-256 / 部署模式 / 70 条规则 / AI·规范性与可加工性双入口·侧栏卡片下线·知识库 / 单文件 3D / 移动端 / 控制台错误
 // 平台门禁：HSTS / CSP / nosniff / Referrer-Policy / Permissions-Policy / 压缩 / 缓存
 const { resolvePlaywright, resolveEdge } = require('../CADViewer-3D/test_helpers.cjs');
 const { chromium } = resolvePlaywright();
@@ -148,8 +148,11 @@ async function appGate(buf, res){
       mfg: (document.getElementById('btnReviewMfg') || {}).textContent || '',
       old: !!document.getElementById('btnReview'),
     }));
-    chk('app','AI/双审查入口', entries.ai && /图纸规范性审查/.test(entries.std)
-        && /可加工性审查/.test(entries.mfg) && !entries.old, JSON.stringify(entries));
+    // 侧栏为懒创建，DOM 查询无法区分新旧版本；改用响应体源码文本校验模块卡片是否下线
+    const noCardsInSource = !/rvModuleCards|rvModuleCard/.test(buf.toString('utf8'));
+    chk('app','AI/双审查入口/侧栏卡片下线', entries.ai && /图纸规范性审查/.test(entries.std)
+        && /可加工性审查/.test(entries.mfg) && !entries.old && noCardsInSource,
+        JSON.stringify(Object.assign({}, entries, { noCardsInSource })));
     chk('app','知识库/工艺能力/结构化抽取可用', meta.hasKB && meta.hasPC && meta.hasStructured, JSON.stringify(meta));
     chk('app','PDF 查看器入口可用', meta.hasPDF, JSON.stringify({hasPDF:meta.hasPDF,pdfLazy:meta.pdfLazy}));
     if (mode === 'public-split'){

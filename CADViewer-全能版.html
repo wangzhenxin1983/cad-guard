@@ -11,11 +11,11 @@
      严格 CSP（去除 unsafe-inline）需待平台侧为单文件版提供 nonce 注入能力。 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; object-src 'none'; base-uri 'none'; worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:11434 http://127.0.0.1:11434">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
-<meta name="cad-viewer-version" content="1.9.1" data-page-node-id="v133version">
-<meta name="cad-viewer-build" content="2026-11-13T05:18:07.297Z" data-page-node-id="v130build">
+<meta name="cad-viewer-version" content="1.9.2" data-page-node-id="v133version">
+<meta name="cad-viewer-build" content="2026-11-13T05:30:15.045Z" data-page-node-id="v130build">
 <meta name="cad-viewer-deployment" content="single-file">
 <meta name="description" content="面向图纸规范性审查与可加工性审查的一体化工具 —— 图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助">
-<title>机械图纸智能审查平台 V1.9.1</title>
+<title>机械图纸智能审查平台 V1.9.2</title>
 <style>
   :root{
     --bg:#1a1d23; --panel:#22272e; --panel2:#2b313a; --line:#3a414c;
@@ -186,7 +186,7 @@
     <span data-page-node-id="R1UmC7kDo2zqD2UJBJEBxU">缩放 <b id="stZoom" data-page-node-id="09XIT6Hr16mCnsUAnjSF5Y">100%</b></span>
     <span data-page-node-id="XQYmhlnS84cldAfMnjxhO8">实体 <b id="stCount" data-page-node-id="lvGroIzBavWAppe29ED7q4">0</b></span>
     <span data-page-node-id="zumwo6HeDn1MAlJANDudw7">文件 <b id="stFile" data-page-node-id="1HahFUt6JPUxmVERRTOOfJ">无</b></span>
-    <span>版本 <b id="stVersion">v1.9.1</b></span><span title="免费 Beta 测试版">免费 Beta</span>
+    <span>版本 <b id="stVersion">v1.9.2</b></span><span title="免费 Beta 测试版">免费 Beta</span>
   </div>
 </div>
 
@@ -4497,11 +4497,11 @@ async function showFeedbackDialog(){
     +'<div class="code">'+escapeHtml(text).replace(/\n/g,'<br>')+'</div>'
     +'<p><b>请勿附带：</b>涉密图纸、API Key、分享码或客户隐私信息。</p>');
 }(function injectFeedbackButton(){if(document.getElementById('btnFeedback'))return;const help=document.getElementById('btnHelp');if(!help)return;const btn=document.createElement('button');btn.className='tb';btn.id='btnFeedback';btn.title='复制版本和浏览器诊断信息，便于反馈问题';btn.textContent='💬 反馈';btn.onclick=showFeedbackDialog;help.after(btn);})();
-document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.9.1',
+document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.9.2',
   `<p><b>机械图纸智能审查平台</b>——面向图纸规范性审查与可加工性审查的一体化工具。<br>图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助</p>
    <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg / .pdf 拖入窗口。PDF 图纸为查看型：分页预览、缩放/平移/翻页、导出当前页 PNG。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
-   <p><b>审图入口</b>：工具栏「📐 图纸规范性审查」直接运行并出结果；「⚙️ 可加工性审查」需先在侧栏向导确认加工方式 / 材料 / 批量，未确认时只提示并展开向导（不评分、不写会话）。3D 视图覆盖层提供同名两个入口；审查中心侧栏的两张模块卡片与「合并导出」保持不变。</p>
+   <p><b>审图入口</b>：工具栏「📐 图纸规范性审查」直接运行并出结果；「⚙️ 可加工性审查」需先在侧栏向导确认加工方式 / 材料 / 批量，未确认时只提示并展开向导（不评分、不写会话）。3D 视图覆盖层提供同名两个入口；审查结果侧栏保留「⚙ 配置制造上下文」与「合并导出」，切换模块请回到工具栏或 3D 覆盖层。</p>
    <p><b>选择</b>：单击对象，右侧显示属性，可改图层 / 线型 / 颜色。</p>
    <p><b>夹点修改</b>：选中后实体上出现方块夹点，拖动端点/圆心/半径即可改形（Ctrl+Z 撤销）。</p>
    <p><b>移动</b>：选中后拖动整体移动；方向键微移（Shift 加速）；Delete 删除。</p>
@@ -35428,12 +35428,6 @@ const RULE_DISAMBIGUATION = {
       '#rvSessionInfo{color:var(--txt,#e6e9ef);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '#rvCompareInfo{opacity:.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '#rvSessionExport{flex:none;background:transparent;border:1px solid rgba(128,128,128,.35);border-radius:4px;color:inherit;padding:3px 7px;cursor:pointer;font-size:10.5px}',
-      '#rvModuleCards{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.15);flex:0 0 auto}' +
-      '.rvModuleCard{flex:1;min-width:0;text-align:left;background:rgba(128,128,128,.06);border:1px solid rgba(128,128,128,.3);border-radius:6px;color:inherit;padding:6px 8px;cursor:pointer;line-height:1.35}' +
-      '.rvModuleCard:hover{background:rgba(128,128,128,.16);border-color:rgba(74,158,255,.7)}' +
-      '.rvModuleCard.on{border-color:rgba(74,158,255,.8);background:rgba(74,158,255,.12)}' +
-      '.rvModuleCard b{display:block;font-size:12px;white-space:nowrap}' +
-      '.rvModuleCard small{display:block;opacity:.65;font-size:10px;margin-top:3px}',
       // ---------- 第二阶段：制造上下文向导 / 难度 / 相对成本 ----------
       '#rvMfgBar{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(245,165,36,.05);font-size:10.5px;flex:0 0 auto}' +
       '#rvMfgSummary{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.8}' +
@@ -36173,14 +36167,6 @@ const RULE_DISAMBIGUATION = {
         '<div id="rvSessionMeta"><span id="rvSessionInfo">本次审查会话尚未保存</span><span id="rvCompareInfo"></span></div>' +
         '<button id="rvSessionExport" type="button" title="导出当前审查会话 JSON">导出会话</button>' +
       '</div>' +
-      '<div id="rvModuleCards">' +
-        '<button type="button" class="rvModuleCard" data-module="drawing-standard" id="rvRunStandard">' +
-          '<b>📐 图纸规范性审查</b><small>检查图纸表达、标注完整性与制图标准符合性，不评价设计意图</small>' +
-        '</button>' +
-        '<button type="button" class="rvModuleCard" data-module="manufacturability" id="rvRunMfg">' +
-          '<b>⚙️ 可加工性审查</b><small>在指定工艺、材料、批量条件下评估制造难度与风险</small>' +
-        '</button>' +
-      '</div>' +
       '<div id="rvMfgBar">' +
         '<span id="rvMfgSummary">未确认制造上下文</span>' +
         '<button type="button" id="rvMfgCfg" title="配置加工方式、材料与批量">⚙ 配置制造上下文</button>' +
@@ -36280,14 +36266,8 @@ const RULE_DISAMBIGUATION = {
         '<button id="rvExpAsm" title="导出制造上下文、难度与相对成本的完整 JSON（含输入快照）">导出评估</button>' +
       '</div>';
     document.body.appendChild(sb);
-    // 审查中心：两张模块卡片，各自独立运行；可加工性审查走制造上下文门禁
-    sb.querySelectorAll('.rvModuleCard').forEach(card => {
-      card.addEventListener('click', () => {
-        if (card.dataset.module === 'manufacturability') runManufacturing();
-        else run({ module: card.dataset.module });
-      });
-    });
     // 第二阶段：制造上下文向导（表单读写与渲染由模块级纯函数负责）
+    // 模块运行入口已上移到主页面工具栏与 3D 覆盖层，侧栏不再重复放置入口卡片
     const form = sb.querySelector('#rvMfgForm');
     sb.querySelector('#rvMfgCfg').addEventListener('click', () => {
       const open = form.style.display !== 'block';
@@ -36535,7 +36515,6 @@ const RULE_DISAMBIGUATION = {
     for (const i of issues) cnt[i.level] = (cnt[i.level] || 0) + 1;
     const sb = ensureSidebar();
     sb.classList.remove('hidden');
-    sb.querySelectorAll('.rvModuleCard').forEach(c => c.classList.toggle('on', c.dataset.module === _lastReviewModule));
 
     // 计数徽章
     sb.querySelector('#rvCntAll').textContent = issues.length;

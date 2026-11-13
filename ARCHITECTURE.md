@@ -39,7 +39,7 @@
 
 ## 审图与 AI
 
-- `review/rule-engine.js`：确定性规则判定；主页面与 3D 覆盖层均为「图纸规范性审查 / 可加工性审查」双模块入口，不再提供全量审图按钮。`core/renderer.js` 属 `lazy3D`，改动后必须重建 `online/3d-runtime.<hash>.js`。
+- `review/rule-engine.js`：确定性规则判定；主页面与 3D 覆盖层均为「图纸规范性审查 / 可加工性审查」双模块入口，不再提供全量审图按钮；审查中心侧栏只保留结果列表、制造上下文向导与导出能力，不重复放置模块入口卡片。`core/renderer.js` 属 `lazy3D`，改动后必须重建 `online/3d-runtime.<hash>.js`。
 - `review/rule-registry.js`：规则 ID、类别、严重度、标准依据和允许 AI 操作。
 - `ai/title-block-extractor.js`：结构化字段及其原文、位置和置信度。
 - `ai/model-gateway.js`：AI 上下文构建、模型调用和受控生成。

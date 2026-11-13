@@ -4691,12 +4691,6 @@
       '#rvSessionInfo{color:var(--txt,#e6e9ef);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '#rvCompareInfo{opacity:.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '#rvSessionExport{flex:none;background:transparent;border:1px solid rgba(128,128,128,.35);border-radius:4px;color:inherit;padding:3px 7px;cursor:pointer;font-size:10.5px}',
-      '#rvModuleCards{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.15);flex:0 0 auto}' +
-      '.rvModuleCard{flex:1;min-width:0;text-align:left;background:rgba(128,128,128,.06);border:1px solid rgba(128,128,128,.3);border-radius:6px;color:inherit;padding:6px 8px;cursor:pointer;line-height:1.35}' +
-      '.rvModuleCard:hover{background:rgba(128,128,128,.16);border-color:rgba(74,158,255,.7)}' +
-      '.rvModuleCard.on{border-color:rgba(74,158,255,.8);background:rgba(74,158,255,.12)}' +
-      '.rvModuleCard b{display:block;font-size:12px;white-space:nowrap}' +
-      '.rvModuleCard small{display:block;opacity:.65;font-size:10px;margin-top:3px}',
       // ---------- 第二阶段：制造上下文向导 / 难度 / 相对成本 ----------
       '#rvMfgBar{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(245,165,36,.05);font-size:10.5px;flex:0 0 auto}' +
       '#rvMfgSummary{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.8}' +
@@ -5436,14 +5430,6 @@
         '<div id="rvSessionMeta"><span id="rvSessionInfo">本次审查会话尚未保存</span><span id="rvCompareInfo"></span></div>' +
         '<button id="rvSessionExport" type="button" title="导出当前审查会话 JSON">导出会话</button>' +
       '</div>' +
-      '<div id="rvModuleCards">' +
-        '<button type="button" class="rvModuleCard" data-module="drawing-standard" id="rvRunStandard">' +
-          '<b>📐 图纸规范性审查</b><small>检查图纸表达、标注完整性与制图标准符合性，不评价设计意图</small>' +
-        '</button>' +
-        '<button type="button" class="rvModuleCard" data-module="manufacturability" id="rvRunMfg">' +
-          '<b>⚙️ 可加工性审查</b><small>在指定工艺、材料、批量条件下评估制造难度与风险</small>' +
-        '</button>' +
-      '</div>' +
       '<div id="rvMfgBar">' +
         '<span id="rvMfgSummary">未确认制造上下文</span>' +
         '<button type="button" id="rvMfgCfg" title="配置加工方式、材料与批量">⚙ 配置制造上下文</button>' +
@@ -5543,14 +5529,8 @@
         '<button id="rvExpAsm" title="导出制造上下文、难度与相对成本的完整 JSON（含输入快照）">导出评估</button>' +
       '</div>';
     document.body.appendChild(sb);
-    // 审查中心：两张模块卡片，各自独立运行；可加工性审查走制造上下文门禁
-    sb.querySelectorAll('.rvModuleCard').forEach(card => {
-      card.addEventListener('click', () => {
-        if (card.dataset.module === 'manufacturability') runManufacturing();
-        else run({ module: card.dataset.module });
-      });
-    });
     // 第二阶段：制造上下文向导（表单读写与渲染由模块级纯函数负责）
+    // 模块运行入口已上移到主页面工具栏与 3D 覆盖层，侧栏不再重复放置入口卡片
     const form = sb.querySelector('#rvMfgForm');
     sb.querySelector('#rvMfgCfg').addEventListener('click', () => {
       const open = form.style.display !== 'block';
@@ -5798,7 +5778,6 @@
     for (const i of issues) cnt[i.level] = (cnt[i.level] || 0) + 1;
     const sb = ensureSidebar();
     sb.classList.remove('hidden');
-    sb.querySelectorAll('.rvModuleCard').forEach(c => c.classList.toggle('on', c.dataset.module === _lastReviewModule));
 
     // 计数徽章
     sb.querySelector('#rvCntAll').textContent = issues.length;

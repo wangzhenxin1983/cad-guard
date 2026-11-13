@@ -958,11 +958,12 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
     design: document.getElementById('rvCatDesign')?.textContent,
     mfg: document.getElementById('rvCatMfg')?.textContent,
     cards: document.querySelectorAll('.rvModuleCard').length,
-    cardText: document.getElementById('rvModuleCards')?.textContent || '',
+    cardsHost: !!document.getElementById('rvModuleCards'),
+    mfgCfg: !!document.getElementById('rvMfgCfg'),
     mergedBtn: !!document.getElementById('rvExpMerged'),
   }));
   chk('审图侧栏提供全部/设计/加工分类', catUI.buttons === 3 && catUI.all === '1' && catUI.design === '1' && catUI.mfg === '0', JSON.stringify(catUI));
-  chk('审查中心提供两张独立模块卡片与合并导出', catUI.cards === 2 && catUI.mergedBtn && /图纸规范性审查/.test(catUI.cardText) && /可加工性审查/.test(catUI.cardText), JSON.stringify({ cards: catUI.cards, mergedBtn: catUI.mergedBtn }));
+  chk('侧栏模块卡片已下线，配置向导与合并导出保留', catUI.cards === 0 && !catUI.cardsHost && catUI.mfgCfg && catUI.mergedBtn, JSON.stringify({ cards: catUI.cards, cardsHost: catUI.cardsHost, mfgCfg: catUI.mfgCfg, mergedBtn: catUI.mergedBtn }));
   await p.click('.rvCatBtn[data-cat="manufacturing"]');
   const mfgVisible = await p.evaluate(() => document.querySelectorAll('.rvItem:not(.hide)').length);
   await p.click('.rvCatBtn[data-cat="design"]');

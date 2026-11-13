@@ -1,5 +1,15 @@
 # 变更记录
 
+## 1.9.2 - 2026-11-13（已发布 · WorkBuddy split 生产）
+
+### 精简审查中心侧栏入口
+
+- 移除审查中心侧栏顶部的两张模块卡片 `#rvRunStandard` / `#rvRunMfg`（容器 `#rvModuleCards`）及其 CSS、点击绑定与 `renderReport()` 高亮逻辑；模块运行统一由主页面工具栏与 3D 覆盖层双入口承担
+- 保留「⚙ 配置制造上下文」向导、`#rvMfgGate` / `#rvMfgForm` 工艺必选门禁，以及「合并导出」「导出评估」等全部导出能力
+- 帮助弹窗、README、ARCHITECTURE 文案同步；`review_e2e.cjs` / `test_review_entries.cjs` 断言改为「卡片下线 + 配置向导/合并导出保留」，用例数不变（118 / 8）
+- `check_online.cjs` 的组合断言附加源码级卡片下线校验（仍 19 项）；侧栏为懒创建，故用响应体文本而非 DOM 查询，避免假 PASS
+- tag `v1.9.2`；审查引擎 `MODULE_VERSION` 保持 `0.21.0`（未改规则集 / 会话 schema），域名与分享码不变
+
 ## 1.9.1 - 2026-11-13（已发布 · WorkBuddy split 生产）
 
 ### 主页面 / 3D 双审查入口

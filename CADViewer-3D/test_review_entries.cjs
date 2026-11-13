@@ -1,5 +1,5 @@
 'use strict';
-// V1.9.1 专项：主页面 / 3D 覆盖层双审查入口、原全量审图按钮下线、可加工性门禁可见性
+// V1.9.1 建立 / V1.9.2 更新：主页面 / 3D 覆盖层双审查入口、原全量审图按钮下线、可加工性门禁可见性、侧栏卡片下线
 // 运行：node CADViewer-3D/test_review_entries.cjs（需先 npm run build）
 const { resolvePlaywright, resolveEdge, pageUrl, fixture } = require('./test_helpers.cjs');
 const { chromium } = resolvePlaywright();
@@ -58,7 +58,8 @@ const chk = (n, ok, extra) => {
       module: window.CADReview.getCurrentModule(),
       sessions: window.CADReviewSession.list().length,
       cards: document.querySelectorAll('.rvModuleCard').length,
-      cardText: (document.getElementById('rvModuleCards') || {}).textContent || '',
+      cardsHost: !!document.getElementById('rvModuleCards'),
+      mfgCfg: !!document.getElementById('rvMfgCfg'),
       merged: !!document.getElementById('rvExpMerged'),
     };
   });
@@ -66,9 +67,9 @@ const chk = (n, ok, extra) => {
     mfg.gate === 'block' && /请先确认加工方式/.test(mfg.gateText) && mfg.form === 'block' &&
     mfg.visible && mfg.hasStyle && mfg.assessment === null && mfg.sessions === before,
     JSON.stringify({ gate: mfg.gate, visible: mfg.visible, hasStyle: mfg.hasStyle, sessions: mfg.sessions }));
-  chk('审查中心两张模块卡片与合并导出仍保留',
-    mfg.cards === 2 && mfg.merged && /图纸规范性审查/.test(mfg.cardText) && /可加工性审查/.test(mfg.cardText),
-    JSON.stringify({ cards: mfg.cards, merged: mfg.merged }));
+  chk('侧栏模块卡片已移除，配置向导与合并导出保留',
+    mfg.cards === 0 && !mfg.cardsHost && mfg.mfgCfg && mfg.merged,
+    JSON.stringify({ cards: mfg.cards, cardsHost: mfg.cardsHost, mfgCfg: mfg.mfgCfg, merged: mfg.merged }));
 
   // ---------- D. 点击规范性入口直接出结果 ----------
   await p.click('#btnReviewStandard');
