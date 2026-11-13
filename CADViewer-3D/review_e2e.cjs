@@ -463,7 +463,7 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
     out.proc_sheet = rulesOf(['sheet']);
     out.proc_mold = rulesOf(['mold']);
 
-    // 设计审图 / 加工审图分类
+    // 图纸规范性审查 / 可加工性审查分类
     out.cat_design = CR._reviewCategory({ rule: '重复标注' });
     out.cat_mfg = CR._reviewCategory({ rule: 'CNC-最小特征' });
     out.cat_thread = CR._reviewCategory({ rule: '工艺性-螺纹' });
@@ -475,7 +475,21 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
     const catHtml = CR._buildReportHTML(catIssues, '');
     const catCsv = CR._buildCSV(catIssues);
     out.cat_report = /catHeader design/.test(catHtml) && /catHeader manufacturing/.test(catHtml);
-    out.cat_csv = catCsv.includes('"分类"') && catCsv.includes('"设计审图"') && catCsv.includes('"加工审图"');
+    out.cat_csv = catCsv.includes('"分类"') && catCsv.includes('"图纸规范性审查"') && catCsv.includes('"可加工性审查"');
+
+    // 第一阶段：模块隔离（构造混合 issues，确定性验证分流，不依赖图纸复杂度）
+    const mixIssues = [
+      { level: 'warn', rule: '重复标注', title: '规范问题A', detail: '', ent: null, category: 'design' },
+      { level: 'warn', rule: 'CNC-最小特征', title: '工艺问题A', detail: '', ent: null, category: 'manufacturing' },
+      { level: 'info', rule: '规范-孔间距', title: '规范问题B', detail: '', ent: null, category: 'design' },
+      { level: 'info', rule: '工艺性-螺纹', title: '工艺问题B', detail: '', ent: null, category: 'manufacturing' },
+    ];
+    out.mod_std = CR._filterIssuesByModule(mixIssues, 'drawing-standard').length;
+    out.mod_mfg = CR._filterIssuesByModule(mixIssues, 'manufacturability').length;
+    out.mod_all = CR._filterIssuesByModule(mixIssues, 'all').length;
+    out.mod_derived = mixIssues.map(i => CR._reviewModuleOf(i)).join(',');
+    out.mod_reportStd = CR._buildReportHTML(CR._filterIssuesByModule(mixIssues, 'drawing-standard'), '', '图纸规范性审查').includes('模块：图纸规范性审查');
+    out.mod_reportMerged = /模块：合并/.test(CR._buildReportHTML(mixIssues, '', '合并（图纸规范性审查 + 可加工性审查）'));
 
     // 规则 26：焊缝标注缺焊脚值
     out.r26_none = R.ruleWeldK(tx('零件图')).length;
@@ -676,11 +690,16 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
   chk('工艺范围：激光切割规则仅在选择激光后运行', unit.proc_laser.includes('激光切割-开轮廓') && unit.proc_laser.includes('规范-最小边距'), JSON.stringify(unit.proc_laser));
   chk('工艺范围：钣金规则仅在选择钣金后运行', unit.proc_sheet.includes('钣金-孔到折弯距离') && unit.proc_sheet.includes('规范-最小边距'), JSON.stringify(unit.proc_sheet));
   chk('工艺范围：模具规则仅在选择模具后运行', unit.proc_mold.includes('注塑-倒扣') && !unit.proc_mold.includes('3D打印-最小孔径'), JSON.stringify(unit.proc_mold));
-  chk('审图分类：设计问题归入设计审图', unit.cat_design === 'design', unit.cat_design);
-  chk('审图分类：CNC 和螺纹规则归入加工审图', unit.cat_mfg === 'manufacturing' && unit.cat_thread === 'manufacturing', JSON.stringify({ cnc: unit.cat_mfg, thread: unit.cat_thread }));
-  chk('审图分类：孔边距归入加工审图', unit.cat_minEdge === 'manufacturing', unit.cat_minEdge);
+  chk('审图分类：设计问题归入图纸规范性审查', unit.cat_design === 'design', unit.cat_design);
+  chk('审图分类：CNC 和螺纹规则归入可加工性审查', unit.cat_mfg === 'manufacturing' && unit.cat_thread === 'manufacturing', JSON.stringify({ cnc: unit.cat_mfg, thread: unit.cat_thread }));
+  chk('审图分类：孔边距归入可加工性审查', unit.cat_minEdge === 'manufacturing', unit.cat_minEdge);
   chk('HTML 报告按设计/加工分类分组', unit.cat_report === true, String(unit.cat_report));
   chk('CSV 导出包含分类列和分类值', unit.cat_csv === true, String(unit.cat_csv));
+  chk('模块分流：规范模块只含 drawing-standard', unit.mod_std === 2, JSON.stringify({ std: unit.mod_std }));
+  chk('模块分流：可加工模块只含 manufacturability', unit.mod_mfg === 2, JSON.stringify({ mfg: unit.mod_mfg }));
+  chk('模块分流：all 保留全量且两模块不丢不重', unit.mod_all === 4 && unit.mod_std + unit.mod_mfg === unit.mod_all, JSON.stringify({ all: unit.mod_all, std: unit.mod_std, mfg: unit.mod_mfg }));
+  chk('模块派生：旧 category 正确映射到 reviewModule', unit.mod_derived === 'drawing-standard,manufacturability,drawing-standard,manufacturability', unit.mod_derived);
+  chk('报告分别标注模块名且支持合并标注', unit.mod_reportStd && unit.mod_reportMerged, JSON.stringify({ std: unit.mod_reportStd, merged: unit.mod_reportMerged }));
   chk('R26 焊缝缺焊脚：无关键词静默，有数值静默，缺数值提示',
       unit.r26_none === 0 && unit.r26_ok === 0 && unit.r26_bad === 1,
       JSON.stringify({ none: unit.r26_none, ok: unit.r26_ok, bad: unit.r26_bad }));
@@ -933,8 +952,12 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
     all: document.getElementById('rvCatAll')?.textContent,
     design: document.getElementById('rvCatDesign')?.textContent,
     mfg: document.getElementById('rvCatMfg')?.textContent,
+    cards: document.querySelectorAll('.rvModuleCard').length,
+    cardText: document.getElementById('rvModuleCards')?.textContent || '',
+    mergedBtn: !!document.getElementById('rvExpMerged'),
   }));
   chk('审图侧栏提供全部/设计/加工分类', catUI.buttons === 3 && catUI.all === '1' && catUI.design === '1' && catUI.mfg === '0', JSON.stringify(catUI));
+  chk('审查中心提供两张独立模块卡片与合并导出', catUI.cards === 2 && catUI.mergedBtn && /图纸规范性审查/.test(catUI.cardText) && /可加工性审查/.test(catUI.cardText), JSON.stringify({ cards: catUI.cards, mergedBtn: catUI.mergedBtn }));
   await p.click('.rvCatBtn[data-cat="manufacturing"]');
   const mfgVisible = await p.evaluate(() => document.querySelectorAll('.rvItem:not(.hide)').length);
   await p.click('.rvCatBtn[data-cat="design"]');

@@ -1,7 +1,7 @@
 "use strict";
 /* ============================================================
- *  机械图纸智能审查平台 —— 面向设计审图与制造工艺审查的一体化工具
- *  （单文件、无后端；设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助）
+ *  机械图纸智能审查平台 —— 面向图纸规范性审查与可加工性审查的一体化工具
+ *  （单文件、无后端；图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助）
  *  纯 Canvas2D 渲染，无外部依赖。
  * ============================================================ */
 window.CAD_APP_VERSION = '1.7.1';
@@ -4263,7 +4263,7 @@ async function showFeedbackDialog(){
     +'<p><b>请勿附带：</b>涉密图纸、API Key、分享码或客户隐私信息。</p>');
 }(function injectFeedbackButton(){if(document.getElementById('btnFeedback'))return;const help=document.getElementById('btnHelp');if(!help)return;const btn=document.createElement('button');btn.className='tb';btn.id='btnFeedback';btn.title='复制版本和浏览器诊断信息，便于反馈问题';btn.textContent='💬 反馈';btn.onclick=showFeedbackDialog;help.after(btn);})();
 document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.8.0',
-  `<p><b>机械图纸智能审查平台</b>——面向设计审图与制造工艺审查的一体化工具。<br>设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助</p>
+  `<p><b>机械图纸智能审查平台</b>——面向图纸规范性审查与可加工性审查的一体化工具。<br>图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助</p>
    <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg / .pdf 拖入窗口。PDF 图纸为查看型：分页预览、缩放/平移/翻页、导出当前页 PNG。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
    <p><b>选择</b>：单击对象，右侧显示属性，可改图层 / 线型 / 颜色。</p>

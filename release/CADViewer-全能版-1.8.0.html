@@ -12,9 +12,9 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; object-src 'none'; base-uri 'none'; worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:11434 http://127.0.0.1:11434">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
 <meta name="cad-viewer-version" content="1.8.0" data-page-node-id="v133version">
-<meta name="cad-viewer-build" content="2026-11-12T07:56:23.833Z" data-page-node-id="v130build">
+<meta name="cad-viewer-build" content="2026-11-13T04:08:37.328Z" data-page-node-id="v130build">
 <meta name="cad-viewer-deployment" content="single-file">
-<meta name="description" content="面向设计审图与制造工艺审查的一体化工具 —— 设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助">
+<meta name="description" content="面向图纸规范性审查与可加工性审查的一体化工具 —— 图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助">
 <title>机械图纸智能审查平台 V1.8.0</title>
 <style>
   :root{
@@ -227,8 +227,8 @@
 <script>
 "use strict";
 /* ============================================================
- *  机械图纸智能审查平台 —— 面向设计审图与制造工艺审查的一体化工具
- *  （单文件、无后端；设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助）
+ *  机械图纸智能审查平台 —— 面向图纸规范性审查与可加工性审查的一体化工具
+ *  （单文件、无后端；图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助）
  *  纯 Canvas2D 渲染，无外部依赖。
  * ============================================================ */
 window.CAD_APP_VERSION = '1.7.1';
@@ -4498,7 +4498,7 @@ async function showFeedbackDialog(){
     +'<p><b>请勿附带：</b>涉密图纸、API Key、分享码或客户隐私信息。</p>');
 }(function injectFeedbackButton(){if(document.getElementById('btnFeedback'))return;const help=document.getElementById('btnHelp');if(!help)return;const btn=document.createElement('button');btn.className='tb';btn.id='btnFeedback';btn.title='复制版本和浏览器诊断信息，便于反馈问题';btn.textContent='💬 反馈';btn.onclick=showFeedbackDialog;help.after(btn);})();
 document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.8.0',
-  `<p><b>机械图纸智能审查平台</b>——面向设计审图与制造工艺审查的一体化工具。<br>设计审图 · 工艺审查 · 2D/3D 查看 · AI 辅助</p>
+  `<p><b>机械图纸智能审查平台</b>——面向图纸规范性审查与可加工性审查的一体化工具。<br>图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助</p>
    <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg / .pdf 拖入窗口。PDF 图纸为查看型：分页预览、缩放/平移/翻页、导出当前页 PNG。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
    <p><b>选择</b>：单击对象，右侧显示属性，可改图层 / 线型 / 颜色。</p>
@@ -26878,12 +26878,12 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
       instruction: '解释当前审图命中的主要问题，说明后果、判断依据和具体修改建议，按严重程度排序。',
     },
     design: {
-      label: '设计审图摘要',
-      instruction: '汇总设计审图问题，按尺寸、公差、材料、技术要求、标题栏和视图表达分类，指出优先处理项。',
+      label: '规范审查摘要',
+      instruction: '汇总图纸规范性审查问题，按尺寸、公差、材料、技术要求、标题栏和视图表达分类，指出优先处理项。只解释规则命中、归纳问题、生成整改清单并引用标准依据；不得评价零件结构合理性、强度、功能或设计意图。',
     },
     process: {
-      label: '工艺风险摘要',
-      instruction: '仅针对用户明确选择的加工工艺汇总风险；未选择工艺时只讨论通用规范，不得猜测加工方式。',
+      label: '可加工性摘要',
+      instruction: '仅依据用户明确选择的加工工艺、材料与批量，结合企业工艺能力和确定性规则结果解释难度与成本驱动；未选择工艺时明确提示先确认加工方式，不得自动猜测工艺、不得把估算成本说成正式报价、不得在缺少数据时给出确定结论。',
     },
     rectification: {
       label: '生成整改清单',
@@ -27024,7 +27024,7 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
       +  '<div id="aiAssistTools">'
       +   '<div class="aiTaskGrid">'
       +    '<button type="button" class="aiTask primary" id="aiTaskExplain">解释当前问题</button>'
-      +    '<button type="button" class="aiTask" id="aiTaskDesign">设计审图摘要</button>'
+      +    '<button type="button" class="aiTask" id="aiTaskDesign">规范审查摘要</button>'
       +    '<button type="button" class="aiTask" id="aiTaskProcess">工艺风险摘要</button>'
       +    '<button type="button" class="aiTask" id="aiTaskList">生成整改清单</button>'
       +    '<button type="button" class="aiTask" id="aiTaskRequirements">解析技术要求和标题栏</button>'
@@ -28454,7 +28454,9 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
 // 纯本地、无网络；记录审查运行结果、Issue 状态和同一图纸的版本差异。
 (function(){
   if (window.CADReviewSession) return;
-  const VERSION = '1.0.0';
+  const VERSION = '2.0.0';   // v1 会话无 reviewModule，读取时懒迁移（不改写历史数据）
+  const MODULE_OF_CATEGORY = { design: 'drawing-standard', manufacturing: 'manufacturability' };
+  const REVIEW_MODULES = ['drawing-standard', 'manufacturability', 'all'];
   const STORE_KEY = 'cad_review_sessions_v2';
   const CURRENT_KEY = 'cad_review_session_current_v2';
   const MAX_SESSIONS = 40;
@@ -28473,9 +28475,28 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
     const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
     return s.length > n ? s.slice(0, n) + '…' : s;
   }
+  function moduleOfCategory(cat){ return MODULE_OF_CATEGORY[cat] || 'drawing-standard'; }
+  // 旧会话（schemaVersion 1）没有 reviewModule：按 issues 的 category 推导，混合结果视为 all。
+  // 只在读取时补字段，不写回 localStorage —— 历史数据原样保留。
+  function migrateSession(s){
+    if (!s || typeof s !== 'object') return s;
+    if (!s.schemaVersion) s.schemaVersion = 1;
+    if (!s.reviewModule){
+      const cats = new Set((Array.isArray(s.issues) ? s.issues : []).map(it => it && it.category));
+      cats.delete(undefined); cats.delete(null); cats.delete('');
+      s.reviewModule = cats.size === 1 ? moduleOfCategory([...cats][0]) : 'all';
+    }
+    for (const it of (Array.isArray(s.issues) ? s.issues : [])){
+      if (it && !it.reviewModule) it.reviewModule = moduleOfCategory(it.category);
+    }
+    return s;
+  }
   function readStore(){
-    try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}') || {}; }
+    let store;
+    try { store = JSON.parse(localStorage.getItem(STORE_KEY) || '{}') || {}; }
     catch(_e) { return {}; }
+    for (const id of Object.keys(store)) migrateSession(store[id]);
+    return store;
   }
   function writeStore(store){
     const entries = Object.values(store || {}).sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)));
@@ -28501,6 +28522,7 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
       issueId: clip(it.issueId, 40), ruleId: clip(it.ruleId, 20), rule: clip(it.rule, 100),
       title: clip(it.title, 260), detail: clip(it.detail, 800), level: clip(it.level, 20),
       severity: clip(it.severity, 20), category: clip(it.category, 30),
+      reviewModule: clip(it.reviewModule || moduleOfCategory(it.category), 30),
       processScope: Array.isArray(it.processScope) ? it.processScope.slice(0, 10).map(x => clip(x, 40)) : [],
       standardReference: clip(it.standardReference, 240),
       confidence: Number.isFinite(Number(it.confidence)) ? Number(it.confidence) : null,
@@ -28569,7 +28591,8 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
     const createdAt = new Date().toISOString();
     const id = 'S-' + drawingId.slice(2,8) + '-' + Date.now().toString(36) + '-' + hash(Math.random()).slice(0,4);
     const session = {
-      id, version: VERSION, drawingId, drawingName,
+      id, version: VERSION, schemaVersion: 2, drawingId, drawingName,
+      reviewModule: REVIEW_MODULES.includes(input.reviewModule) ? input.reviewModule : 'all',
       revisionLabel: clip(input.revisionLabel || drawingName, 160),
       contentFingerprint: contentFingerprintOf(input.content),
       createdAt, updatedAt: createdAt,
@@ -28602,7 +28625,7 @@ ${l.stack}`)}else c=o?.stack??"";let f=this.url.toString().length;return o?.name
   }
   function exportSession(id){ const s = id ? get(id) : getCurrent(); return s ? JSON.stringify(s, null, 2) : ''; }
   function clearAll(){ try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(CURRENT_KEY); } catch(_e) {} }
-  window.CADReviewSession = { VERSION, STATUSES, recordRun, list, get, getCurrent, updateIssue, exportSession, clearAll, drawingIdOf, contentFingerprintOf, _test:{ hash, compare } };
+  window.CADReviewSession = { VERSION, STATUSES, REVIEW_MODULES, recordRun, list, get, getCurrent, updateIssue, exportSession, clearAll, drawingIdOf, contentFingerprintOf, migrateSession, _test:{ hash, compare, moduleOfCategory } };
 })();
 </script>
 <!-- RULE_META Registry：70 条规则元数据 + 中文规则名映射表，必须在 review/rule-engine.js 前 -->
@@ -29829,7 +29852,7 @@ const RULE_META = {
 // RULE_NAME_CN_MAP — 中文规则名 → RULE_META key（显式映射表，优先于模糊匹配）
 // 对于同一中文 rule 字符串对应多个 RULE_META key 的情况，值为数组，enrichIssues 会用 title 关键词做二次 disambiguation
 const RULE_NAME_CN_MAP = {
-  // ========== 设计审图 (design) ==========
+  // ========== 图纸规范性审查 (design) ==========
   '重复标注': 'DuplicateDims',
   '矛盾标注': 'DuplicateDims',                       // 同属标注类错误，复用 R1
   '尺寸链不闭合': 'DimChains',
@@ -29854,7 +29877,7 @@ const RULE_NAME_CN_MAP = {
   '规范-剖面标识': 'SectionMarks',
   '内部错误': null,                                  // 不映射到任何 RULE_META
 
-  // ========== 加工审图 (manufacturing) ==========
+  // ========== 可加工性审查 (manufacturing) ==========
   '工艺性-精度': 'PrecisionRoughness',
   '工艺性-孔加工': 'HoleMachining',
   '工艺性-清角': 'SharpCorners',
@@ -30290,7 +30313,20 @@ const RULE_DISAMBIGUATION = {
     });
   }
 
-  const REVIEW_CATEGORY_LABELS = { design: '设计审图', manufacturing: '加工审图' };
+  // 模块分流（纯函数，供回归直接喂混合 issues 验证隔离；module 合法性由 run 入口校验）
+  function filterIssuesByModule(issues, mod){
+    if (!mod || mod === 'all') return (issues || []).slice();
+    return (issues || []).filter(it => reviewModuleOf(it) === mod);
+  }
+
+  // 第一阶段：模块与术语拆分。category 保留原值（历史兼容），reviewModule 为唯一模块标识。
+  const REVIEW_CATEGORY_LABELS = { design: '图纸规范性审查', manufacturing: '可加工性审查' };
+  const MODULE_OF_CATEGORY = { design: 'drawing-standard', manufacturing: 'manufacturability' };
+  const REVIEW_MODULE_LABELS = { 'drawing-standard': '图纸规范性审查', manufacturability: '可加工性审查', all: '全部审查' };
+  function reviewModuleOf(it){
+    if (it && it.reviewModule) return it.reviewModule;
+    return MODULE_OF_CATEGORY[reviewCategory(it)] || 'drawing-standard';
+  }
   const MANUFACTURING_RULES = new Set([
     '工艺性-材料', '工艺性-精度', '工艺性-孔加工', '工艺性-清角',
     '工艺性-螺纹底孔', '工艺性-倒角规范', '工艺性-焊缝规范',
@@ -30376,6 +30412,9 @@ const RULE_DISAMBIGUATION = {
         it.severity = it.severity || it.level;
         it.processScope = it.processScope || [];
       }
+
+      // 模块标识：由 category 派生，category 原值保持不变（旧会话/报告兼容）
+      it.reviewModule = reviewModuleOf(it);
 
       // 置信度：默认 0.8（规则判断确定性），几何类略高，纯文本类略低
       it.confidence = it.confidence || (
@@ -34824,8 +34863,10 @@ const RULE_DISAMBIGUATION = {
   let _geoStat = null;
   let _hasRun = false;
   let _lastReviewSession = null;
+  let _lastReviewModule = 'all';   // 当前结果所属模块
+  let _allIssuesCache = [];        // 模块分流前的全量结果（合并报告导出用）
   let activeLayout = null;
-  function recordReviewSession(issues){
+  function recordReviewSession(issues, reviewModule){
     if (!window.CADReviewSession) return null;
     const c3d = window.CAD3D && window.CAD3D.isActive && window.CAD3D.isActive();
     const content = {
@@ -34844,6 +34885,7 @@ const RULE_DISAMBIGUATION = {
     try{
       return window.CADReviewSession.recordRun({
         fileName: state.fileName || '未命名',
+        reviewModule: reviewModule || 'all',
         issues: safeIssues,
         processes: selectedProcesses.slice(),
         processSummary: processSummary(),
@@ -34886,6 +34928,12 @@ const RULE_DISAMBIGUATION = {
       '#rvSessionInfo{color:var(--txt,#e6e9ef);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '#rvCompareInfo{opacity:.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '#rvSessionExport{flex:none;background:transparent;border:1px solid rgba(128,128,128,.35);border-radius:4px;color:inherit;padding:3px 7px;cursor:pointer;font-size:10.5px}',
+      '#rvModuleCards{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.15);flex:0 0 auto}' +
+      '.rvModuleCard{flex:1;min-width:0;text-align:left;background:rgba(128,128,128,.06);border:1px solid rgba(128,128,128,.3);border-radius:6px;color:inherit;padding:6px 8px;cursor:pointer;line-height:1.35}' +
+      '.rvModuleCard:hover{background:rgba(128,128,128,.16);border-color:rgba(74,158,255,.7)}' +
+      '.rvModuleCard.on{border-color:rgba(74,158,255,.8);background:rgba(74,158,255,.12)}' +
+      '.rvModuleCard b{display:block;font-size:12px;white-space:nowrap}' +
+      '.rvModuleCard small{display:block;opacity:.65;font-size:10px;margin-top:3px}',
       '#rvCategoryBar{display:flex;gap:5px;padding:7px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.04);flex:0 0 auto}' +
       '.rvCatBtn{flex:1;background:transparent;border:1px solid rgba(128,128,128,.3);border-radius:5px;color:inherit;padding:4px 6px;font-size:11px;cursor:pointer;opacity:.72}' +
       '.rvCatBtn.active{opacity:1;background:rgba(74,158,255,.14);border-color:rgba(74,158,255,.55);color:#8dc4ff}' +
@@ -35217,7 +35265,7 @@ const RULE_DISAMBIGUATION = {
     return [c[0].toFixed(2), c[1].toFixed(2)];
   }
 
-  function buildReportHTML(issues, img){
+  function buildReportHTML(issues, img, moduleLabel){
     const cnt = { error: 0, warn: 0, info: 0 };
     for (const i of issues) cnt[i.level] = (cnt[i.level] || 0) + 1;
     let rows = '';
@@ -35305,13 +35353,14 @@ const RULE_DISAMBIGUATION = {
       '<div class="meta">图纸：' + escapeHtml(baseName()) +
       '　｜　生成时间：' + timeText(new Date()) +
       '　｜　审查项：70 条硬规则（按所选工艺范围筛选，纯本地）' +
+      (moduleLabel ? '　｜　模块：' + escapeHtml(moduleLabel) : '') +
       (activeLayout ? '　｜　识别视图：' + activeLayout.views.length + ' 个' : '') + '</div>' +
       '<div class="sum">' +
       '<span class="badge error">错误 ' + cnt.error + '</span>' +
       '<span class="badge warn">警告 ' + cnt.warn + '</span>' +
       '<span class="badge info">提示 ' + cnt.info + '</span>' +
-      '<span class="badge cat-design">设计审图 ' + catCounts.design + '</span>' +
-      '<span class="badge cat-mfg">加工审图 ' + catCounts.manufacturing + '</span>' +
+      '<span class="badge cat-design">图纸规范性审查 ' + catCounts.design + '</span>' +
+      '<span class="badge cat-mfg">可加工性审查 ' + catCounts.manufacturing + '</span>' +
       '<span class="badge disp-open">待处理 ' + dispCounts.open + '</span>' +
       '<span class="badge disp-fixed">已修复 ' + dispCounts.fixed + '</span>' +
       '<span class="badge disp-verified">已复核 ' + dispCounts.verified + '</span>' +
@@ -35417,8 +35466,17 @@ const RULE_DISAMBIGUATION = {
 
   function exportHTML(){
     if (!_issues.length && !confirm('当前没有发现问题，仍要导出报告吗？')) return null;
-    const html = buildReportHTML(_issues, snapshot());
+    const html = buildReportHTML(_issues, snapshot(), REVIEW_MODULE_LABELS[_lastReviewModule]);
     download(baseName() + '_审图报告_' + stamp(new Date()) + '.html', html, 'text/html;charset=utf-8');
+    return html;
+  }
+
+  // 合并导出：使用本次审查分流前的全量结果，报告内按两个模块分区
+  function exportMergedHTML(){
+    const all = _allIssuesCache.length ? _allIssuesCache : _issues;
+    if (!all.length && !confirm('当前没有发现问题，仍要导出报告吗？')) return null;
+    const html = buildReportHTML(all, snapshot(), '合并（图纸规范性审查 + 可加工性审查）');
+    download(baseName() + '_合并审查报告_' + stamp(new Date()) + '.html', html, 'text/html;charset=utf-8');
     return html;
   }
 
@@ -35580,11 +35638,19 @@ const RULE_DISAMBIGUATION = {
         '<div id="rvSessionMeta"><span id="rvSessionInfo">本次审查会话尚未保存</span><span id="rvCompareInfo"></span></div>' +
         '<button id="rvSessionExport" type="button" title="导出当前审查会话 JSON">导出会话</button>' +
       '</div>' +
+      '<div id="rvModuleCards">' +
+        '<button type="button" class="rvModuleCard" data-module="drawing-standard" id="rvRunStandard">' +
+          '<b>📐 图纸规范性审查</b><small>检查图纸表达、标注完整性与制图标准符合性，不评价设计意图</small>' +
+        '</button>' +
+        '<button type="button" class="rvModuleCard" data-module="manufacturability" id="rvRunMfg">' +
+          '<b>⚙️ 可加工性审查</b><small>在指定工艺、材料、批量条件下评估制造难度与风险</small>' +
+        '</button>' +
+      '</div>' +
       '<div id="rvPaneRules">' +
         '<div id="rvCategoryBar">' +
           '<button class="rvCatBtn active" data-cat="all">全部 <b id="rvCatAll">0</b></button>' +
-          '<button class="rvCatBtn" data-cat="design">设计审图 <b id="rvCatDesign">0</b></button>' +
-          '<button class="rvCatBtn" data-cat="manufacturing">加工审图 <b id="rvCatMfg">0</b></button>' +
+          '<button class="rvCatBtn" data-cat="design">图纸规范性审查 <b id="rvCatDesign">0</b></button>' +
+          '<button class="rvCatBtn" data-cat="manufacturing">可加工性审查 <b id="rvCatMfg">0</b></button>' +
         '</div>' +
         '<div id="rvStats">' +
           '<div id="rvPie">' +
@@ -35651,8 +35717,13 @@ const RULE_DISAMBIGUATION = {
         '<button id="rvExpHtml" title="导出完整整改报告（含图面快照）">导出 HTML</button>' +
         '<button id="rvExpCsv" title="导出问题清单（Excel 可打开）">导出 CSV</button>' +
         '<button id="rvExpMd" title="导出 Markdown 整改清单（可导入 Issue Tracker）">导出 MD</button>' +
+        '<button id="rvExpMerged" title="导出两个模块的合并报告（报告内按模块分区）">合并导出</button>' +
       '</div>';
     document.body.appendChild(sb);
+    // 审查中心：两张模块卡片，各自独立运行
+    sb.querySelectorAll('.rvModuleCard').forEach(card => {
+      card.addEventListener('click', () => run({ module: card.dataset.module }));
+    });
     // Tab 切换
     sb.querySelectorAll('.rvTab').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -35841,6 +35912,7 @@ const RULE_DISAMBIGUATION = {
     }
     // 标题栏显示剩余条目
     sb.querySelector('#rvSub').textContent =
+      REVIEW_MODULE_LABELS[_lastReviewModule] + ' · ' +
       (_rvFilter === 'all' ? visible + ' / ' : '') + _issues.length + ' 条';
   }
 
@@ -35879,6 +35951,7 @@ const RULE_DISAMBIGUATION = {
     for (const i of issues) cnt[i.level] = (cnt[i.level] || 0) + 1;
     const sb = ensureSidebar();
     sb.classList.remove('hidden');
+    sb.querySelectorAll('.rvModuleCard').forEach(c => c.classList.toggle('on', c.dataset.module === _lastReviewModule));
 
     // 计数徽章
     sb.querySelector('#rvCntAll').textContent = issues.length;
@@ -36035,6 +36108,8 @@ const RULE_DISAMBIGUATION = {
     if (bCsv) bCsv.onclick = (e) => { e.stopPropagation(); exportCSV(); };
     const bMd = sb.querySelector('#rvExpMd');
     if (bMd) bMd.onclick = (e) => { e.stopPropagation(); exportMD(); };
+    const bMerged = sb.querySelector('#rvExpMerged');
+    if (bMerged) bMerged.onclick = (e) => { e.stopPropagation(); exportMergedHTML(); };
     const bSession = sb.querySelector('#rvSessionExport');
     if (bSession) bSession.onclick = (e) => { e.stopPropagation(); exportSessionJSON(); };
     const bMark = sb.querySelector('#rvMarkBtn');
@@ -36231,7 +36306,9 @@ const RULE_DISAMBIGUATION = {
   }
 
   // ---------- 入口 ----------
-  function run(){
+  // 不传 module（或传 DOM 事件）时保持原有全量行为；传模块时只输出该模块结果。
+  function run(options){
+    const mod = (options && typeof options === 'object' && REVIEW_MODULE_LABELS[options.module]) ? options.module : 'all';
     const is2D = state.model && state.model.entities && state.model.entities.length;
     const c3d = window.CAD3D;
     const is3D = !!(c3d && c3d.isActive && c3d.isActive());
@@ -36334,6 +36411,8 @@ const RULE_DISAMBIGUATION = {
       issues = issues.filter(it => !_ignored.has(issueKey(it)));
       // 统一补齐所有字段：category / ruleId / severity / confidence / disposition / issueId
       enrichIssues(issues);
+      _allIssuesCache = issues.slice();   // 分流前缓存全量，供合并报告使用
+      if (mod !== 'all') issues = filterIssuesByModule(issues, mod);
       const order = { error: 0, warn: 1, info: 2 };
       issues.sort((a, b) => (order[a.level] - order[b.level]) || (a._seq - b._seq));
       numberIssues(issues);
@@ -36351,7 +36430,8 @@ const RULE_DISAMBIGUATION = {
         _techReq = window.CADStructured.extractTechReqSections(texts);
       } catch(e){ console.warn('[CADReview] 结构化抽取失败:', e.message); }
     }
-    _lastReviewSession = recordReviewSession(issues);
+    _lastReviewModule = mod;
+    _lastReviewSession = recordReviewSession(issues, mod);
     renderReport(issues);
     _lastKey = '';          // 审查结果变化，下一帧强制重绘标记
     return issues;
@@ -36367,7 +36447,7 @@ const RULE_DISAMBIGUATION = {
     btn.id = 'btnReview';
     btn.title = '机械图纸硬规则审查：重复/矛盾标注、尺寸链闭合、标注值实测比对、标题栏完整性（纯本地）';
     btn.textContent = '🔍 审图';
-    btn.onclick = run;
+    btn.onclick = () => run();
     grp.appendChild(btn);
   }
 
@@ -36390,6 +36470,9 @@ const RULE_DISAMBIGUATION = {
     _buildCSV: buildCSV,
     exportHTML,
     exportCSV,
+    exportMergedHTML,
+    getCurrentModule: () => _lastReviewModule,
+    getAllIssues: () => _allIssuesCache.slice(),
     toggleMarks,
     clearIgnored,
     getProcesses: () => selectedProcesses.slice(),
@@ -36397,6 +36480,8 @@ const RULE_DISAMBIGUATION = {
     setProcesses: (ids) => { selectedProcesses = (ids || []).filter(id => PROCESS_LABELS[id]); saveProcesses(); const sb = document.getElementById('rvSidebar'); if (sb){ sb.querySelectorAll('.rvProcChip').forEach(label => { const cb = label.querySelector('.rvProcChk'); cb.checked = selectedProcesses.includes(cb.dataset.proc); label.classList.toggle('on', cb.checked); }); const sum = sb.querySelector('#rvProcessSummary'); if (sum){ sum.textContent = processSummary(); sum.classList.toggle('warn', selectedProcesses.length === 0); } } return selectedProcesses.slice(); },
     processSummary,
     _filterIssuesByProcess: filterIssuesByProcess,
+    _filterIssuesByModule: filterIssuesByModule,
+    _reviewModuleOf: reviewModuleOf,
     _issueProcesses: issueProcesses,
     _reviewCategory: reviewCategory,
     getIssues: () => _issues,

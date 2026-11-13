@@ -148,12 +148,12 @@
       instruction: '解释当前审图命中的主要问题，说明后果、判断依据和具体修改建议，按严重程度排序。',
     },
     design: {
-      label: '设计审图摘要',
-      instruction: '汇总设计审图问题，按尺寸、公差、材料、技术要求、标题栏和视图表达分类，指出优先处理项。',
+      label: '规范审查摘要',
+      instruction: '汇总图纸规范性审查问题，按尺寸、公差、材料、技术要求、标题栏和视图表达分类，指出优先处理项。只解释规则命中、归纳问题、生成整改清单并引用标准依据；不得评价零件结构合理性、强度、功能或设计意图。',
     },
     process: {
-      label: '工艺风险摘要',
-      instruction: '仅针对用户明确选择的加工工艺汇总风险；未选择工艺时只讨论通用规范，不得猜测加工方式。',
+      label: '可加工性摘要',
+      instruction: '仅依据用户明确选择的加工工艺、材料与批量，结合企业工艺能力和确定性规则结果解释难度与成本驱动；未选择工艺时明确提示先确认加工方式，不得自动猜测工艺、不得把估算成本说成正式报价、不得在缺少数据时给出确定结论。',
     },
     rectification: {
       label: '生成整改清单',
@@ -294,7 +294,7 @@
       +  '<div id="aiAssistTools">'
       +   '<div class="aiTaskGrid">'
       +    '<button type="button" class="aiTask primary" id="aiTaskExplain">解释当前问题</button>'
-      +    '<button type="button" class="aiTask" id="aiTaskDesign">设计审图摘要</button>'
+      +    '<button type="button" class="aiTask" id="aiTaskDesign">规范审查摘要</button>'
       +    '<button type="button" class="aiTask" id="aiTaskProcess">工艺风险摘要</button>'
       +    '<button type="button" class="aiTask" id="aiTaskList">生成整改清单</button>'
       +    '<button type="button" class="aiTask" id="aiTaskRequirements">解析技术要求和标题栏</button>'

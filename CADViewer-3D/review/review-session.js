@@ -2,7 +2,9 @@
 // 纯本地、无网络；记录审查运行结果、Issue 状态和同一图纸的版本差异。
 (function(){
   if (window.CADReviewSession) return;
-  const VERSION = '1.0.0';
+  const VERSION = '2.0.0';   // v1 会话无 reviewModule，读取时懒迁移（不改写历史数据）
+  const MODULE_OF_CATEGORY = { design: 'drawing-standard', manufacturing: 'manufacturability' };
+  const REVIEW_MODULES = ['drawing-standard', 'manufacturability', 'all'];
   const STORE_KEY = 'cad_review_sessions_v2';
   const CURRENT_KEY = 'cad_review_session_current_v2';
   const MAX_SESSIONS = 40;
@@ -21,9 +23,28 @@
     const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
     return s.length > n ? s.slice(0, n) + '…' : s;
   }
+  function moduleOfCategory(cat){ return MODULE_OF_CATEGORY[cat] || 'drawing-standard'; }
+  // 旧会话（schemaVersion 1）没有 reviewModule：按 issues 的 category 推导，混合结果视为 all。
+  // 只在读取时补字段，不写回 localStorage —— 历史数据原样保留。
+  function migrateSession(s){
+    if (!s || typeof s !== 'object') return s;
+    if (!s.schemaVersion) s.schemaVersion = 1;
+    if (!s.reviewModule){
+      const cats = new Set((Array.isArray(s.issues) ? s.issues : []).map(it => it && it.category));
+      cats.delete(undefined); cats.delete(null); cats.delete('');
+      s.reviewModule = cats.size === 1 ? moduleOfCategory([...cats][0]) : 'all';
+    }
+    for (const it of (Array.isArray(s.issues) ? s.issues : [])){
+      if (it && !it.reviewModule) it.reviewModule = moduleOfCategory(it.category);
+    }
+    return s;
+  }
   function readStore(){
-    try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}') || {}; }
+    let store;
+    try { store = JSON.parse(localStorage.getItem(STORE_KEY) || '{}') || {}; }
     catch(_e) { return {}; }
+    for (const id of Object.keys(store)) migrateSession(store[id]);
+    return store;
   }
   function writeStore(store){
     const entries = Object.values(store || {}).sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)));
@@ -49,6 +70,7 @@
       issueId: clip(it.issueId, 40), ruleId: clip(it.ruleId, 20), rule: clip(it.rule, 100),
       title: clip(it.title, 260), detail: clip(it.detail, 800), level: clip(it.level, 20),
       severity: clip(it.severity, 20), category: clip(it.category, 30),
+      reviewModule: clip(it.reviewModule || moduleOfCategory(it.category), 30),
       processScope: Array.isArray(it.processScope) ? it.processScope.slice(0, 10).map(x => clip(x, 40)) : [],
       standardReference: clip(it.standardReference, 240),
       confidence: Number.isFinite(Number(it.confidence)) ? Number(it.confidence) : null,
@@ -117,7 +139,8 @@
     const createdAt = new Date().toISOString();
     const id = 'S-' + drawingId.slice(2,8) + '-' + Date.now().toString(36) + '-' + hash(Math.random()).slice(0,4);
     const session = {
-      id, version: VERSION, drawingId, drawingName,
+      id, version: VERSION, schemaVersion: 2, drawingId, drawingName,
+      reviewModule: REVIEW_MODULES.includes(input.reviewModule) ? input.reviewModule : 'all',
       revisionLabel: clip(input.revisionLabel || drawingName, 160),
       contentFingerprint: contentFingerprintOf(input.content),
       createdAt, updatedAt: createdAt,
@@ -150,5 +173,5 @@
   }
   function exportSession(id){ const s = id ? get(id) : getCurrent(); return s ? JSON.stringify(s, null, 2) : ''; }
   function clearAll(){ try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(CURRENT_KEY); } catch(_e) {} }
-  window.CADReviewSession = { VERSION, STATUSES, recordRun, list, get, getCurrent, updateIssue, exportSession, clearAll, drawingIdOf, contentFingerprintOf, _test:{ hash, compare } };
+  window.CADReviewSession = { VERSION, STATUSES, REVIEW_MODULES, recordRun, list, get, getCurrent, updateIssue, exportSession, clearAll, drawingIdOf, contentFingerprintOf, migrateSession, _test:{ hash, compare, moduleOfCategory } };
 })();

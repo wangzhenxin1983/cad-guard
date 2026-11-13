@@ -1220,7 +1220,7 @@ const RULE_META = {
 // RULE_NAME_CN_MAP — 中文规则名 → RULE_META key（显式映射表，优先于模糊匹配）
 // 对于同一中文 rule 字符串对应多个 RULE_META key 的情况，值为数组，enrichIssues 会用 title 关键词做二次 disambiguation
 const RULE_NAME_CN_MAP = {
-  // ========== 设计审图 (design) ==========
+  // ========== 图纸规范性审查 (design) ==========
   '重复标注': 'DuplicateDims',
   '矛盾标注': 'DuplicateDims',                       // 同属标注类错误，复用 R1
   '尺寸链不闭合': 'DimChains',
@@ -1245,7 +1245,7 @@ const RULE_NAME_CN_MAP = {
   '规范-剖面标识': 'SectionMarks',
   '内部错误': null,                                  // 不映射到任何 RULE_META
 
-  // ========== 加工审图 (manufacturing) ==========
+  // ========== 可加工性审查 (manufacturing) ==========
   '工艺性-精度': 'PrecisionRoughness',
   '工艺性-孔加工': 'HoleMachining',
   '工艺性-清角': 'SharpCorners',

@@ -1,5 +1,18 @@
 # 变更记录
 
+## 未发布 - 审查中心模块拆分（第一阶段，2026-11-13）
+
+- 将混合审查拆为两个独立模块：**图纸规范性审查**（`drawing-standard`）与**可加工性审查**（`manufacturability`）；停止使用「设计审图」名称
+- 新增 `reviewModule` 作为唯一模块标识，由既有 `category` 派生（design→drawing-standard / manufacturing→manufacturability）；**70 条规则归属不变**，历史报告口径保持可比
+- `review-session.js` 升至 `VERSION 2.0.0` + `schemaVersion 2`；STORE_KEY 不变，旧 v1 会话读取时懒迁移（按 issues 的 category 推导，混合→all），**不改写历史 localStorage**
+- `rule-engine.run(options)` 支持 `module`；不传参数时保持原全量行为（兼容既有回归）；分流后各自排序编号，实现独立计数
+- 审查中心新增两张功能卡片，各自独立运行；报告标注模块名，默认按当前模块导出，另提供「合并导出」（报告内按模块分区）
+- 全局术语改名（标签、报告、CSV、AI 提示词、HTML meta、帮助弹窗、package/README），并给 AI 加「不评价设计意图 / 不猜测工艺 / 估算≠报价」边界
+- `verify_rule_registry.cjs` 解析式兼容带参 `run()`，校验断言不变
+- 回归：review_e2e **117/0**（新增 6 项模块隔离）、test_review_session **21/0**（新增 5 项旧数据迁移）
+- **本阶段不做**：制造上下文向导、工艺必选门禁、D1～D5 难度模型、经济性分析、规则重新归类（属第二～四阶段）
+- 已知限制：未选择加工工艺时，工艺专项规则仍按既有 `filterIssuesByProcess` 过滤，可加工性审查可能得到空结果；制造上下文引导将在第二阶段补齐
+
 ## 未发布 - WorkBuddy split 生产回归与可选公开分包
 
 - 在线构建切换为 `public-split`，3D/PDF runtime 不再读取或传播 `sharecode`

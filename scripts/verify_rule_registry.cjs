@@ -15,7 +15,8 @@ const sandbox = {};
 vm.runInNewContext(registry.slice(start, end + 3) + '\nresult = RULE_META;', sandbox, { filename: registryPath });
 const meta = sandbox.result;
 if (!meta || typeof meta !== 'object') throw new Error('RULE_META 解析失败');
-const runMatch = engine.match(/function run\(\)\{[\s\S]*?\n  \}/);
+// run() 自模块拆分起带 options 参数，解析式需兼容形参（校验断言不变）
+const runMatch = engine.match(/function run\([^)]*\)\{[\s\S]*?\n  \}/);
 if (!runMatch) throw new Error('无法解析 rule-engine.js run()');
 const calls = [...runMatch[0].matchAll(/rule(\w+)\(/g)].map(m => m[1]);
 const registered = [...new Set(calls)];
