@@ -4693,16 +4693,20 @@
       '#rvSessionExport{flex:none;background:transparent;border:1px solid rgba(128,128,128,.35);border-radius:4px;color:inherit;padding:3px 7px;cursor:pointer;font-size:10.5px}',
       // ---------- 第二阶段：制造上下文向导 / 难度 / 相对成本 ----------
       '#rvMfgBar{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(245,165,36,.05);font-size:10.5px;flex:0 0 auto}' +
-      '#rvMfgSummary{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.8}' +
-      '#rvMfgCfg,#rvCtxSave,#rvCtxCancel,#rvCtxReset{flex:none;background:transparent;border:1px solid rgba(128,128,128,.4);border-radius:4px;color:inherit;padding:3px 7px;cursor:pointer;font-size:10.5px}' +
+      '#rvMfgSummary{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--txt,#e6e9ef);opacity:.92}' +
+      '#rvMfgCfg,#rvCtxSave,#rvCtxCancel,#rvCtxReset{flex:none;background:transparent;border:1px solid rgba(128,128,128,.4);border-radius:4px;color:var(--txt,#e6e9ef);padding:3px 7px;cursor:pointer;font-size:10.5px}' +
       '#rvCtxSave{border-color:rgba(74,158,255,.7);color:#8dc4ff}' +
       '#rvMfgGate{display:none;margin:6px 10px;padding:6px 8px;border:1px solid rgba(224,160,58,.6);background:rgba(224,160,58,.12);color:#f0b74d;border-radius:5px;font-size:11px;line-height:1.5;flex:0 0 auto}' +
       '#rvMfgForm{display:none;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.15);max-height:330px;overflow-y:auto;flex:0 0 auto}' +
-      '.rvCtxRow{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:11px}' +
-      '.rvCtxRow label{width:84px;flex:none;opacity:.75}' +
-      '.rvCtxRow input,.rvCtxRow select{flex:1;min-width:0;background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.35);border-radius:4px;color:inherit;padding:3px 5px;font-size:11px}' +
+      '.rvCtxRow{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:11px;color:var(--txt,#e6e9ef)}' +
+      '.rvCtxRow label{width:84px;flex:none;color:var(--txt,#e6e9ef);opacity:.92}' +
+      // 原生 select 弹出层由浏览器渲染：必须给不透明背景 + color-scheme:dark + option 显式配色，
+      // 否则深色主题的浅色文字会落到系统浅色下拉底上，形成「浅底浅字」不可读。
+      '.rvCtxRow input,.rvCtxRow select{flex:1;min-width:0;background:var(--panel2,#2b313a);color:var(--txt,#e6e9ef);color-scheme:dark;border:1px solid var(--line,#3a414c);border-radius:4px;padding:3px 5px;font-size:11px}' +
+      '.rvCtxRow select option{background:var(--panel2,#2b313a);color:var(--txt,#e6e9ef)}' +
+      '.rvCtxRow input::placeholder{color:var(--txt,#e6e9ef);opacity:.62}' +
       '.rvCtxReq{color:#f0b74d}' +
-      '#rvCtxHint{font-size:10px;opacity:.62;line-height:1.5;margin:4px 0 8px}' +
+      '#rvCtxHint{font-size:10px;color:var(--txt,#e6e9ef);opacity:.8;line-height:1.5;margin:4px 0 8px}' +
       '.rvCtxBtns{display:flex;gap:6px;justify-content:flex-end}' +
       '#rvAssessment{display:none;padding:9px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.04);flex:0 0 auto;max-height:300px;overflow-y:auto;font-size:11px}' +
       '.rvAsmHead{display:flex;align-items:baseline;gap:8px;margin-bottom:6px;flex-wrap:wrap}' +

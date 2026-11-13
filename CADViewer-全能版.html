@@ -11,11 +11,11 @@
      严格 CSP（去除 unsafe-inline）需待平台侧为单文件版提供 nonce 注入能力。 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; object-src 'none'; base-uri 'none'; worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:11434 http://127.0.0.1:11434">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
-<meta name="cad-viewer-version" content="1.9.2" data-page-node-id="v133version">
-<meta name="cad-viewer-build" content="2026-11-13T05:32:26.221Z" data-page-node-id="v130build">
+<meta name="cad-viewer-version" content="1.9.3" data-page-node-id="v133version">
+<meta name="cad-viewer-build" content="2026-11-13T08:04:35.158Z" data-page-node-id="v130build">
 <meta name="cad-viewer-deployment" content="single-file">
 <meta name="description" content="面向图纸规范性审查与可加工性审查的一体化工具 —— 图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助">
-<title>机械图纸智能审查平台 V1.9.2</title>
+<title>机械图纸智能审查平台 V1.9.3</title>
 <style>
   :root{
     --bg:#1a1d23; --panel:#22272e; --panel2:#2b313a; --line:#3a414c;
@@ -186,7 +186,7 @@
     <span data-page-node-id="R1UmC7kDo2zqD2UJBJEBxU">缩放 <b id="stZoom" data-page-node-id="09XIT6Hr16mCnsUAnjSF5Y">100%</b></span>
     <span data-page-node-id="XQYmhlnS84cldAfMnjxhO8">实体 <b id="stCount" data-page-node-id="lvGroIzBavWAppe29ED7q4">0</b></span>
     <span data-page-node-id="zumwo6HeDn1MAlJANDudw7">文件 <b id="stFile" data-page-node-id="1HahFUt6JPUxmVERRTOOfJ">无</b></span>
-    <span>版本 <b id="stVersion">v1.9.2</b></span><span title="免费 Beta 测试版">免费 Beta</span>
+    <span>版本 <b id="stVersion">v1.9.3</b></span><span title="免费 Beta 测试版">免费 Beta</span>
   </div>
 </div>
 
@@ -4497,7 +4497,7 @@ async function showFeedbackDialog(){
     +'<div class="code">'+escapeHtml(text).replace(/\n/g,'<br>')+'</div>'
     +'<p><b>请勿附带：</b>涉密图纸、API Key、分享码或客户隐私信息。</p>');
 }(function injectFeedbackButton(){if(document.getElementById('btnFeedback'))return;const help=document.getElementById('btnHelp');if(!help)return;const btn=document.createElement('button');btn.className='tb';btn.id='btnFeedback';btn.title='复制版本和浏览器诊断信息，便于反馈问题';btn.textContent='💬 反馈';btn.onclick=showFeedbackDialog;help.after(btn);})();
-document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.9.2',
+document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.9.3',
   `<p><b>机械图纸智能审查平台</b>——面向图纸规范性审查与可加工性审查的一体化工具。<br>图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助</p>
    <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg / .pdf 拖入窗口。PDF 图纸为查看型：分页预览、缩放/平移/翻页、导出当前页 PNG。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
@@ -35430,16 +35430,20 @@ const RULE_DISAMBIGUATION = {
       '#rvSessionExport{flex:none;background:transparent;border:1px solid rgba(128,128,128,.35);border-radius:4px;color:inherit;padding:3px 7px;cursor:pointer;font-size:10.5px}',
       // ---------- 第二阶段：制造上下文向导 / 难度 / 相对成本 ----------
       '#rvMfgBar{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(245,165,36,.05);font-size:10.5px;flex:0 0 auto}' +
-      '#rvMfgSummary{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.8}' +
-      '#rvMfgCfg,#rvCtxSave,#rvCtxCancel,#rvCtxReset{flex:none;background:transparent;border:1px solid rgba(128,128,128,.4);border-radius:4px;color:inherit;padding:3px 7px;cursor:pointer;font-size:10.5px}' +
+      '#rvMfgSummary{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--txt,#e6e9ef);opacity:.92}' +
+      '#rvMfgCfg,#rvCtxSave,#rvCtxCancel,#rvCtxReset{flex:none;background:transparent;border:1px solid rgba(128,128,128,.4);border-radius:4px;color:var(--txt,#e6e9ef);padding:3px 7px;cursor:pointer;font-size:10.5px}' +
       '#rvCtxSave{border-color:rgba(74,158,255,.7);color:#8dc4ff}' +
       '#rvMfgGate{display:none;margin:6px 10px;padding:6px 8px;border:1px solid rgba(224,160,58,.6);background:rgba(224,160,58,.12);color:#f0b74d;border-radius:5px;font-size:11px;line-height:1.5;flex:0 0 auto}' +
       '#rvMfgForm{display:none;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.15);max-height:330px;overflow-y:auto;flex:0 0 auto}' +
-      '.rvCtxRow{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:11px}' +
-      '.rvCtxRow label{width:84px;flex:none;opacity:.75}' +
-      '.rvCtxRow input,.rvCtxRow select{flex:1;min-width:0;background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.35);border-radius:4px;color:inherit;padding:3px 5px;font-size:11px}' +
+      '.rvCtxRow{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:11px;color:var(--txt,#e6e9ef)}' +
+      '.rvCtxRow label{width:84px;flex:none;color:var(--txt,#e6e9ef);opacity:.92}' +
+      // 原生 select 弹出层由浏览器渲染：必须给不透明背景 + color-scheme:dark + option 显式配色，
+      // 否则深色主题的浅色文字会落到系统浅色下拉底上，形成「浅底浅字」不可读。
+      '.rvCtxRow input,.rvCtxRow select{flex:1;min-width:0;background:var(--panel2,#2b313a);color:var(--txt,#e6e9ef);color-scheme:dark;border:1px solid var(--line,#3a414c);border-radius:4px;padding:3px 5px;font-size:11px}' +
+      '.rvCtxRow select option{background:var(--panel2,#2b313a);color:var(--txt,#e6e9ef)}' +
+      '.rvCtxRow input::placeholder{color:var(--txt,#e6e9ef);opacity:.62}' +
       '.rvCtxReq{color:#f0b74d}' +
-      '#rvCtxHint{font-size:10px;opacity:.62;line-height:1.5;margin:4px 0 8px}' +
+      '#rvCtxHint{font-size:10px;color:var(--txt,#e6e9ef);opacity:.8;line-height:1.5;margin:4px 0 8px}' +
       '.rvCtxBtns{display:flex;gap:6px;justify-content:flex-end}' +
       '#rvAssessment{display:none;padding:9px 10px;border-bottom:1px solid rgba(128,128,128,.15);background:rgba(128,128,128,.04);flex:0 0 auto;max-height:300px;overflow-y:auto;font-size:11px}' +
       '.rvAsmHead{display:flex;align-items:baseline;gap:8px;margin-bottom:6px;flex-wrap:wrap}' +

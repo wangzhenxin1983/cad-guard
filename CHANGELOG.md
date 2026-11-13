@@ -1,5 +1,15 @@
 # 变更记录
 
+## 1.9.3 - 2026-11-13（已发布 · WorkBuddy split 生产）
+
+### 修复制造上下文向导文字看不清
+
+- 根因：`.rvCtxRow input,.rvCtxRow select` 使用半透明背景 `rgba(128,128,128,.08)` + `color:inherit`；深色主题下浏览器原生 `<select>` 弹出层按系统浅色底渲染，浅色文字落在浅底上不可读（仅系统高亮的选中项可见）
+- 表单控件改为不透明 `var(--panel2,#2b313a)` 背景 + `var(--txt,#e6e9ef)` 文字，并加 `color-scheme:dark`；`option` 显式深底浅字，数字输入框 spinner 同步适配深色
+- 同步提升标签（opacity .75→.92）、底部说明（.62→.8）、输入 placeholder 与配置按钮/摘要的对比度
+- `test_mfg_assessment.cjs` 新增 5 项对比度断言（5 个 select 深色配色、option 文字/背景 WCAG 对比度 ≥ 4.5、浅字深底、标签/说明亮度、placeholder 显式浅色），专项 64→69 项
+- tag `v1.9.3`；审查引擎 `MODULE_VERSION` 保持 `0.21.0`，3D runtime hash 未变，域名与分享码不变
+
 ## 1.9.2 - 2026-11-13（已发布 · WorkBuddy split 生产）
 
 ### 精简审查中心侧栏入口

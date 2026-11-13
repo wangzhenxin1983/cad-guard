@@ -106,6 +106,58 @@ const chk = (n, ok, extra) => {
   chk('保存后标记已由用户确认', clean.confirmed === true && clean.savedProcess === 'cnc');
   chk('清空恢复未确认状态', clean.resetProcess === '', clean.resetProcess);
 
+  // ---------- C2. 向导表单对比度（原生 select 弹出层「浅底浅字」回归） ----------
+  const contrast = await p.evaluate(() => {
+    const lum = (rgb) => {
+      const m = String(rgb).match(/[\d.]+/g);
+      if (!m || m.length < 3) return 0;
+      const ch = m.slice(0, 3).map(Number).map(v => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    };
+    const ratio = (a, b) => {
+      const l1 = lum(a), l2 = lum(b);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const sels = Array.from(document.querySelectorAll('#rvMfgForm select'));
+    const sel = document.getElementById('rvCtxProcess');
+    const opt = sel && sel.querySelector('option');
+    const csOpt = opt ? getComputedStyle(opt) : null;
+    const lab = document.querySelector('.rvCtxRow label');
+    const hint = document.getElementById('rvCtxHint');
+    const inp = document.getElementById('rvCtxMaterial');
+    const ph = inp ? getComputedStyle(inp, '::placeholder') : null;
+    return {
+      selectCount: sels.length,
+      allDark: sels.length > 0 && sels.every(s => {
+        const c = getComputedStyle(s);
+        return c.colorScheme === 'dark' && !/rgba\(0, 0, 0, 0\)|transparent/.test(c.backgroundColor);
+      }),
+      optColor: csOpt ? csOpt.color : '', optBg: csOpt ? csOpt.backgroundColor : '',
+      optRatio: csOpt ? ratio(csOpt.color, csOpt.backgroundColor) : 0,
+      optLum: csOpt ? lum(csOpt.color) : 0, optBgLum: csOpt ? lum(csOpt.backgroundColor) : 1,
+      labelLum: lab ? lum(getComputedStyle(lab).color) : 0,
+      labelOpacity: lab ? Number(getComputedStyle(lab).opacity) : 0,
+      hintLum: hint ? lum(getComputedStyle(hint).color) : 0,
+      hintOpacity: hint ? Number(getComputedStyle(hint).opacity) : 0,
+      phLum: ph ? lum(ph.color) : 0, phOpacity: ph ? Number(ph.opacity) : 0,
+    };
+  });
+  chk('向导 5 个 select 全部启用深色原生配色且背景不透明',
+    contrast.selectCount === 5 && contrast.allDark,
+    JSON.stringify({ count: contrast.selectCount, allDark: contrast.allDark }));
+  chk('下拉选项文字/背景对比度 >= 4.5（WCAG AA）', contrast.optRatio >= 4.5,
+    contrast.optRatio.toFixed(2) + ':1 ' + contrast.optColor + ' on ' + contrast.optBg);
+  chk('下拉选项为浅色文字 + 深色不透明底', contrast.optLum >= 0.6 && contrast.optBgLum <= 0.1,
+    contrast.optLum.toFixed(3) + ' / ' + contrast.optBgLum.toFixed(3));
+  chk('标签与底部说明文字不再被压暗', contrast.labelLum >= 0.6 && contrast.hintLum >= 0.6 &&
+    contrast.labelOpacity >= 0.9 && contrast.hintOpacity >= 0.75,
+    JSON.stringify({ labelLum: contrast.labelLum, labelOpacity: contrast.labelOpacity, hintLum: contrast.hintLum, hintOpacity: contrast.hintOpacity }));
+  chk('输入提示文字有显式浅色且保持可辨识透明度', contrast.phLum >= 0.6 && contrast.phOpacity >= 0.6,
+    contrast.phLum.toFixed(3) + ' opacity=' + contrast.phOpacity);
+
   // ---------- D. 难度模型（确定性 / 置信度 / 缺失不按低风险） ----------
   const diff = await p.evaluate(() => {
     const C = window.CADManufacturingContext, D = window.CADReviewDifficulty;
