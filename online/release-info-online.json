@@ -1,6 +1,6 @@
 {
   "name": "CADViewer-WorkBuddy分包版",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "deploymentMode": "split",
   "onlineAssetStrategy": "multi-file",
   "shareCodeAssetSupport": true,
@@ -14,20 +14,20 @@
     "riskAccepted": true,
     "reviewDate": "2026-11-12"
   },
-  "buildTime": "2026-11-13T04:41:01.585Z",
-  "builtAt": "2026-11-13T04:41:01.585Z",
-  "gitCommit": "9bf1687689616db4c1704b10d0670417f2dbc05d",
-  "gitTag": "v1.9.0",
-  "gitDirty": false,
+  "buildTime": "2026-11-13T05:17:21.644Z",
+  "builtAt": "2026-11-13T05:17:21.644Z",
+  "gitCommit": "f3be4f8076b7b168b744660dd91890d5dc6740bc",
+  "gitTag": null,
+  "gitDirty": true,
   "lazy3D": true,
   "lazyPDF": true,
-  "sha256": "554f42878132085db24a491d591ca9ecd4c865c996110de721972d0cf1ea99ab",
-  "totalSize": 14867346,
-  "htmlSize": 3062127,
+  "sha256": "62f76241e03cb81f6cd3a34f49f3ee1759d7f40f5678d8c50fd266c570414fbc",
+  "totalSize": 14869334,
+  "htmlSize": 3063717,
   "runtime": {
-    "path": "3d-runtime.0b35d8e62a5efcc3.js",
-    "size": 11439064,
-    "sha256": "0b35d8e62a5efcc3ef9bd4228ef8857b0e65624b1b35112bb937f43b9eaa4edd"
+    "path": "3d-runtime.849afaf2e4225ac7.js",
+    "size": 11439462,
+    "sha256": "849afaf2e4225ac77b73a2ceca1601d140d7ebcf1887e11cd30e0ca99955041f"
   },
   "pdfRuntime": {
     "path": "pdf-runtime.93556adc612f17ed.js",
@@ -36,9 +36,9 @@
   },
   "distFiles": [
     {
-      "path": "3d-runtime.0b35d8e62a5efcc3.js",
-      "size": 11439064,
-      "sha256": "0b35d8e62a5efcc3ef9bd4228ef8857b0e65624b1b35112bb937f43b9eaa4edd"
+      "path": "3d-runtime.849afaf2e4225ac7.js",
+      "size": 11439462,
+      "sha256": "849afaf2e4225ac77b73a2ceca1601d140d7ebcf1887e11cd30e0ca99955041f"
     },
     {
       "path": "pdf-runtime.93556adc612f17ed.js",

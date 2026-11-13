@@ -3,7 +3,7 @@
 //   node scripts/check_online.cjs            # 默认双门禁全量
 //   node scripts/check_online.cjs --app      # 仅应用门禁（平台 backlog 不阻断应用回归）
 //   node scripts/check_online.cjs --platform # 仅平台门禁（独立列出安全头/压缩/缓存缺失）
-// 应用门禁：版本 / SHA-256 / 部署模式 / 70 条规则 / AI·审图·知识库 / 单文件 3D / 移动端 / 控制台错误
+// 应用门禁：版本 / SHA-256 / 部署模式 / 70 条规则 / AI·规范性与可加工性双入口·知识库 / 单文件 3D / 移动端 / 控制台错误
 // 平台门禁：HSTS / CSP / nosniff / Referrer-Policy / Permissions-Policy / 压缩 / 缓存
 const { resolvePlaywright, resolveEdge } = require('../CADViewer-3D/test_helpers.cjs');
 const { chromium } = resolvePlaywright();
@@ -142,7 +142,14 @@ async function appGate(buf, res){
     chk('app','构建时间元数据', !!meta.build, meta.build);
     chk('app','部署模式可识别', mode !== 'unknown', mode);
     chk('app','审图规则 >= 70', meta.rules >= 70, meta.rules);
-    chk('app','AI/审图入口', !!(await page.$('#btnAI')) && !!(await page.$('#btnReview')));
+    const entries = await page.evaluate(() => ({
+      ai: !!document.getElementById('btnAI'),
+      std: (document.getElementById('btnReviewStandard') || {}).textContent || '',
+      mfg: (document.getElementById('btnReviewMfg') || {}).textContent || '',
+      old: !!document.getElementById('btnReview'),
+    }));
+    chk('app','AI/双审查入口', entries.ai && /图纸规范性审查/.test(entries.std)
+        && /可加工性审查/.test(entries.mfg) && !entries.old, JSON.stringify(entries));
     chk('app','知识库/工艺能力/结构化抽取可用', meta.hasKB && meta.hasPC && meta.hasStructured, JSON.stringify(meta));
     chk('app','PDF 查看器入口可用', meta.hasPDF, JSON.stringify({hasPDF:meta.hasPDF,pdfLazy:meta.pdfLazy}));
     if (mode === 'public-split'){

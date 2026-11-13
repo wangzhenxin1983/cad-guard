@@ -1,4 +1,4 @@
-// CADReview 模块 —— 机械图纸硬规则审查 V0.19.0
+// CADReview 模块 —— 机械图纸硬规则审查 V0.21.0
 // 纯本地规则检查，不调用 LLM、不联网；结果在图面可点击定位。
 // 设计约束：
 //   - 只读 state.model，绝不修改图纸（不产生 undo 记录）
@@ -6215,6 +6215,11 @@
 
   // 可加工性审查唯一 UI 入口：未确认上下文时只提示，不运行规则、不评分、不写会话
   function runManufacturing(){
+    // 主页/3D 入口可能冷启动调用：侧栏懒创建且 .hidden 是 transform:translateX(100%)，
+    // 必须先注入样式、建好节点并解除 hidden，否则工艺门禁提示与向导在屏幕外。
+    styleOnce();
+    const sb = ensureSidebar();
+    if (sb) sb.classList.remove('hidden');
     const C = mfgMod();
     const ctx = C ? C.load() : null;
     const v = C ? C.validate(ctx) : { valid: false, message: '请先确认加工方式（制造上下文模块未加载）' };
@@ -6381,7 +6386,9 @@
       const v = C ? C.validate(ctx) : { valid: false, message: '请先确认加工方式（制造上下文模块未加载）' };
       if (!v.valid){
         _lastAssessment = null;
-        if (!rvEl('rvMfgGate')) ensureSidebar();
+        styleOnce();
+        const gateSb = ensureSidebar();
+        if (gateSb) gateSb.classList.remove('hidden');
         showMfgGate(v.message, true);
         renderAssessment();
         return null;   // 不运行规则、不评分、不写会话
@@ -6522,18 +6529,34 @@
     return issues;
   }
 
+  // 主页面双入口：两个模块各自直接运行，不再提供全量「审图」按钮。
   function injectButton(){
-    if (document.getElementById('btnReview')) return;
-    const anchor = document.getElementById('btnUndo');
-    const grp = anchor ? anchor.parentElement : document.getElementById('toolbar');
-    if (!grp) return;
-    const btn = document.createElement('button');
-    btn.className = 'tb';
-    btn.id = 'btnReview';
-    btn.title = '机械图纸硬规则审查：重复/矛盾标注、尺寸链闭合、标注值实测比对、标题栏完整性（纯本地）';
-    btn.textContent = '🔍 审图';
-    btn.onclick = () => run();
-    grp.appendChild(btn);
+    if (document.getElementById('btnReviewStandard') || document.getElementById('btnReviewMfg')) return;
+    const bar = document.getElementById('toolbar');
+    if (!bar) return;
+    const grp = document.createElement('div');
+    grp.className = 'grp';
+    const defs = [
+      { id: 'btnReviewStandard', text: '📐 图纸规范性审查',
+        title: '图纸规范性审查：检查图纸表达、标注完整性与制图标准符合性，不评价设计意图（纯本地）',
+        onClick: () => run({ module: 'drawing-standard' }) },
+      { id: 'btnReviewMfg', text: '⚙️ 可加工性审查',
+        title: '可加工性审查：需先确认加工方式/材料/批量；按指定工艺评估制造难度与相对成本（估算，不能替代供应商报价）',
+        onClick: () => runManufacturing() },
+    ];
+    defs.forEach(d => {
+      const btn = document.createElement('button');
+      btn.className = 'tb';
+      btn.id = d.id;
+      btn.title = d.title;
+      btn.textContent = d.text;
+      btn.onclick = d.onClick;
+      grp.appendChild(btn);
+    });
+    const ai = document.getElementById('btnAI');
+    const before = ai ? ai.parentElement : null;
+    if (before && before.parentElement === bar) bar.insertBefore(grp, before);
+    else bar.appendChild(grp);
   }
 
   window.CADReview = {

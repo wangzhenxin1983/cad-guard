@@ -1,5 +1,18 @@
 # 变更记录
 
+## 1.9.1 - 2026-11-13（已发布 · WorkBuddy split 生产）
+
+### 主页面 / 3D 双审查入口
+
+- 取消运行时注入的全量「🔍 审图」按钮（`#btnReview`），主页面改为两个独立入口：`#btnReviewStandard`（📐 图纸规范性审查）与 `#btnReviewMfg`（⚙️ 可加工性审查），点击即直接运行对应模块并打开结果侧栏
+- 3D 视图覆盖层同步拆分：`data-act="review-standard"` / `"review-mfg"`，不再有全量审图入口；保留侧栏 `zIndex=10001` 强制显示，并补 `classList.remove('hidden')`
+- 侧栏两张模块卡片 `#rvRunStandard` / `#rvRunMfg` 与「合并导出」保持不变
+- 修复冷启动点击可加工性入口时门禁提示不可见：`runManufacturing()` 与 `run()` 的工艺门禁分支补 `styleOnce()` + `ensureSidebar()` + `remove('hidden')` 三件套（`.hidden` 是 `transform:translateX(100%)`，门禁 `return null` 不经过 `renderReport()`）
+- 门禁断言同步：`check_online.cjs` 改为组合断言（仍 19 项，校验新入口存在且旧按钮下线）；`review_e2e.cjs` 改为两入口 + 旧按钮下线两项
+- 新增 `test_review_entries.cjs` 专项（双入口、门禁可见性、卡片保留、3D 入口、移动端无溢出），挂入 `test:full`
+- `core/renderer.js` 属 `lazy3D`，改动后重建 `online/3d-runtime.<hash>.js`；审查引擎 `MODULE_VERSION` 保持 `0.21.0`（未改规则集 / 会话 schema）
+- tag `v1.9.1`；域名与分享码不变
+
 ## 1.9.0 - 2026-11-13（已发布 · WorkBuddy split 生产）
 
 ### 第二阶段：可加工性审查 MVP

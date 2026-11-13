@@ -22,11 +22,16 @@ const chk = (n, ok, extra) => { console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n +
   const meta = await p.evaluate(() => ({
     version: window.CADReview ? window.CADReview.version : '',
     rules: window.CADReview ? Object.keys(window.CADReview._rules) : [],
-    hasButton: !!document.getElementById('btnReview'),
+    stdBtn: (document.getElementById('btnReviewStandard') || {}).textContent || '',
+    mfgBtn: (document.getElementById('btnReviewMfg') || {}).textContent || '',
+    oldBtn: !!document.getElementById('btnReview'),
   }));
   chk('审图模块已注入', !!meta.version, 'v' + meta.version);
   chk('70 条规则全部注册', meta.rules.length === 70, meta.rules.join(','));
-  chk('工具栏存在审图按钮', meta.hasButton);
+  chk('工具栏存在规范性与可加工性双入口',
+      /图纸规范性审查/.test(meta.stdBtn) && /可加工性审查/.test(meta.mfgBtn),
+      JSON.stringify({ std: meta.stdBtn, mfg: meta.mfgBtn }));
+  chk('原全量审图按钮已移除', !meta.oldBtn);
 
   // ---------- 规则单元测试（合成数据，不依赖图纸） ----------
   const unit = await p.evaluate(() => {

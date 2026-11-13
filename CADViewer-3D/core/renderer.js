@@ -72,7 +72,8 @@
       +    '<option value="step">⬇ 导出 STEP (AP214 三角网格，CAD标准交换)</option>'
       +    '<option value="obj">⬇ 导出 OBJ  (通用3D交换格式)</option>'
       +  '</select>'
-      +  '<button class="c3d-btn" data-act="review" title="机械图纸硬规则审查（3D DFM + 2D 尺寸规则）">🔍 审图</button>'
+      +  '<button class="c3d-btn" data-act="review-standard" title="图纸规范性审查（不评价设计意图）">📐 图纸规范性审查</button>'
+      +  '<button class="c3d-btn" data-act="review-mfg" title="可加工性审查（需先确认加工方式）">⚙️ 可加工性审查</button>'
       +  '<span class="c3d-sep"></span>'
       +  '<span id="c3dFile" style="color:#8b96a8;font-size:12px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>'
       +  '<button class="c3d-btn" data-act="back" style="border-color:#ff9f43;color:#ff9f43;margin-left:auto">✕ 返回 2D</button>'
@@ -187,12 +188,13 @@
     if (a === 'dup'){ duplicateSelected(); return; }
     if (a === 'del'){ deleteSelected(); return; }
     if (a === 'reset'){ resetSelected(); return; }
-    if (a === 'review'){
+    if (a === 'review-standard' || a === 'review-mfg'){
       if (window.CADReview && typeof window.CADReview.run === 'function'){
-        // 确保审图侧边栏可见（3D overlay z-index 9999，侧边栏要更高）
+        if (a === 'review-mfg' && typeof window.CADReview.runManufacturing === 'function') window.CADReview.runManufacturing();
+        else window.CADReview.run({ module: 'drawing-standard' });
+        // 3D overlay z-index 9999，侧边栏要更高；.hidden 是 transform，需显式解除
         const sb = document.getElementById('rvSidebar');
-        if (sb){ sb.style.zIndex = '10001'; sb.style.display = 'flex'; }
-        window.CADReview.run();
+        if (sb){ sb.style.zIndex = '10001'; sb.style.display = 'flex'; sb.classList.remove('hidden'); }
       } else { toast('审图模块未加载', true); }
       return;
     }

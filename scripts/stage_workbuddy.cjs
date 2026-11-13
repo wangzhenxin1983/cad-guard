@@ -60,7 +60,7 @@ const platformSecurity = {
   httpsEnforced: true,
   riskAccepted: true,
   riskOwner: '待指定',
-  reviewDate: '2026-11-12',
+  reviewDate: '2026-11-13',
   strictGateCommand: 'npm run test:online:platform:strict',
 };
 manifest.platformSecurity = platformSecurity;

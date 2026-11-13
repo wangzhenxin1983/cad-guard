@@ -11,11 +11,11 @@
      严格 CSP（去除 unsafe-inline）需待平台侧为单文件版提供 nonce 注入能力。 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; object-src 'none'; base-uri 'none'; worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:11434 http://127.0.0.1:11434">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
-<meta name="cad-viewer-version" content="1.9.0" data-page-node-id="v133version">
-<meta name="cad-viewer-build" content="2026-11-13T04:41:01.585Z" data-page-node-id="v130build">
+<meta name="cad-viewer-version" content="1.9.1" data-page-node-id="v133version">
+<meta name="cad-viewer-build" content="2026-11-13T05:17:21.644Z" data-page-node-id="v130build">
 <meta name="cad-viewer-deployment" content="split">
 <meta name="description" content="面向图纸规范性审查与可加工性审查的一体化工具 —— 图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助">
-<title>机械图纸智能审查平台 V1.9.0</title>
+<title>机械图纸智能审查平台 V1.9.1</title>
 <style>
   :root{
     --bg:#1a1d23; --panel:#22272e; --panel2:#2b313a; --line:#3a414c;
@@ -186,7 +186,7 @@
     <span data-page-node-id="R1UmC7kDo2zqD2UJBJEBxU">缩放 <b id="stZoom" data-page-node-id="09XIT6Hr16mCnsUAnjSF5Y">100%</b></span>
     <span data-page-node-id="XQYmhlnS84cldAfMnjxhO8">实体 <b id="stCount" data-page-node-id="lvGroIzBavWAppe29ED7q4">0</b></span>
     <span data-page-node-id="zumwo6HeDn1MAlJANDudw7">文件 <b id="stFile" data-page-node-id="1HahFUt6JPUxmVERRTOOfJ">无</b></span>
-    <span>版本 <b id="stVersion">v1.9.0</b></span><span title="免费 Beta 测试版">免费 Beta</span>
+    <span>版本 <b id="stVersion">v1.9.1</b></span><span title="免费 Beta 测试版">免费 Beta</span>
   </div>
 </div>
 
@@ -227,7 +227,7 @@
 <script>
 (function(){
   window.CAD_LAZY_3D = true;
-  window.CAD_3D_RUNTIME = "3d-runtime.0b35d8e62a5efcc3.js";
+  window.CAD_3D_RUNTIME = "3d-runtime.849afaf2e4225ac7.js";
   let pending = null;
   window.CADLoad3D = function(){
     if (window.CAD3D) return Promise.resolve(window.CAD3D);
@@ -4554,10 +4554,11 @@ async function showFeedbackDialog(){
     +'<div class="code">'+escapeHtml(text).replace(/\n/g,'<br>')+'</div>'
     +'<p><b>请勿附带：</b>涉密图纸、API Key、分享码或客户隐私信息。</p>');
 }(function injectFeedbackButton(){if(document.getElementById('btnFeedback'))return;const help=document.getElementById('btnHelp');if(!help)return;const btn=document.createElement('button');btn.className='tb';btn.id='btnFeedback';btn.title='复制版本和浏览器诊断信息，便于反馈问题';btn.textContent='💬 反馈';btn.onclick=showFeedbackDialog;help.after(btn);})();
-document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.9.0',
+document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.9.1',
   `<p><b>机械图纸智能审查平台</b>——面向图纸规范性审查与可加工性审查的一体化工具。<br>图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助</p>
    <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg / .pdf 拖入窗口。PDF 图纸为查看型：分页预览、缩放/平移/翻页、导出当前页 PNG。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
+   <p><b>审图入口</b>：工具栏「📐 图纸规范性审查」直接运行并出结果；「⚙️ 可加工性审查」需先在侧栏向导确认加工方式 / 材料 / 批量，未确认时只提示并展开向导（不评分、不写会话）。3D 视图覆盖层提供同名两个入口；审查中心侧栏的两张模块卡片与「合并导出」保持不变。</p>
    <p><b>选择</b>：单击对象，右侧显示属性，可改图层 / 线型 / 颜色。</p>
    <p><b>夹点修改</b>：选中后实体上出现方块夹点，拖动端点/圆心/半径即可改形（Ctrl+Z 撤销）。</p>
    <p><b>移动</b>：选中后拖动整体移动；方向键微移（Shift 加速）；Delete 删除。</p>
@@ -9560,7 +9561,7 @@ const RULE_DISAMBIGUATION = {
 </script>
 <!-- 机械图纸硬规则审查：只读 model，纯本地 -->
 <script>
-// CADReview 模块 —— 机械图纸硬规则审查 V0.19.0
+// CADReview 模块 —— 机械图纸硬规则审查 V0.21.0
 // 纯本地规则检查，不调用 LLM、不联网；结果在图面可点击定位。
 // 设计约束：
 //   - 只读 state.model，绝不修改图纸（不产生 undo 记录）
@@ -15777,6 +15778,11 @@ const RULE_DISAMBIGUATION = {
 
   // 可加工性审查唯一 UI 入口：未确认上下文时只提示，不运行规则、不评分、不写会话
   function runManufacturing(){
+    // 主页/3D 入口可能冷启动调用：侧栏懒创建且 .hidden 是 transform:translateX(100%)，
+    // 必须先注入样式、建好节点并解除 hidden，否则工艺门禁提示与向导在屏幕外。
+    styleOnce();
+    const sb = ensureSidebar();
+    if (sb) sb.classList.remove('hidden');
     const C = mfgMod();
     const ctx = C ? C.load() : null;
     const v = C ? C.validate(ctx) : { valid: false, message: '请先确认加工方式（制造上下文模块未加载）' };
@@ -15943,7 +15949,9 @@ const RULE_DISAMBIGUATION = {
       const v = C ? C.validate(ctx) : { valid: false, message: '请先确认加工方式（制造上下文模块未加载）' };
       if (!v.valid){
         _lastAssessment = null;
-        if (!rvEl('rvMfgGate')) ensureSidebar();
+        styleOnce();
+        const gateSb = ensureSidebar();
+        if (gateSb) gateSb.classList.remove('hidden');
         showMfgGate(v.message, true);
         renderAssessment();
         return null;   // 不运行规则、不评分、不写会话
@@ -16084,18 +16092,34 @@ const RULE_DISAMBIGUATION = {
     return issues;
   }
 
+  // 主页面双入口：两个模块各自直接运行，不再提供全量「审图」按钮。
   function injectButton(){
-    if (document.getElementById('btnReview')) return;
-    const anchor = document.getElementById('btnUndo');
-    const grp = anchor ? anchor.parentElement : document.getElementById('toolbar');
-    if (!grp) return;
-    const btn = document.createElement('button');
-    btn.className = 'tb';
-    btn.id = 'btnReview';
-    btn.title = '机械图纸硬规则审查：重复/矛盾标注、尺寸链闭合、标注值实测比对、标题栏完整性（纯本地）';
-    btn.textContent = '🔍 审图';
-    btn.onclick = () => run();
-    grp.appendChild(btn);
+    if (document.getElementById('btnReviewStandard') || document.getElementById('btnReviewMfg')) return;
+    const bar = document.getElementById('toolbar');
+    if (!bar) return;
+    const grp = document.createElement('div');
+    grp.className = 'grp';
+    const defs = [
+      { id: 'btnReviewStandard', text: '📐 图纸规范性审查',
+        title: '图纸规范性审查：检查图纸表达、标注完整性与制图标准符合性，不评价设计意图（纯本地）',
+        onClick: () => run({ module: 'drawing-standard' }) },
+      { id: 'btnReviewMfg', text: '⚙️ 可加工性审查',
+        title: '可加工性审查：需先确认加工方式/材料/批量；按指定工艺评估制造难度与相对成本（估算，不能替代供应商报价）',
+        onClick: () => runManufacturing() },
+    ];
+    defs.forEach(d => {
+      const btn = document.createElement('button');
+      btn.className = 'tb';
+      btn.id = d.id;
+      btn.title = d.title;
+      btn.textContent = d.text;
+      btn.onclick = d.onClick;
+      grp.appendChild(btn);
+    });
+    const ai = document.getElementById('btnAI');
+    const before = ai ? ai.parentElement : null;
+    if (before && before.parentElement === bar) bar.insertBefore(grp, before);
+    else bar.appendChild(grp);
   }
 
   window.CADReview = {
