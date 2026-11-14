@@ -32,6 +32,12 @@ function gitSourceDirty(){
       p.startsWith('release/CADViewer-全能版-') ||
       p === 'online/index.html' ||
       p === 'online/release-info-online.json' ||
+      p === 'online/privacy.html' ||
+      p === 'online/terms.html' ||
+      p === 'online/known-limitations.html' ||
+      p === 'online/beta-testing.html' ||
+      p === 'online/licenses.html' ||
+      p.startsWith('online/licenses/') ||
       p.startsWith('online/dist/')
     );
   });
@@ -223,6 +229,19 @@ for (const m of lazyPDFModules){
 }
 
 const htmlOut = path.join(ONLINE_DIR, 'index.html');
+// 在 body 末尾注入 legal footer
+const legalFooter = '<footer id="cadguard-legal-footer" style="text-align:center;padding:12px 16px 24px;color:#777;font-size:12px;line-height:1.8;border-top:1px solid #e8e8e8;margin-top:24px">' +
+  '<a href="privacy.html" target="_blank">隐私说明</a> · ' +
+  '<a href="terms.html" target="_blank">使用条款</a> · ' +
+  '<a href="licenses.html" target="_blank">第三方许可证</a> · ' +
+  '<a href="known-limitations.html" target="_blank">已知限制</a> · ' +
+  '<a href="beta-testing.html" target="_blank">Beta 测试说明</a>' +
+  '</footer>';
+// 只能注入页面末尾的 </body>：CADReview 等模块的审图报告模板字符串里也含 </body>，
+// 用 String.replace 会命中第一个并把 footer 塞进 JS 字符串字面量，导致整段模块脚本语法错误。
+const bodyEnd = html.lastIndexOf('</body>');
+if (bodyEnd < 0) throw new Error('未找到页面末尾的 </body> 锚点');
+html = html.slice(0, bodyEnd) + legalFooter + '\n' + html.slice(bodyEnd);
 fs.writeFileSync(htmlOut, html, 'utf8');
 const sha256 = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 const stat = f => fs.statSync(f).size;
@@ -244,6 +263,81 @@ const info = {
   distFiles: distFiles.map(f => ({ path: path.relative(ONLINE_DIR, f).replace(/\\/g, '/'), size: stat(f), sha256: sha256(f) })),
 };
 fs.writeFileSync(path.join(ONLINE_DIR, 'release-info-online.json'), JSON.stringify(info, null, 2) + '\n', 'utf8');
+
+// ── 法律静态页生成（不依赖 markdown 库，最小渲染） ──────────
+const LEGAL_PAGES = [
+  { src: path.join(ROOT, 'PRIVACY.md'),           dst: 'privacy.html',          title: '隐私说明' },
+  { src: path.join(ROOT, 'TERMS-OF-USE.md'),      dst: 'terms.html',            title: '使用条款' },
+  { src: path.join(ROOT, 'KNOWN-LIMITATIONS.md'), dst: 'known-limitations.html',title: '已知限制' },
+  { src: path.join(ROOT, 'BETA-TESTING.md'),      dst: 'beta-testing.html',     title: 'Beta 测试说明' },
+];
+function mdToSimpleHtml(mdText, pageTitle){
+  const escaped = mdText.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const lines = escaped.split(/\r?\n/);
+  const body = lines.map(line => {
+    if (/^#\s+/.test(line)) return '<h1>' + line.replace(/^#\s+/,'') + '</h1>';
+    if (/^##\s+/.test(line)) return '<h2>' + line.replace(/^##\s+/,'') + '</h2>';
+    if (/^###\s+/.test(line)) return '<h3>' + line.replace(/^###\s+/,'') + '</h3>';
+    if (/^[-*]\s+/.test(line)) return '<li>' + line.replace(/^[-*]\s+/,'') + '</li>';
+    if (/^\d+\.\s+/.test(line)) return '<li>' + line.replace(/^\d+\.\s+/,'') + '</li>';
+    if (line.trim() === '') return '<br>';
+    return '<p>' + line + '</p>';
+  }).join('\n');
+  return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<title>CAD Guard — ' + pageTitle + '</title>' +
+    '<style>body{font-family:-apple-system,Segoe UI,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.8;color:#222}' +
+    'h1{border-bottom:2px solid #3498db;padding-bottom:8px}h2{color:#2980b9;margin-top:32px}' +
+    'li{margin:4px 0}a{color:#3498db}code{background:#f4f4f4;padding:1px 5px;border-radius:3px;font-size:0.9em}' +
+    'footer{margin-top:48px;padding-top:16px;border-top:1px solid #ddd;color:#888;font-size:0.9em}' +
+    '</style></head><body>' + body +
+    '<footer><a href="index.html">← 返回应用</a></footer></body></html>';
+}
+for (const pg of LEGAL_PAGES){
+  if (fs.existsSync(pg.src)){
+    const md = fs.readFileSync(pg.src, 'utf8');
+    fs.writeFileSync(path.join(ONLINE_DIR, pg.dst), mdToSimpleHtml(md, pg.title), 'utf8');
+  }
+}
+
+// OCCT / occt-import-js 原始许可证（LGPL-2.1 合规）
+const LICENSES_DIR = path.join(ONLINE_DIR, 'licenses');
+fs.mkdirSync(LICENSES_DIR, { recursive: true });
+const OCCT_LICENSE_SRC = path.join(ROOT, 'CADViewer-3D', 'deps', 'package', 'dist');
+['license.occt.txt', 'license.occt-import-js.txt'].forEach(name => {
+  const src = path.join(OCCT_LICENSE_SRC, name);
+  if (fs.existsSync(src)) fs.copyFileSync(src, path.join(LICENSES_DIR, name));
+});
+const occtPkgLicense = path.join(ROOT, 'CADViewer-3D', 'deps', 'package', 'LICENSE.md');
+if (fs.existsSync(occtPkgLicense)) fs.copyFileSync(occtPkgLicense, path.join(LICENSES_DIR, 'occt-package-LICENSE.md'));
+
+// 第三方许可证汇总页
+const licensesHtml = '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+  '<title>CAD Guard — 第三方许可证</title>' +
+  '<style>body{font-family:-apple-system,Segoe UI,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.8;color:#222}' +
+  'h1{border-bottom:2px solid #3498db;padding-bottom:8px}h2{color:#2980b9;margin-top:32px}' +
+  'pre{background:#f7f7f7;padding:16px;border-radius:6px;overflow-x:auto;font-size:0.85em;white-space:pre-wrap;word-break:break-all}' +
+  'footer{margin-top:48px;padding-top:16px;border-top:1px solid #ddd;color:#888;font-size:0.9em}' +
+  '</style></head><body>' +
+  '<h1>第三方许可证</h1>' +
+  '<p>本项目在线公开版分发了以下开源组件。原始许可证文本已随同分发，点击链接可查看。</p>' +
+  '<h2>OCCT / Open CASCADE Technology</h2>' +
+  '<p>许可证：<strong>LGPL-2.1</strong>。occt-import-js 将 OCCT 核心编译为 WebAssembly，遵循相同许可证分发义务。</p>' +
+  '<ul>' +
+  '<li><a href="licenses/license.occt.txt">license.occt.txt</a> — OCCT 核心许可证</li>' +
+  '<li><a href="licenses/license.occt-import-js.txt">license.occt-import-js.txt</a> — occt-import-js 许可证</li>' +
+  '<li><a href="licenses/occt-package-LICENSE.md">occt-package-LICENSE.md</a> — npm 包完整许可证</li>' +
+  '</ul>' +
+  '<h2>Three.js</h2>' +
+  '<p>许可证：<a href="https://opensource.org/licenses/MIT" target="_blank">MIT License</a>。内嵌于离线单文件版；在线版通过 CDN 分发。</p>' +
+  '<h2>其他组件</h2>' +
+  '<p>fflate、pdf.js 等辅助库均为 MIT / BSD 宽松许可证。详见仓库 <code>CADViewer-3D/deps/package/</code> 目录。</p>' +
+  '<h2>LGPL-2.1 合规说明</h2>' +
+  '<p>本项目将 OCCT（LGPL-2.1）以 WebAssembly 形式作为独立可加载模块分发，遵循 LGPL-2.1 Section 6（"Combined Work"）的动态链接合规路径。许可证原文已在同目录分发，源代码请求请 <a href="mailto:support@example.com">联系作者</a>。</p>' +
+  '<footer><a href="index.html">← 返回应用</a></footer></body></html>';
+fs.writeFileSync(path.join(ONLINE_DIR, 'licenses.html'), licensesHtml, 'utf8');
+
 console.log('==== CAD Guard Online Split Build (' + DEPLOYMENT_MODE + ') ====');
 console.log('HTML:', (info.htmlSize / 1048576).toFixed(2) + ' MB');
 console.log('LAZY 3D:', path.basename(runtimeRel), (info.runtime.size / 1048576).toFixed(2) + ' MB');

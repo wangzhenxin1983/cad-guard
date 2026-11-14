@@ -62,6 +62,17 @@ if (fs.existsSync(OUT)) fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(SITE, { recursive: true });
 
 const sourceFiles = ['index.html', ...runtimeFiles, 'release-info-online.json'];
+// 自动包含所有额外静态页（legal/licenses/等），保留 online/ 目录结构
+for (const name of fs.readdirSync(ONLINE)){
+  const f = path.join(ONLINE, name);
+  const stat = fs.statSync(f);
+  if (stat.isDirectory()){
+    // 子目录如 licenses/ 整体拷贝
+    fs.cpSync(f, path.join(SITE, name), { recursive: true });
+  } else if (!sourceFiles.includes(name)){
+    copyFile(f, path.join(SITE, name));
+  }
+}
 for (const name of sourceFiles) copyFile(path.join(ONLINE, name), path.join(SITE, name));
 
 let configFiles = [];
