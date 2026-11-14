@@ -370,6 +370,13 @@
     return list;
   }
 
+  // ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+  // ┃  第一组：设计规范规则（DESIGN STANDARDS）                       ┃
+  // ┃  判定图纸本身是否符合工程标准，不依赖制造工艺能力。            ┃
+  // ┃  适用所有 CAD 文件：DWG / DXF / PDF 文本层 / STEP(2D 投影)    ┃
+  // ┃  共 42 条规则                                                 ┃
+  // ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
   // ---------- 规则 1：重复 / 矛盾标注 ----------
   function ruleDuplicateDims(dims){
     const groups = new Map();
@@ -2796,6 +2803,14 @@
   }
 
   // ---------- 规则 42：FDM 3D 打印悬垂角 ----------
+  // ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+  // ┃  第二组：制造可行性规则 — 3D mesh（MFG-3D）                   ┃
+  // ┃  需要 STEP/STL 等 3D mesh 数据才能判定的 DFM 规则。           ┃
+  // ┃  参数统一为 (meshSrcs, texts?) — 第一个参数必须是 mesh 数组   ┃
+  // ┃  来源：FreeCAD DFM / text-to-cad 项目（MIT / LGPL-2.1）      ┃
+  // ┃  共 23 条规则                                                 ┃
+  // ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
   // 任何三角面法向 Z 分量 < -0.5（即与 +Z 夹角 > 60°）→ 需要打印支撑。
   // 默认假设打印机沿 +Z 构建；如果零件坐标系不同，结果只是参考。
   function ruleFdmOverhang(meshSrcs){
@@ -2948,6 +2963,14 @@
   // =================================================================
 
   // ---------- 规则 45：3D 打印最小孔径 ----------
+  // ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+  // ┃  第三组：制造可行性规则 — 2D 文本（MFG-2D）                   ┃
+  // ┃  只需要 2D 图纸文本/尺寸就能判定的 DFM 规则。                  ┃
+  // ┃  参数统一为 (texts, model?) — 不需要 mesh 数组                ┃
+  // ┃  来源：FreeCAD DFM / text-to-cad 项目（MIT / LGPL-2.1）      ┃
+  // ┃  共 6 条规则                                                   ┃
+  // ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
   // DXF 上有孤立圆孔直径 < 2mm（FDM 默认下限，SLS 1.5mm，SLA 0.5mm）
   // 有"3D打印/FDM/打印/增材"关键词才触发，避免误伤普通 DXF
   function rulePrintMinHole(texts, model){
@@ -4360,6 +4383,12 @@
 
   // 有完整配合代号（H7/g6 / H7/js6 形式），但整段完全没 Ø⌀ 直径符号 —— 机械图里配合代号总是配基本尺寸出现。
   // 误报风险极低：独立的 H7/g6 没有基本尺寸参考，没有工程意义。
+  // ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+  // ┃  第一组（补遗）：后声明的设计规范规则                         ┃
+  // ┃  这 6 条 DESIGN 规则函数声明在 MFG 规则之后（历史顺序遗留）   ┃
+  // ┃  但 run() 调用逻辑上属于 DESIGN 模块                          ┃
+  // ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
   const FIT_FULL_RE = /[A-Ha-h][4-9]\s*[\/]\s*[A-Ha-h][4-9]/;
   const DIAM_RE = /[Ø⌀φΦ⦰]/;
   function ruleFitDetached(texts){
@@ -6396,6 +6425,7 @@
         dims = collectDims(state.model);
         texts = collectTexts(state.model);
         issues = [].concat(
+          // ── 第一组：设计规范规则（DESIGN）─────────────────────────
           ruleDuplicateDims(dims),
           ruleDimChains(dims),
           ruleMissingTolerance(dims, texts),
@@ -6437,7 +6467,7 @@
           ruleMinArcRadius(texts, state.model),
           ruleThreadOversizeHole(texts, state.model),
           ruleHoleArrayUneven(texts, state.model),
-          // text-to-cad / FreeCAD DFM 2D 规则翻译（MIT / LGPL-2.1）
+          // ── 第三组：制造可行性 — 2D 文本（MFG-2D） ──────────────────
           rulePrintMinHole(texts, state.model),
           ruleLaserOpenLoop(texts, state.model),
           ruleZeroAreaLoop(texts, state.model),
@@ -6450,6 +6480,7 @@
         const srcs = c3d.getMeshSrcs ? c3d.getMeshSrcs() : null;
         if (srcs && srcs.length){
           issues = issues.concat(
+            // ── 第二组：制造可行性 — 3D mesh（MFG-3D） ──────────────────
             ruleFdmOverhang(srcs),
             ruleSharpInteriorCorner(srcs),
             ruleThinWall3D(srcs),

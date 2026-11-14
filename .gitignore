@@ -32,5 +32,23 @@ CADViewer-3D/tests/fixtures/baselines/*.dwg.baseline.png
 release/workbuddy-stage/
 release/public-host/
 
+# 构建产物 — 每次 publish.cjs 自动生成，不可由 Git commit 重建
+release/*.html
+release/release-info*.json
+online/release-info-online.json
+online/dist/
+CADViewer-全能版.html
+CADViewer-编辑器.html
+
+# Cloudflare / Wrangler 本地凭证与临时目录
+.wrangler/
+.wrangler-home/
+.trae-cn/plugin-data/.wrangler/
+xdg.config/
+
+# 本地发布指纹
+.publish-fingerprint.json
+.review_e2e_last.json
+
 # 旧规则生成器诊断文件
 CADViewer-3D/review/rule-registry.generated.js

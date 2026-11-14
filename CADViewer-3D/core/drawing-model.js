@@ -3,6 +3,51 @@
  *  机械图纸智能审查平台 —— 面向图纸规范性审查与可加工性审查的一体化工具
  *  （单文件、无后端；图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助）
  *  纯 Canvas2D 渲染，无外部依赖。
+ * ============================================================
+ *
+ *  【架构地图 —— 4253 行，39 个节区，按依赖顺序排列】
+ *  ──────────────────────────────────────────────────────────────
+ *  所有节都共享闭包作用域的 `state` / `cv` / `ctx` / `stage` 四个对象。
+ *  物理上是一个文件，逻辑上是 6 层流水线 —— 前层输出后层输入。
+ *
+ *  Layer 1 · 基础（L13-L154）
+ *    state 对象 + 工具函数(fmt / round / lerp) + ACI 颜色表
+ *    被所有后续节读取
+ *
+ *  Layer 2 · 解析（L155-L386）
+ *    DXF 文本 → state.model（entities[] + blocks{} + layers{}）
+ *    写: state.model, state.bounds
+ *    读: 无依赖（纯输入）
+ *
+ *  Layer 3 · 扁平化（L387-L982）
+ *    model.entities → state.drawables[]（按视图展开 + 块展开 + 标注符号化）
+ *    写: state.drawables, state.bounds
+ *    读: state.model, state.view
+ *
+ *  Layer 4 · 渲染（L983-L2301）
+ *    坐标变换 W2S/S2W → drawables → ctx 路径 → 文本轮廓聚簇 → 对象捕捉 → 命中测试
+ *    写: 无持久 state（只改 ctx）
+ *    读: state.drawables, state.view, state.selected
+ *
+ *  Layer 5 · 加载/导出（L2302-L2670）
+ *    文件加载调度 → DWG WASM → Worker 化 → UI 初始化 → 图层面板
+ *    读: state.model
+ *    写: state.view, state.fileName, state.layerVisible
+ *
+ *  Layer 6 · 编辑/交互（L2671-L4318）
+ *    修改(格式刷/偏移/列阵/旋转) → 导出 DXF → V2 绘图 → 标注 → 夹点 → 交互
+ *    读: state.drawables, state.selected, state.view
+ *    写: state.model (undo 前深拷贝), state.undoStack, state.redoStack
+ *
+ *  Layer 7 · 启动（L4319-L末尾）
+ *    工具栏绑定 + 侧栏 + 模态 + onload 初始化
+ *
+ *  【拆分时机判断】
+ *    这个文件还能再撑 ~6 个月。如果要物理拆（按文件分）：
+ *    ① 先把 `state` 抽到独立 `cad-state.js` 作为命名空间导出
+ *    ② 再把 Layer 2/3/4 各拆成 parser.js / flatter.js / renderer.js
+ *    ③ 编辑和交互还得留在一个文件（互相调用太多）
+ *    总计 ~3 天工作量，改动量 ~60% 行。
  * ============================================================ */
 window.CAD_APP_VERSION = '1.7.1';
 
