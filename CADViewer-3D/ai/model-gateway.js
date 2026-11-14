@@ -27,13 +27,16 @@
     wbModel:  'cad3d_ai_wbmodel',    // WorkBuddy 通道选中的 model id
   };
   // WorkBuddy 内置模型通道（免密钥）。publishableKey 为公开值，允许内嵌源码；禁止写入日志。
-  // ⚠️ 该通道依赖的在线域名 cad-editor.app.workbuddy.host 已于 2026-11 下线（404），WB 模型通道正式停用。
-  //    公开版（public-split）通过 CAD_PUBLIC_AI_MODE='byok-only' 一律回退「自定义 API / Ollama」，
-  //    构建时由 build_online_split.cjs 擦除该域名引用；本地单文件版（桌面）代码路径保留但生产端点不可用。
+  // ⚠️ 该通道依赖的在线域名 cad-editor.app.workbuddy.host 已于 2026-11-14 下线（404），WB 模型通道自此「彻底停用」：
+  //    公开版（public-split）经 CAD_PUBLIC_AI_MODE='byok-only' 回退；桌面单文件版经 WB_CHANNEL_DISABLED 在运行时关闭该来源
+  //    （默认 custom、来源按钮置灰显示「已下线」、loadWBModels / getRequestConfig 直接报错，不再触碰失效端点）。
+  //    两个构建（build_online_split / build_single_all）均擦除失效域名与发布密钥。
   const WB_CFG = {
     endpoint:       'https://cad-editor.app.workbuddy.host',
     publishableKey: 'wbpk_REMOVED',
   };
+  // 2026-11-14：WB 托管模型通道彻底停用（域名已下线）。所有构建一律关闭该来源，避免静默保留失效链接。
+  const WB_CHANNEL_DISABLED = true;
   // V1.5.2 产品决策：在线版 WB 通道锁定平台指定模型，用户不可自选（自定义 API 通道不受影响）。
   // 生成直接使用锁定 id，不依赖模型目录是否成功加载；目录仅作状态展示。
   const WB_LOCKED_MODEL = 'hy3';                                   // 混元思考模型（目录 id，enabled，x0.00 积分）
@@ -392,11 +395,12 @@
     ui.model.value = localStorage.getItem(LS.model) || '';
     // file:// 降级：WorkBuddy 选项置灰并标注（服务端按来源域名校验，本地 file:// 打不开此通道），
     // 自动选中「自定义 API」。检测在面板初始化完成，不依赖网络。
-    if (IS_FILE && ui.srcWb){
+    if ((IS_FILE || WB_CHANNEL_DISABLED) && ui.srcWb){
       ui.srcWb.disabled = true;
-      ui.srcWb.textContent = 'WorkBuddy 模型（仅在线版可用）';
-      ui.srcWb.title = 'WorkBuddy 内置模型通道需要在线环境：请从在线版 cad-editor.app.workbuddy.host 打开使用'
-        + '（服务端按来源域名校验，本地 file:// 无法访问此通道）';
+      ui.srcWb.textContent = 'WorkBuddy 模型（已下线）';
+      ui.srcWb.title = WB_CHANNEL_DISABLED
+        ? 'WorkBuddy 内置模型通道已于 2026-11-14 停用（已下线），请使用自定义 API 或本地 Ollama'
+        : 'WorkBuddy 内置模型通道需要在线环境：请从在线版打开使用（服务端按来源域名校验，本地 file:// 无法访问此通道）';
     }
     // 模型来源：file:// 强制「自定义 API」；否则恢复上次选择，默认「WorkBuddy 模型」
     // （初始化阶段不拉模型目录，懒加载：面板打开或用户切换来源时才发起）
@@ -482,11 +486,11 @@
   let provider = 'custom';
   // 实际生效的来源：file:// 与 public-split 一律 custom；私有在线版才允许 wb。
   function effectiveProvider(){
-    if (IS_FILE || BYOK_ONLY) return 'custom';
+    if (IS_FILE || BYOK_ONLY || WB_CHANNEL_DISABLED) return 'custom';
     return localStorage.getItem(LS.provider) === 'custom' ? 'custom' : 'wb';
   }
   function setProvider(p, save){
-    if (IS_FILE || BYOK_ONLY) p = 'custom';
+    if (IS_FILE || BYOK_ONLY || WB_CHANNEL_DISABLED) p = 'custom';
     provider = (p === 'wb') ? 'wb' : 'custom';
     if (ui.srcWb){
       ui.srcWb.classList.toggle('on', provider === 'wb');
@@ -740,6 +744,7 @@
     if (!ui.consent.checked) throw new Error('请先勾选数据发送确认');
     if (provider === 'wb'){
       if (IS_FILE) throw new Error('WorkBuddy 模型仅在线版可用：请从 cad-editor.app.workbuddy.host 打开后使用');
+      if (WB_CHANNEL_DISABLED) throw new Error('WorkBuddy 模型通道已于 2026-11-14 停用（已下线），请使用自定义 API 或本地 Ollama');
       // V1.5.2 锁定：固定平台指定模型，不依赖模型目录加载状态
       return { provider: 'wb', model: WB_LOCKED_MODEL };
     }
@@ -816,6 +821,7 @@
     return sdk;
   }
   async function getWBClient(){
+    if (WB_CHANNEL_DISABLED) throw new Error('WorkBuddy 模型通道已停用（已下线）');
     if (BYOK_ONLY) throw new Error('免费公开版不提供平台 AI，请使用自定义 API 或本地 Ollama');
     if (wbClient) return wbClient;
     const sdk = getWbSdk();
@@ -832,6 +838,7 @@
   // 拉取并填充模型下拉：过滤 disabled===true；展示 name ?? id；空目录是合法结果（明确提示）
   async function loadWBModels(){
     if (wbModelsLoading) return;
+    if (WB_CHANNEL_DISABLED){ setWbState('WorkBuddy 模型通道已停用（已下线），请使用自定义 API 或本地 Ollama', 'err'); return; }
     if (BYOK_ONLY){ setWbState('免费公开版不提供平台 AI；请使用自定义 API 或本地 Ollama', 'err'); return; }
     if (IS_FILE){ setWbState('WorkBuddy 模型仅在线版可用（本地 file:// 已禁用）', 'err'); return; }
     wbModelsLoading = true;
@@ -1432,6 +1439,7 @@
       // 模型来源（WorkBuddy / 自定义 API）
       IS_FILE,
       BYOK_ONLY,
+      WB_CHANNEL_DISABLED,
       get provider(){ return provider; },
       setProvider,
       effectiveProvider,

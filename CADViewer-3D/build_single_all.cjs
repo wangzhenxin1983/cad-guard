@@ -76,13 +76,25 @@ for (const m of MODULES){
     if (!code.includes(loaderOld)) throw new Error('dwg lazy loader not found');
     code = code.replace(loaderOld, loaderNew);
   }
+  // 2026-11-14：WB 托管模型通道彻底停用（域名已下线）。桌面成品同样擦除失效域名与发布密钥，
+  // 与公开构建（build_online_split）保持一致的安全口径，避免单机分发的成品残留死链接/密钥。
+  if (m.src === 'ai/model-gateway.js'){
+    const before = code;
+    code = code.replace(/publishableKey:\s*'wbpk_[^']*'/, "publishableKey: ''");
+    code = code.replace(/cad-editor\.app\.workbuddy\.host/g, '(已下线)');
+    if (code === before) throw new Error('桌面成品未移除 WorkBuddy publishable key');
+  }
   const safe = code.replace(/<\/script>/gi, '<\\/script>');
   out = out.replace(tag, function(){ return '<script>\n' + safe + '\n</script>'; });
 }
 if (out.includes('__APP_VERSION__') || out.includes('__BUILD_TIME__') || out.includes('__DEPLOYMENT_MODE__')) throw new Error('成品仍含未替换占位符');
-for (const marker of ['CADAI', 'CADReview', 'CAD3D', 'CADPDF', 'wbpk_REMOVED']){
+for (const marker of ['CADAI', 'CADReview', 'CAD3D', 'CADPDF']){
   if (!out.includes(marker)) throw new Error('成品缺少关键标记: ' + marker);
 }
+// WB 模型通道已于 2026-11-14 停用：桌面成品不得残留失效域名，不得残留本应用发布密钥 wbpk_REMOVED
+// （注：wbc_sdk.global.js 内含通用 /^wbpk_/ 前缀处理逻辑，属惰性死代码，不携带本应用密钥，允许保留）
+if (out.includes('cad-editor.app.workbuddy.host')) throw new Error('桌面成品残留 WB 失效域名');
+if (out.includes('wbpk_REMOVED')) throw new Error('桌面成品残留 WB 应用发布密钥');
 
 const dest = path.join(ROOT, 'CADViewer-全能版.html');
 const releaseDir = path.join(ROOT, 'release');
