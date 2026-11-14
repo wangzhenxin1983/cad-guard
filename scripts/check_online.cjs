@@ -104,10 +104,33 @@ async function platformGate(res){
 async function appGate(buf, res){
   console.log('=== APP GATE (应用门禁) ===');
 
+  // 读取线上发布元数据：既用于自洽校验，也用于按部署模式选择本地基准
+  let onlineMeta = null;
+  try {
+    const metaUrl = new URL('release-info-online.json', safeTarget(target)).toString();
+    const metaRes = await fetch(metaUrl, { redirect: 'follow' });
+    if (metaRes.ok) onlineMeta = JSON.parse(Buffer.from(await metaRes.arrayBuffer()).toString('utf8'));
+  } catch (_e) {}
+  // 元数据不可用时回退到入口 HTML 的部署模式 meta
+  const htmlMode = (buf.toString('utf8').match(/<meta\s+name="cad-viewer-deployment"\s+content="([^"]+)"/i) || [])[1] || '';
+  const deployMode = (onlineMeta && onlineMeta.deploymentMode) || htmlMode || '';
+
   // SHA-256 与本地生产包比对（线上 HTML 须与本地生产包逐字节一致）
   const onlineSha = crypto.createHash('sha256').update(buf).digest('hex');
-  // 本地生产包优先取部署源 localDir（工作/CAD编辑器在线版），缺失时回退到暂存包
-  let localPkg = process.env.CAD_LOCAL_PKG || path.resolve(__dirname, '..', '..', 'CAD编辑器在线版', 'index.html');
+
+  // 独立自洽校验：线上入口 SHA 必须与线上元数据自声明一致（与本地基准无关）
+  const declaredSha = onlineMeta && onlineMeta.sha256;
+  chk('app','线上 index SHA 与 release-info 声明一致',
+    !!declaredSha && declaredSha === onlineSha,
+    declaredSha ? (onlineSha.slice(0, 16) + ' / 声明 ' + String(declaredSha).slice(0, 16)) : 'release-info-online.json 不可读或缺少 sha256');
+
+  // 本地基准按 deploymentMode 自动选择：public-split 与 WorkBuddy split 是不同产物，不能互比
+  // CAD_LOCAL_PKG 保留最高优先级，便于临时比对任意候选包
+  const LOCAL_BASELINE = {
+    'public-split': path.resolve(__dirname, '..', 'release', 'public-host', 'cloudflare-pages', 'site', 'index.html'),
+    'split': path.resolve(__dirname, '..', '..', 'CAD编辑器在线版', 'index.html'),
+  };
+  let localPkg = process.env.CAD_LOCAL_PKG || LOCAL_BASELINE[deployMode] || LOCAL_BASELINE['split'];
   if (!fs.existsSync(localPkg)){
     const alt = path.resolve(__dirname, '..', 'release', 'workbuddy-stage', 'single', 'site', 'index.html');
     if (fs.existsSync(alt)) localPkg = alt;
@@ -116,9 +139,10 @@ async function appGate(buf, res){
   if (fs.existsSync(localPkg)){
     const localSha = crypto.createHash('sha256').update(fs.readFileSync(localPkg)).digest('hex');
     shaOk = onlineSha === localSha;
-    shaDetail = shaOk ? onlineSha.slice(0, 16) : (onlineSha.slice(0, 16) + ' vs ' + localSha.slice(0, 16));
+    shaDetail = (shaOk ? onlineSha.slice(0, 16) : (onlineSha.slice(0, 16) + ' vs ' + localSha.slice(0, 16)))
+      + ' | mode=' + (deployMode || 'unknown') + ' | 基准=' + path.basename(path.dirname(localPkg)) + '/' + path.basename(localPkg);
   } else {
-    shaDetail = '本地生产包不存在: ' + localPkg;
+    shaDetail = '本地生产包不存在: ' + localPkg + ' (mode=' + (deployMode || 'unknown') + ')';
   }
   chk('app','SHA-256 与本地生产包一致', shaOk, shaDetail);
 
@@ -267,8 +291,8 @@ async function appGate(buf, res){
     if (STRICT_PLATFORM){
       failed = true;
     } else {
-      console.warn('KNOWN LIMITATION | WorkBuddy 平台当前不支持自定义安全响应头/压缩；已记录为平台残余风险。');
-      console.warn('STRICT MODE | 使用 --strict-platform 可在未来平台支持后恢复阻断。');
+      console.warn('PLATFORM FAIL | 当前部署平台存在安全头/压缩缺失，明细见上方 FAIL 行；请勿沿用「WorkBuddy 平台不支持」的旧结论，Cloudflare Pages 已实测 7/7。');
+      console.warn('STRICT MODE | 使用 --strict-platform 可将平台门禁改为阻断。');
     }
   }
   if (failed) process.exitCode = 1;

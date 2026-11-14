@@ -1,6 +1,6 @@
-﻿# 公开静态托管（可选，暂不启用）
+﻿# 公开静态托管（现行生产）
 
-> 当前生产仍使用 WorkBuddy 分享码单文件版。本目录仅在以后迁移公开静态托管时使用。
+> 现行公开生产为 `https://cad-guard.pages.dev/`（Cloudflare Pages，`public-split`，公开访问、无分享码）。WorkBuddy 分享码版已下线（域名返回 404），本目录是现行发布配置的唯一来源。
 
 公开版使用 `public-split`：入口和 3D/PDF runtime 都不需要分享码。公开版 AI 只允许 BYOK 或本地 Ollama。
 
@@ -16,7 +16,7 @@ npm run publish:online:public-split
 release/workbuddy-stage/public-split/site/
 ```
 
-## 2. Cloudflare Pages（首选免费方案，需实测目标地区可达性）
+## 2. Cloudflare Pages（现行生产）
 
 ```powershell
 npm run stage:public:cloudflare
@@ -28,16 +28,18 @@ npm run stage:public:cloudflare
 release/public-host/cloudflare-pages/site/
 ```
 
-该目录会包含根级 `_headers`。可直接在 Cloudflare Pages 控制台上传该目录，或使用：
+该目录包含根级 `_headers`（CSP 必须同时含 `'wasm-unsafe-eval'` 与 `'unsafe-eval'`，否则 3D/STEP 不可用）。部署到固定生产地址：
 
 ```powershell
-npx wrangler pages deploy "release/public-host/cloudflare-pages/site" --project-name <项目名>
+npx wrangler pages deploy "release/public-host/cloudflare-pages/site" --project-name cad-guard --branch main
 ```
 
-之后绑定自定义域名，并用公开 URL 运行：
+> 注意：本机上 `stage:public:cloudflare` 的 Node 暂存脚本可能静默崩溃（子进程 `0xC0000409`）并清空输出目录；此时改用系统 `cp` 从 `online/` 逐文件重建 `site/`，并复核 SHA、公开性与内联脚本语法。
+
+用生产地址运行门禁（`check_online` 会按 `deploymentMode` 自动选择本地基准）：
 
 ```powershell
-$env:CAD_ONLINE_URL='https://你的域名/'
+$env:CAD_ONLINE_URL='https://cad-guard.pages.dev/'
 npm run test:online:app
 npm run test:online:platform
 ```

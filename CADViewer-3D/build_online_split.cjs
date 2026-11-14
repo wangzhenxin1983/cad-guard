@@ -250,7 +250,11 @@ const allFiles = [htmlOut, ...distFiles];
 const info = {
   name: PUBLIC_SPLIT ? 'CADViewer-公开分包版' : 'CADViewer-WorkBuddy分包版', version: APP_VERSION,
   deploymentMode: DEPLOYMENT_MODE, onlineAssetStrategy: 'multi-file', shareCodeAssetSupport: !PUBLIC_SPLIT, publicAccess: PUBLIC_SPLIT, aiMode: PUBLIC_SPLIT ? 'byok-only' : 'platform-and-byok', workBuddySdkIncluded: !PUBLIC_SPLIT, deployable: true,
-  platformSecurity: { customHeadersSupported: false, compressionManagedByPlatform: false, riskAccepted: true, reviewDate: '2026-11-12' },
+  // 平台能力按部署模式如实记录：Cloudflare Pages 由 _headers 下发完整安全响应头、
+  // 由平台管理 Brotli 压缩与内容哈希 immutable 缓存；WorkBuddy 托管不具备这些能力。
+  platformSecurity: PUBLIC_SPLIT
+    ? { customHeadersSupported: true, compressionManagedByPlatform: true, httpsEnforced: true, immutableCacheConfigured: true, headerSource: '_headers', compression: 'br', riskAccepted: true, riskOwner: '史塔克（Stark）', reviewDate: '2026-11-14', verification: 'npm run test:online:platform 7/7' }
+    : { customHeadersSupported: false, compressionManagedByPlatform: false, httpsEnforced: true, immutableCacheConfigured: false, riskAccepted: true, riskOwner: '史塔克（Stark）', reviewDate: '2026-11-14' },
   buildTime: BUILD_TIME, builtAt: BUILD_TIME,
   gitCommit, gitTag, gitDirty,
   lazy3D: true,

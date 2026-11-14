@@ -1,5 +1,16 @@
 # 变更记录
 
+## 1.9.4 - 2026-11-14（已发布 · Cloudflare Pages 公开生产）
+
+### 发布可追溯性与公开版合规收口
+
+- **P0-1 发布包来自脏工作区**：全部源码/文档改动先提交到干净工作区并打 tag `v1.9.4`，再从该干净提交重建 `public-split`，`release-info-online.json` 的 `gitDirty=false`、`gitTag=v1.9.4`、`gitCommit` 与 tag 一致；生产地址固定 `https://cad-guard.pages.dev/`
+- **P0-2 `check_online` SHA 基准错误**：不再固定比对 WorkBuddy split 镜像；按线上 `deploymentMode` 自动选择本地基准（`public-split` → `release/public-host/cloudflare-pages/site/index.html`，`split` → `工作\CAD编辑器在线版\index.html`），`CAD_LOCAL_PKG` 保留最高优先级；新增「线上 index SHA === 线上 release-info 声明 sha256」独立校验，应用门禁 25→26 项
+- **P0-3 风险负责人未指定**：重写 `SECURITY-RISK-ACCEPTANCE.md` 为 Cloudflare Pages 公开版前提（平台门禁实测 7/7），落实 Beta 风险负责人 / 反馈处理负责人 / 安全事件联系人 / 下线与回滚负责人四角色（均由史塔克兼任），并记录 `'unsafe-eval'` 的功能必要性与接受措施
+- **P0-4 发布元数据不符**：`build_online_split.cjs` 与 `stage_workbuddy.cjs` 的 `platformSecurity` 按部署模式如实生成；`public-split` 的 `customHeadersSupported` / `compressionManagedByPlatform` 改为 `true`，附 `headerSource='_headers'`、`compression='br'` 与验证命令；`deploy/public-static/README.md` 去掉「暂不启用」旧结论
+- 合规页面（隐私 / 使用条款 / 已知限制 / Beta 说明 / 第三方许可）与 CSP 的 `blob:` `'wasm-unsafe-eval'` `'unsafe-eval'` 三条指令一并纳入本版本
+- 审查引擎 `MODULE_VERSION` 保持 `0.21.0`；3D/PDF runtime hash 未变
+
 ## 1.9.3 - 2026-11-13（已发布 · WorkBuddy split 生产）
 
 ### 修复制造上下文向导文字看不清

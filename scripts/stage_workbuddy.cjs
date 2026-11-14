@@ -54,13 +54,17 @@ if(SINGLE){
   manifest={target:'workbuddy-cloud',deploymentMode:'split',publicAccess:false,shareCodeRequired:true,aiMode:'platform-and-byok',deployable:true,entry:'index.html',uploadDirectory:'site',shareCodePropagation:'loader-appends-query-to-root-runtime',requiredPlatformCapabilities:['root-level-multi-file-hosting','sharecode-query-on-root-assets','custom-security-headers-or-platform-approved-equivalent','brotli-or-gzip-compression','javascript-mime','versioned-rollback'],note:'WorkBuddy 生产：根级 3D/PDF runtime；runtime 请求传播入口 sharecode；平台 AI 保留。'};
  }
 }
+// 平台能力按实际目标记录：公开静态托管（Cloudflare Pages）由 _headers 下发安全响应头、
+// 由平台管理 Brotli 压缩与 immutable 缓存；WorkBuddy 托管不具备这些能力。
+const isPublicStatic = manifest.target === 'public-static-host';
 const platformSecurity = {
-  customHeadersSupported: false,
-  compressionManagedByPlatform: false,
+  customHeadersSupported: isPublicStatic,
+  compressionManagedByPlatform: isPublicStatic,
   httpsEnforced: true,
+  immutableCacheConfigured: isPublicStatic,
   riskAccepted: true,
-  riskOwner: '待指定',
-  reviewDate: '2026-11-13',
+  riskOwner: '史塔克（Stark）',
+  reviewDate: '2026-11-14',
   strictGateCommand: 'npm run test:online:platform:strict',
 };
 manifest.platformSecurity = platformSecurity;
