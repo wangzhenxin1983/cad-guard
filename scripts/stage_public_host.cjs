@@ -27,7 +27,44 @@ const HASH_RE = /^(3d|pdf)-runtime\.[0-9a-f]+\.js$/;
 
 function fail(message){ console.error('FAIL | ' + message); process.exit(1); }
 function sha256(file){ return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'); }
-function copyFile(src, dst){ fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.copyFileSync(src, dst); }
+// 鲁棒文件操作：应对实时杀软（如 360）对批量增删的锁/拦截，避免原生层崩溃（0xC0000409 / STATUS_STACK_BUFFER_OVERRUN）
+function retry(op, label){
+  let lastErr;
+  for (let attempt = 0; attempt < 6; attempt++){
+    try { return op(); }
+    catch (e){
+      lastErr = e;
+      if (e && (e.code === 'EBUSY' || e.code === 'EPERM' || e.code === 'ENOENT')){
+        const t = 80 * (attempt + 1);
+        const buf = new Int32Array(new SharedArrayBuffer(4));
+        Atomics.wait(buf, 0, 0, t);
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw lastErr;
+}
+function mkdirp(dir){ retry(() => fs.mkdirSync(dir, { recursive: true }), 'mkdir ' + dir); }
+function copyFile(src, dst){ mkdirp(path.dirname(dst)); retry(() => fs.copyFileSync(src, dst), 'copy ' + dst); }
+function removeRobust(target){
+  try {
+    const st = fs.statSync(target);
+    if (st.isDirectory()){
+      for (const c of fs.readdirSync(target)) removeRobust(path.join(target, c));
+      retry(() => fs.rmdirSync(target), 'rmdir ' + target);
+    } else {
+      retry(() => fs.unlinkSync(target), 'unlink ' + target);
+    }
+  } catch (e){ if (!(e && e.code === 'ENOENT')) console.warn('WARN | 清理跳过: ' + target + ' (' + (e && e.code) + ')'); }
+}
+function cpDirRobust(src, dst){
+  mkdirp(dst);
+  for (const name of fs.readdirSync(src)){
+    const s = path.join(src, name), d = path.join(dst, name);
+    if (fs.statSync(s).isDirectory()) cpDirRobust(s, d); else copyFile(s, d);
+  }
+}
 function walk(dir, base){
   const out = [];
   for (const name of fs.readdirSync(dir)){
@@ -58,8 +95,8 @@ if (!runtimeFiles.some(n => /^pdf-runtime\./.test(n))) fail('缺少 PDF runtime'
 if (!fs.existsSync(path.join(ONLINE, 'index.html'))) fail('缺少 online/index.html');
 
 if (!OUT.startsWith(OUT_ROOT + path.sep)) fail('输出目录越界');
-if (fs.existsSync(OUT)) fs.rmSync(OUT, { recursive: true, force: true });
-fs.mkdirSync(SITE, { recursive: true });
+// 不再整树 rmSync（360 等实时杀软环境下会触发原生层崩溃 0xC0000409）；改为：确保目录存在 → 覆盖写入 → 末步清理陈旧文件
+mkdirp(SITE);
 
 const sourceFiles = ['index.html', ...runtimeFiles, 'release-info-online.json'];
 // 自动包含所有额外静态页（legal/licenses/等），保留 online/ 目录结构
@@ -68,12 +105,21 @@ for (const name of fs.readdirSync(ONLINE)){
   const stat = fs.statSync(f);
   if (stat.isDirectory()){
     // 子目录如 licenses/ 整体拷贝
-    fs.cpSync(f, path.join(SITE, name), { recursive: true });
+    cpDirRobust(f, path.join(SITE, name));
   } else if (!sourceFiles.includes(name)){
     copyFile(f, path.join(SITE, name));
   }
 }
 for (const name of sourceFiles) copyFile(path.join(ONLINE, name), path.join(SITE, name));
+
+// 清理 SITE 中源已不存在的陈旧文件（如旧 hash runtime / 旧合规页），删除失败不致命
+const desired = new Set([...sourceFiles, ...runtimeFiles, '_headers', 'nginx.conf', 'Caddyfile', 'licenses']);
+if (fs.existsSync(SITE)){
+  for (const name of fs.readdirSync(SITE)){
+    const p = path.join(SITE, name);
+    if (!desired.has(name)) removeRobust(p);
+  }
+}
 
 let configFiles = [];
 if (providerKey === 'cloudflare'){

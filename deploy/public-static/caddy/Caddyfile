@@ -9,7 +9,9 @@ __DOMAIN__ {
     Referrer-Policy "no-referrer"
     Permissions-Policy "camera=(), microphone=(), geolocation=()"
     X-Frame-Options "DENY"
-    Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; worker-src 'self' blob:; child-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    # 注意：'unsafe-eval' 为 WASM 几何内核胶水层必需（仅加 'wasm-unsafe-eval' 会 EvalError 致 3D/STEP 不可用）；
+    # 已随 SECURITY-RISK-ACCEPTANCE.md 接受，限定 script-src 仅 'self' 'unsafe-inline' blob:，不引入第三方脚本源。
+    Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:*; worker-src 'self' blob:; child-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
   }
 
   @runtime path_regexp runtime ^/(3d|pdf)-runtime\.[0-9a-f]+\.js$
