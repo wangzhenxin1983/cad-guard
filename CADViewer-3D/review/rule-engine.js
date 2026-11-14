@@ -6549,7 +6549,9 @@
     const bar = document.getElementById('toolbar');
     if (!bar) return;
     const grp = document.createElement('div');
-    grp.className = 'grp';
+    // rvGrp 标记类：shell CSS 在 ≤720px 时用 flex order 把本组前移到工具栏最前（menuBtn 之后），
+    // 避免审查入口在移动端横向滚动工具栏里被挤出可视区（可发现性修复，2026-11-14）。
+    grp.className = 'grp rvGrp';
     const defs = [
       { id: 'btnReviewStandard', text: '📐 图纸规范性审查',
         title: '图纸规范性审查：检查图纸表达、标注完整性与制图标准符合性，不评价设计意图（纯本地）',

@@ -127,6 +127,26 @@ const chk = (n, ok, extra) => {
     after3D.module === 'drawing-standard',
     JSON.stringify({ c3d, after3D }));
 
+  // ---------- G. 移动端审查入口可发现性（≤720px：.rvGrp 用 CSS order 前移，无需滚动即可见） ----------
+  await p.setViewportSize({ width: 390, height: 844 });
+  await p.waitForTimeout(250);
+  const mob = await p.evaluate(() => {
+    const aiBtn = document.getElementById('btnAI');
+    const aiRect = aiBtn ? aiBtn.getBoundingClientRect() : null;
+    return ['btnReviewStandard','btnReviewMfg'].map(id => {
+      const el = document.getElementById(id);
+      if (!el) return { id, missing: true };
+      const r = el.getBoundingClientRect();
+      return { id, x: Math.round(r.x), right: Math.round(r.right),
+        visible: r.width > 0 && r.x >= 0 && r.right <= window.innerWidth + 1,
+        beforeAI: aiRect ? r.x < aiRect.x : null };
+    });
+  });
+  chk('移动端审查入口无需滚动即可见且位于 AI 入口之前',
+    mob.length === 2 && mob.every(m => !m.missing && m.visible && m.beforeAI === true), JSON.stringify(mob));
+  await p.setViewportSize({ width: 1360, height: 900 });
+  await p.waitForTimeout(150);
+
   chk('全程无 JS 错误', errs.length === 0, errs.join('; ').slice(0, 200));
   await b.close();
   console.log('RESULT: ' + pass + ' pass, ' + fail + ' fail');

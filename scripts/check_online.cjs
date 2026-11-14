@@ -98,6 +98,27 @@ async function platformGate(res){
   const encoding = headers.get('content-encoding') || '';
   if (/gzip|br/i.test(encoding)) chk('platform','文本压缩', true, encoding);
   else wst('platform','文本压缩未在响应头体现', 'WorkBuddy 云应启用 Brotli/Gzip');
+
+  // 法律页一致性：线上 5 个法律静态页必须与本地 online/ 逐字节一致。
+  // 背景：2026-11-14 曾因 stage_public_host.cjs 清理集合硬编码遗漏导致法律页被误删，
+  // 线上落入 SPA 兜底返回 index.html（伪 200）。此门禁防止该类问题复发。
+  const LEGAL_PAGES = ['privacy.html','terms.html','licenses.html','known-limitations.html','beta-testing.html'];
+  const base = safeTarget(target);
+  for (const name of LEGAL_PAGES){
+    try{
+      const localPath = path.resolve(__dirname, '..', 'online', name);
+      if (!fs.existsSync(localPath)){ wst('platform','法律页本地基准缺失: ' + name, localPath); continue; }
+      const r = await fetch(new URL(name, base).toString(), { redirect: 'follow' });
+      if (!r.ok){ chk('platform','法律页线上可用: ' + name, false, 'HTTP ' + r.status + ' ← ' + r.url()); continue; }
+      const remote = Buffer.from(await r.arrayBuffer());
+      const local = fs.readFileSync(localPath);
+      const same = remote.length === local.length
+        && crypto.createHash('sha256').update(remote).digest('hex') === crypto.createHash('sha256').update(local).digest('hex');
+      chk('platform','法律页与本地一致: ' + name, same, remote.length + 'B vs 本地 ' + local.length + 'B');
+    }catch(e){
+      chk('platform','法律页与本地一致: ' + name, false, e.message);
+    }
+  }
 }
 
 // ---------- 应用门禁 ----------
@@ -279,6 +300,15 @@ async function appGate(buf, res){
     const mb = await mobile.evaluate(() => ({ innerWidth, scrollWidth: document.documentElement.scrollWidth, bodyWidth: document.body.scrollWidth, toolbarClient: document.getElementById('toolbar')?.clientWidth || 0, toolbarScroll: document.getElementById('toolbar')?.scrollWidth || 0 }));
     chk('app','移动端页面无横向溢出', mb.scrollWidth <= mb.innerWidth + 1 && mb.bodyWidth <= mb.innerWidth + 1, JSON.stringify(mb));
     chk('app','移动端工具栏独立横向滚动', mb.toolbarScroll >= mb.toolbarClient, JSON.stringify(mb));
+    // 审查入口可发现性（2026-11-14）：小屏工具栏横向滚动时，审查组用 CSS order 前移，必须不滚动即可见
+    const mrev = await mobile.evaluate(() => ['btnReviewStandard','btnReviewMfg'].map(id => {
+      const el = document.getElementById(id);
+      if (!el) return { id, missing: true };
+      const r = el.getBoundingClientRect();
+      return { id, x: Math.round(r.x), right: Math.round(r.right),
+        visible: r.width > 0 && r.x >= 0 && r.right <= window.innerWidth + 1 };
+    }));
+    chk('app','移动端审查入口无需滚动即可见', mrev.every(m => !m.missing && m.visible), JSON.stringify(mrev));
   } finally { await browser.close(); }
 }
 

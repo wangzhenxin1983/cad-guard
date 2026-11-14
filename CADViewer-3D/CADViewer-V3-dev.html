@@ -78,6 +78,9 @@
   #status{display:flex; gap:16px; padding:4px 10px; background:var(--panel); border-top:1px solid var(--line);
     color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden;}
   #status b{color:var(--txt); font-weight:600;}
+  #btnFeedback{margin-left:auto; flex:none; background:none; border:1px solid var(--line); color:var(--muted);
+    border-radius:5px; padding:1px 8px; cursor:pointer; font-size:12px; transition:.15s;}
+  #btnFeedback:hover{color:var(--txt); border-color:var(--accent);}
   /* 模态 */
   .modal{position:fixed; inset:0; background:#000a; display:none; align-items:center; justify-content:center; z-index:50;}
   .modal.show{display:flex;}
@@ -91,6 +94,9 @@
   @media (max-width:720px){
     #toolbar{flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin;}
     #toolbar .grp{flex:0 0 auto;}
+    /* 审查入口可发现性：小屏把审查组（.rvGrp）前移到工具栏最前，☰ 按钮用 order:-2 保持第一 */
+    #toolbar .grp.rvGrp{order:-1;}
+    #menuBtn{order:-2;}
     #sidebar{position:absolute; z-index:20; width:200px; max-width:calc(100vw - 48px); height:100%; transform:translateX(-100%); transition:.2s;}
     #sidebar.open{transform:none; box-shadow:4px 0 16px #000a;}
     #menuBtn{display:inline-block !important;}
@@ -186,7 +192,7 @@
     <span data-page-node-id="R1UmC7kDo2zqD2UJBJEBxU">缩放 <b id="stZoom" data-page-node-id="09XIT6Hr16mCnsUAnjSF5Y">100%</b></span>
     <span data-page-node-id="XQYmhlnS84cldAfMnjxhO8">实体 <b id="stCount" data-page-node-id="lvGroIzBavWAppe29ED7q4">0</b></span>
     <span data-page-node-id="zumwo6HeDn1MAlJANDudw7">文件 <b id="stFile" data-page-node-id="1HahFUt6JPUxmVERRTOOfJ">无</b></span>
-    <span>版本 <b id="stVersion">v1.9.4</b></span><span title="免费 Beta 测试版">免费 Beta</span>
+    <span>版本 <b id="stVersion">v1.9.4</b></span><span title="免费 Beta 测试版">免费 Beta</span><button id="btnFeedback" title="复制诊断信息并发送反馈；安全漏洞请用邮件主题 [安全]">💬 反馈</button>
   </div>
 </div>
 
@@ -250,6 +256,8 @@
 <script src="deps/pdfjs/pdf.min.js"></script>
 <!-- PDF 查看器控制器（查看型 PDF 图纸）：打开/翻页/缩放/平移/导出当前页 PNG，纯本地解析 -->
 <script src="core/pdf-viewer.js"></script>
+<!-- 正式反馈入口（💬 反馈）：诊断信息复制 + 邮件指引，纯本地，不含图纸内容 -->
+<script src="core/feedback.js"></script>
 <!-- MODULES:END -->
 </body>
 </html>

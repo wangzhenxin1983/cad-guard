@@ -5,6 +5,7 @@ const vm = require('vm');
 const root = path.resolve(__dirname, '..');
 const files = [
   'CADViewer-3D/core/drawing-model.js',
+  'CADViewer-3D/core/feedback.js',
   'CADViewer-3D/core/renderer.js',
   'CADViewer-3D/ai/knowledge-base.js',
   'CADViewer-3D/ai/process-capability.js',
@@ -30,6 +31,7 @@ const files = [
   'CADViewer-3D/test_review_session.cjs',
   'CADViewer-3D/test_ai_engineer_v14.cjs',
   'CADViewer-3D/test_ai_gateway_v15.cjs',
+  'CADViewer-3D/test_xss_regression.cjs',
   'scripts/pdf_fixture.cjs',
   'scripts/check_online.cjs',
   'scripts/check_online_bundle.cjs',
