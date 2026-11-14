@@ -12,7 +12,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; object-src 'none'; base-uri 'none'; worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:11434 http://127.0.0.1:11434">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
 <meta name="cad-viewer-version" content="1.9.4" data-page-node-id="v133version">
-<meta name="cad-viewer-build" content="2026-11-14T04:35:52.140Z" data-page-node-id="v130build">
+<meta name="cad-viewer-build" content="2026-11-14T05:07:27.718Z" data-page-node-id="v130build">
 <meta name="cad-viewer-deployment" content="public-split">
 <meta name="description" content="面向图纸规范性审查与可加工性审查的一体化工具 —— 图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助">
 <title>机械图纸智能审查平台 V1.9.4</title>
@@ -78,6 +78,9 @@
   #status{display:flex; gap:16px; padding:4px 10px; background:var(--panel); border-top:1px solid var(--line);
     color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden;}
   #status b{color:var(--txt); font-weight:600;}
+  #btnFeedback{margin-left:auto; flex:none; background:none; border:1px solid var(--line); color:var(--muted);
+    border-radius:5px; padding:1px 8px; cursor:pointer; font-size:12px; transition:.15s;}
+  #btnFeedback:hover{color:var(--txt); border-color:var(--accent);}
   /* 模态 */
   .modal{position:fixed; inset:0; background:#000a; display:none; align-items:center; justify-content:center; z-index:50;}
   .modal.show{display:flex;}
@@ -91,6 +94,9 @@
   @media (max-width:720px){
     #toolbar{flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin;}
     #toolbar .grp{flex:0 0 auto;}
+    /* 审查入口可发现性：小屏把审查组（.rvGrp）前移到工具栏最前，☰ 按钮用 order:-2 保持第一 */
+    #toolbar .grp.rvGrp{order:-1;}
+    #menuBtn{order:-2;}
     #sidebar{position:absolute; z-index:20; width:200px; max-width:calc(100vw - 48px); height:100%; transform:translateX(-100%); transition:.2s;}
     #sidebar.open{transform:none; box-shadow:4px 0 16px #000a;}
     #menuBtn{display:inline-block !important;}
@@ -186,7 +192,7 @@
     <span data-page-node-id="R1UmC7kDo2zqD2UJBJEBxU">缩放 <b id="stZoom" data-page-node-id="09XIT6Hr16mCnsUAnjSF5Y">100%</b></span>
     <span data-page-node-id="XQYmhlnS84cldAfMnjxhO8">实体 <b id="stCount" data-page-node-id="lvGroIzBavWAppe29ED7q4">0</b></span>
     <span data-page-node-id="zumwo6HeDn1MAlJANDudw7">文件 <b id="stFile" data-page-node-id="1HahFUt6JPUxmVERRTOOfJ">无</b></span>
-    <span>版本 <b id="stVersion">v1.9.4</b></span><span title="免费 Beta 测试版">免费 Beta</span>
+    <span>版本 <b id="stVersion">v1.9.4</b></span><span title="免费 Beta 测试版">免费 Beta</span><button id="btnFeedback" title="复制诊断信息并发送反馈；安全漏洞请用邮件主题 [安全]">💬 反馈</button>
   </div>
 </div>
 
@@ -16151,7 +16157,9 @@ const RULE_DISAMBIGUATION = {
     const bar = document.getElementById('toolbar');
     if (!bar) return;
     const grp = document.createElement('div');
-    grp.className = 'grp';
+    // rvGrp 标记类：shell CSS 在 ≤720px 时用 flex order 把本组前移到工具栏最前（menuBtn 之后），
+    // 避免审查入口在移动端横向滚动工具栏里被挤出可视区（可发现性修复，2026-11-14）。
+    grp.className = 'grp rvGrp';
     const defs = [
       { id: 'btnReviewStandard', text: '📐 图纸规范性审查',
         title: '图纸规范性审查：检查图纸表达、标注完整性与制图标准符合性，不评价设计意图（纯本地）',
@@ -16492,6 +16500,130 @@ const RULE_DISAMBIGUATION = {
     setZoom: setZoom,
     exportPNG: exportPNG
   };
+})();
+
+</script>
+<!-- 正式反馈入口（💬 反馈）：诊断信息复制 + 邮件指引，纯本地，不含图纸内容 -->
+<script>
+// core/feedback.js — 正式反馈入口（💬 反馈按钮，2026-11-14）
+// 行为：点击 #btnFeedback 后收集本机诊断摘要并复制到剪贴板，弹出邮件指引（含 mailto 快捷链接）。
+// 隐私边界：诊断信息仅含版本/构建/部署模式/浏览器环境/实体数量/最近报错，
+// 不包含图纸内容、文件名、API Key 或任何用户数据；复制动作全部在本机完成。
+// 联络邮箱与 SECURITY-RISK-ACCEPTANCE.md 第 4 节保持一致；安全漏洞引导邮件主题标注 [安全]。
+(function(){
+  'use strict';
+  var FEEDBACK_EMAIL = '53667636@qq.com';
+  var MAX_ERRORS = 5;
+  var recentErrors = [];
+
+  if (typeof window !== 'undefined'){
+    window.addEventListener('error', function(e){
+      if (recentErrors.length < MAX_ERRORS) recentErrors.push(String((e && e.message) || e).slice(0, 160));
+    });
+    window.addEventListener('unhandledrejection', function(e){
+      if (recentErrors.length < MAX_ERRORS){
+        var r = e && e.reason;
+        recentErrors.push('unhandledrejection: ' + String((r && r.message) || r).slice(0, 160));
+      }
+    });
+  }
+
+  function meta(name){
+    var el = document.querySelector('meta[name="' + name + '"]');
+    return el ? el.content : '';
+  }
+
+  function collect(){
+    var lines = [
+      'CAD Guard 反馈诊断信息（不含图纸内容，发送前可自行删减）',
+      '时间: ' + new Date().toISOString(),
+      '版本: ' + (meta('cad-viewer-version') || '未知'),
+      '构建: ' + (meta('cad-viewer-build') || '未知'),
+      '部署: ' + (meta('cad-viewer-deployment') || '未知'),
+      '页面: ' + location.href,
+      '环境: ' + navigator.userAgent,
+      '语言: ' + navigator.language,
+      '视口: ' + window.innerWidth + 'x' + window.innerHeight + ' @' + (window.devicePixelRatio || 1) + 'x',
+    ];
+    try {
+      var n = (typeof state !== 'undefined' && state.drawables) ? state.drawables.length : 0;
+      lines.push('实体数: ' + n);
+    } catch (_e){ /* state 未就绪时跳过 */ }
+    lines.push(recentErrors.length ? '最近报错:\n  - ' + recentErrors.join('\n  - ') : '最近报错: 无');
+    return lines.join('\n');
+  }
+
+  function legacyCopy(text){
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (_e){}
+    document.body.removeChild(ta);
+    if (!ok) throw new Error('剪贴板不可用');
+    return true;
+  }
+
+  function copyText(text){
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      return navigator.clipboard.writeText(text).catch(function(){ return legacyCopy(text); });
+    }
+    return Promise.resolve().then(function(){ return legacyCopy(text); });
+  }
+
+  // 复用 shell 的 #modal 弹窗；bodyHtml 为静态模板（不含用户输入插值），diagText 走 textContent
+  function showModal(title, bodyHtml, diagText){
+    var modal = document.getElementById('modal');
+    var mTitle = document.getElementById('mTitle');
+    var mBody = document.getElementById('mBody');
+    var mClose = document.getElementById('mClose');
+    if (!modal || !mTitle || !mBody){
+      window.alert(title + '\n\n' + bodyHtml.replace(/<[^>]+>/g, ' ') + (diagText ? '\n\n' + diagText : ''));
+      return;
+    }
+    mTitle.textContent = title;
+    mBody.innerHTML = bodyHtml;
+    if (diagText){
+      var pre = document.createElement('pre');
+      pre.style.cssText = 'white-space:pre-wrap;max-height:200px;overflow:auto;font-size:11px;background:#000;padding:8px;border-radius:6px;color:#9fe6a0;margin:8px 0 0';
+      pre.textContent = diagText;
+      mBody.appendChild(pre);
+    }
+    modal.classList.add('show');
+    if (mClose && !mClose.dataset.feedbackBound){
+      mClose.dataset.feedbackBound = '1';
+      mClose.addEventListener('click', function(){ modal.classList.remove('show'); });
+    }
+  }
+
+  function init(){
+    var btn = document.getElementById('btnFeedback');
+    if (!btn || btn.dataset.feedbackBound) return;
+    btn.dataset.feedbackBound = '1';
+    btn.addEventListener('click', function(){
+      var diag = collect();
+      var mailto = 'mailto:' + FEEDBACK_EMAIL
+        + '?subject=' + encodeURIComponent('[CAD Guard 反馈] 问题报告')
+        + '&body=' + encodeURIComponent(diag + '\n\n问题描述：\n');
+      copyText(diag).then(function(){
+        showModal('反馈', '<p>诊断信息已<b>复制到剪贴板</b>，请粘贴到邮件正文发送至：</p>'
+          + '<p class="code"><a href="' + mailto + '" style="color:#9cc8ff">' + FEEDBACK_EMAIL + '</a></p>'
+          + '<p style="font-size:12px">安全漏洞请改用邮件主题 <b>[安全]</b>，勿在公开渠道披露细节。</p>');
+      }).catch(function(){
+        showModal('反馈', '<p>当前环境剪贴板不可用（多为非 HTTPS 上下文），请手动复制下方诊断信息并发送至：</p>'
+          + '<p class="code"><a href="' + mailto + '" style="color:#9cc8ff">' + FEEDBACK_EMAIL + '</a></p>'
+          + '<p style="font-size:12px">安全漏洞请改用邮件主题 <b>[安全]</b>。</p>', diag);
+      });
+    });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+
+  // 供回归测试与外部调用
+  window.CADFeedback = { collect: collect, FEEDBACK_EMAIL: FEEDBACK_EMAIL };
 })();
 
 </script>
