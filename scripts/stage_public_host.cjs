@@ -113,8 +113,12 @@ for (const name of fs.readdirSync(ONLINE)){
 }
 for (const name of sourceFiles) copyFile(path.join(ONLINE, name), path.join(SITE, name));
 
-// 清理 SITE 中源已不存在的陈旧文件（如旧 hash runtime / 旧合规页），删除失败不致命
-const desired = new Set([...sourceFiles, ...runtimeFiles, '_headers', 'nginx.conf', 'Caddyfile', 'licenses']);
+// 清理 SITE 中源已不存在的陈旧文件（如旧 hash runtime / 旧合规页），删除失败不致命。
+// 期望集动态取自 online/ 目录实际条目：凡是已正确复制到 SITE 的静态页（含 privacy/terms/licenses/
+// known-limitations/beta-testing 等 legal 页与 licenses/ 子目录）一律保留，避免硬编码遗漏导致清理
+// 循环误删已部署页面（此前因 desired 硬编码缺失这些 html 页，曾被清理步骤删除）。
+const onlineEntries = new Set(fs.readdirSync(ONLINE));
+const desired = new Set([...onlineEntries, '_headers', 'nginx.conf', 'Caddyfile']);
 if (fs.existsSync(SITE)){
   for (const name of fs.readdirSync(SITE)){
     const p = path.join(SITE, name);

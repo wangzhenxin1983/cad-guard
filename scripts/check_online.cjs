@@ -252,6 +252,25 @@ async function appGate(buf, res){
       }
     }catch(e){ chk('app','真实 PDF 加载', false, e.message); }
     finally{ if(pdfFixture){ try{ fs.rmSync(pdfFixture.dir,{recursive:true,force:true}); }catch(_e){} } }
+
+    // DWG 加载（验证线上内联的 acadrust WASM 转 DXF 链路真实可用——这是公开版 DWG 能力的核心风险点）
+    try{
+      const dwgPath = process.env.CAD_TEST_DWG || path.resolve(__dirname, '..', 'CADViewer-3D', 'tests', 'fixtures', 'jinghuan-120.dwg');
+      if (fs.existsSync(dwgPath)){
+        await page.waitForSelector('#fileInput', { state: 'attached', timeout: 15000 });
+        await page.setInputFiles('#fileInput', dwgPath);
+        const dwgOk = await waitFor(page, 90000, () => {
+          try { return typeof state !== 'undefined' && !!state.drawables && state.drawables.length > 0; } catch (_) { return false; }
+        });
+        const info = await page.evaluate(() => ({
+          n: (typeof state !== 'undefined' && state.drawables) ? state.drawables.length : 0,
+          layers: (typeof state !== 'undefined' && state.model && state.model.layers) ? Object.keys(state.model.layers).length : 0,
+        })).catch(() => ({ n: 0, layers: 0 }));
+        chk('app','真实 DWG 加载（acadrust WASM 转 DXF）', dwgOk, '实体=' + info.n + ' 图层=' + info.layers);
+      } else {
+        wst('app','DWG 门禁样例缺失（可用 CAD_TEST_DWG 指定）', dwgPath);
+      }
+    }catch(e){ chk('app','真实 DWG 加载（acadrust WASM 转 DXF）', false, e.message); }
     chk('app','页面无运行错误', errors.length === 0, errors.join(' || '));
 
     const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
