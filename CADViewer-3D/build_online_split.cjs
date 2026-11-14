@@ -208,6 +208,9 @@ for (const m of inlineModules){
   if (PUBLIC_SPLIT && m.src === 'ai/model-gateway.js'){
     const before = code;
     code = code.replace(/publishableKey:\s*'wbpk_[^']*'/, "publishableKey: ''");
+    // 2026-11：WB 模型通道依赖的在线域名 cad-editor.app.workbuddy.host 已下线（404）。
+    // 公开版本就不走该通道（BYOK-only），此处擦除全部对该失效域名的引用，避免部署包残留死链接。
+    code = code.replace(/cad-editor\.app\.workbuddy\.host/g, '(已下线)');
     if (code === before) throw new Error('公开版未移除 WorkBuddy publishable key');
   }
   const safe = code.replace(/<\/script>/gi, '<\\/script>');
@@ -217,7 +220,7 @@ if (html.includes('__APP_VERSION__') || html.includes('__BUILD_TIME__') || html.
 if (!html.includes('CADLoad3D') || !html.includes('CADAI') || !html.includes('CADReview') || !html.includes('CADPDF')) throw new Error('在线成品缺少关键模块');
 if (PUBLIC_SPLIT){
   if (!html.includes('CAD_PUBLIC_AI_MODE')) throw new Error('公开版缺少 BYOK-only 标志');
-  if (html.includes('wbpk_') || /[?&]sharecode=/.test(html) || html.includes('wbc_sdk.global.js')) throw new Error('公开版仍含 WorkBuddy key、sharecode 或 SDK 引用');
+  if (html.includes('wbpk_') || /[?&]sharecode=/.test(html) || html.includes('wbc_sdk.global.js') || html.includes('cad-editor.app.workbuddy.host')) throw new Error('公开版仍含 WorkBuddy key、sharecode、SDK 引用或已停用域名 cad-editor.app.workbuddy.host');
 } else {
   if (!html.includes('wbpk_REMOVED') || !html.includes('WorkBuddyCloud') || !/sharecode/.test(html)) throw new Error('WorkBuddy split 缺少平台 AI 或分享码传播');
 }

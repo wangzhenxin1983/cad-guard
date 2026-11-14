@@ -35,7 +35,6 @@ const files = [
   'scripts/check_online_bundle.cjs',
   'scripts/stage_workbuddy.cjs',
   'scripts/stage_public_host.cjs',
-  'scripts/sync_prod_mirror.cjs',
   'scripts/publish.cjs',
   'scripts/verify_release.cjs'
 ];

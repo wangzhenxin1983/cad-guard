@@ -82,6 +82,7 @@ function assertPublicText(file){
   if (text.includes('wbpk_')) fail('公开托管包含 WorkBuddy key: ' + file);
   if (/[?&]sharecode=/.test(text)) fail('公开托管包含 sharecode 注入: ' + file);
   if (text.includes('wbc_sdk.global.js')) fail('公开托管包引用 WorkBuddy SDK: ' + file);
+  if (text.includes('cad-editor.app.workbuddy.host')) fail('公开托管包含已停用域名 cad-editor.app.workbuddy.host: ' + file);
 }
 
 if (!fs.existsSync(INFO_PATH)) fail('缺少 online/release-info-online.json，请先运行 npm run build:online');

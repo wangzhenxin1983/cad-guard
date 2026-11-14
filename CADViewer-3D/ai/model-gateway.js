@@ -27,6 +27,9 @@
     wbModel:  'cad3d_ai_wbmodel',    // WorkBuddy 通道选中的 model id
   };
   // WorkBuddy 内置模型通道（免密钥）。publishableKey 为公开值，允许内嵌源码；禁止写入日志。
+  // ⚠️ 该通道依赖的在线域名 cad-editor.app.workbuddy.host 已于 2026-11 下线（404），WB 模型通道正式停用。
+  //    公开版（public-split）通过 CAD_PUBLIC_AI_MODE='byok-only' 一律回退「自定义 API / Ollama」，
+  //    构建时由 build_online_split.cjs 擦除该域名引用；本地单文件版（桌面）代码路径保留但生产端点不可用。
   const WB_CFG = {
     endpoint:       'https://cad-editor.app.workbuddy.host',
     publishableKey: 'wbpk_REMOVED',

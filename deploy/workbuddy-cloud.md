@@ -1,4 +1,6 @@
-# WorkBuddy 云发布（当前生产）
+# WorkBuddy 云发布（历史留档 · 已停用）
+
+> ⚠️ **已停用 / 历史留档**：本文件描述的 WorkBuddy 分享码发布（`cad-editor.app.workbuddy.host`，appId `wbapp_REMOVED`）已于 2026-11 下线（404）。当前生产已切换为 Cloudflare Pages 公开版 `https://cad-guard.pages.dev/`（public-split，无分享码，AI 仅 BYOK/Ollama）。本文档不再适用，仅作留档，请勿再按文中命令发布。
 
 ## 生产模式
 
