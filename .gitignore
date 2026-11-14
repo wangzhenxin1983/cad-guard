@@ -50,5 +50,9 @@ xdg.config/
 .publish-fingerprint.json
 .review_e2e_last.json
 
+# 构建临时文件
+_tmp_*.js
+_tmp_*.html
+
 # 旧规则生成器诊断文件
 CADViewer-3D/review/rule-registry.generated.js

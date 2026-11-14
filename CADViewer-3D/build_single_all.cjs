@@ -25,7 +25,10 @@ function gitSourceDirty(){
       p.startsWith('release/CADViewer-全能版-') ||
       p === 'online/index.html' ||
       p === 'online/release-info-online.json' ||
-      p.startsWith('online/dist/')
+      p.startsWith('online/dist/') ||
+      p.startsWith('_tmp_') ||
+      p === '.wrangler-home/' ||
+      p === '.gitignore'
     );
   });
 }
