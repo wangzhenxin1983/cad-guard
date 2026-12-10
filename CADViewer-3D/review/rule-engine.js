@@ -5804,8 +5804,31 @@
       : '首次审查，已建立版本基线';
   }
 
+  // 问题项增强（2026-12-10）：把「描述现象」变成「可执行整改建议」。
+  // 纯本地规则映射，不调用 AI、不猜测设计意图；无匹配时给出保守的核对建议。
+  function suggestFix(it){
+    const s = ((it.title || '') + ' ' + (it.detail || '') + ' ' + (it.rule || '') + ' ' + (it.ruleId || '')).toLowerCase();
+    if (/标题栏|title.?block|图名|图号/.test(s)) return '补全标题栏的图名、图号、材料、比例与签署信息；若模板不同，请在「字段」页确认识别结果。';
+    if (/粗糙|ra[0-9]|surface/.test(s)) return '在技术要求或表面粗糙度符号中补充 Ra 要求，并确认与工艺能力匹配。';
+    if (/公差|tolerance|配合/.test(s)) return '核对尺寸链，补齐关键尺寸的公差/配合标注，避免同一尺寸出现矛盾要求。';
+    if (/材料|牌号|material/.test(s)) return '在标题栏或技术要求中明确材料牌号与状态（如 A6061-T6 / 45 钢调质）。';
+    if (/孔间距|孔距|最小距/.test(s)) return '复核孔位尺寸，必要时增大孔间距或调整孔径，避免加工干涉。';
+    if (/图层|颜色|线型|layer|color/.test(s)) return '按企业制图标准调整图层/线型/颜色，或确认该项属于允许的例外。';
+    if (/尺寸|标注|dimension/.test(s)) return '检查标注是否完整、基准是否统一；补充缺失尺寸或删除重复标注。';
+    if (/视图|投影|剖视|view/.test(s)) return '核对视图方向与剖切符号，按制图标准补充必要的投影/剖视表达。';
+    return '对照适用制图标准核实该项；确认后补充图面说明，或标记为误报并填写原因。';
+  }
+  function confidenceLabel(it){
+    const c = it.confidence;
+    if (c == null) return '需人工确认';
+    if (c >= 0.8) return '确定';
+    if (c >= 0.6) return '存疑 · 建议复核';
+    return '需人工确认';
+  }
+
   function renderReport(issues){
     styleOnce();
+    if (window.CADExperience) window.CADExperience.resetNav();
     _issues = issues;
     const cnt = { error: 0, warn: 0, info: 0 };
     for (const i of issues) cnt[i.level] = (cnt[i.level] || 0) + 1;
@@ -5878,7 +5901,8 @@
           const curDisp = it.disposition || 'open';
           const dispStyle = DISP_STYLE[curDisp] || DISP_STYLE.open;
           const ruleIdStr = it.ruleId ? '<span class="rvRuleId">[' + escapeHtml(it.ruleId) + ']</span>' : '';
-          const confStr = it.confidence != null ? ' · ' + (it.confidence * 100).toFixed(0) + '%' : '';
+          const confStr = confidenceLabel(it);
+          const locStr = (it.viewLabel || it.viewId || it.frameLabel) ? ' · 位置:' + escapeHtml(it.viewLabel || it.viewId || it.frameLabel) : '';
           return '<div class="rvItem" data-rv="' + i + '" data-lv="' + it.level + '" data-cat="' + cat +
                  '" data-text="' + blob + '" data-disp="' + curDisp + '">' +
             '<span class="rvTag" style="background:' + COLOR[it.level] + '">' + LEVEL[it.level] + '</span>' +
@@ -5888,7 +5912,8 @@
               (it.standardReference ? '<span class="rvStd">· ' + escapeHtml(it.standardReference) + '</span>' : '') +
               (it.dispositionReason ? '<span class="rvReas">· 误报:' + escapeHtml(it.dispositionReason) + '</span>' : '') +
               '</div>' +
-              '<div class="rvD">' + escapeHtml(it.detail) + '</div>' +
+              '<div class="rvD">' + escapeHtml(it.detail) + locStr + '</div>' +
+              '<div class="rvFix">💡 建议：' + escapeHtml(suggestFix(it)) + '</div>' +
               '<div class="rvItemBar">' +
                 '<select class="rvDispSel" data-disp="' + curDisp + '">' +
                 '<option value="open"' + (curDisp==='open'?' selected':'') + '>待处理</option>' +
@@ -5900,8 +5925,14 @@
                 '<option value="ignored"' + (curDisp==='ignored'?' selected':'') + '>误报</option>' +
                 '<option value="wont-fix"' + (curDisp==='wont-fix'?' selected':'') + '>不处理</option>' +
                 '</select>' +
-                '<span class="rvConf" title="规则判定置信度">' + confStr.trim() + '</span>' +
+                '<span class="rvConf" title="规则判定确定性">' + confStr + '</span>' +
                 '<button class="rvIgnore" data-ignore="' + i + '" title="忽略此类问题（需选择原因）">选原因忽略</button>' +
+              '</div>' +
+              '<div class="rvQuick">' +
+                '<button data-quick="ignored" title="确认误报">误报</button>' +
+                '<button data-quick="accepted" title="接受风险">接受风险</button>' +
+                '<button data-quick="pending-verification" title="标记待复核">待复核</button>' +
+                '<button data-quick="closed" title="关闭">关闭</button>' +
               '</div></div>' +
           '</div>';
         }).join('')
@@ -5946,6 +5977,25 @@
         it.disposition = next;
         renderSessionBar();
         toast('已更新为 ' + DISP_LABEL[next]);
+      });
+    });
+    // 快捷状态按钮：误报 / 接受风险 / 待复核 / 关闭（不触发条目定位）
+    list.querySelectorAll('.rvQuick button').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        const row = btn.closest('.rvItem'); if (!row) return;
+        const it = _issues[+row.dataset.rv]; if (!it) return;
+        const next = btn.dataset.quick;
+        setDisposition(it.issueId, next, next === 'ignored' ? '用户标记误报' : '', '快捷标记');
+        it.disposition = next;
+        if (next === 'ignored'){
+          it.dispositionReason = '用户标记误报';
+          _ignored.add(issueKey(it)); saveIgnored();
+        }
+        row.dataset.disp = next;
+        const sel = row.querySelector('.rvDispSel'); if (sel) sel.value = next;
+        renderSessionBar();
+        toast('已标记：' + (DISP_LABEL[next] || next));
       });
     });
     // 条目点击 → 定位 + 不关闭侧栏

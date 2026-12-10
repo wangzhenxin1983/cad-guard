@@ -2360,7 +2360,8 @@ function detectAndLoad(buf, name){
     try { text = new TextDecoder('utf-16le').decode(buf); } catch(e){}
   }
   if (!looksDXF(text)){
-    showModal('无法识别的文件', `<p>文件 <b>${escapeHtml(name)}</b> 不是有效的 DXF/DWG，或编码无法识别。</p>`);
+    if (window.CADExperience) CADExperience.loadFail('不是有效的 DXF/DWG，或编码无法识别', { name });
+    else showModal('无法识别的文件', `<p>文件 <b>${escapeHtml(name)}</b> 不是有效的 DXF/DWG，或编码无法识别。</p>`);
     return;
   }
   loadDXF(text, name);
@@ -4170,21 +4171,28 @@ function confirm2DFileSize(f){
 }
 document.getElementById('fileInput').onchange=async e=>{
   const f=e.target.files[0]; if (!f) return;
-  if (!confirm2DFileSize(f)){ e.target.value=''; return; }
+  if (!confirm2DFileSize(f)){ e.target.value=''; if (window.CADExperience) CADExperience.loadFail('文件超过大小限制或已取消', f); return; }
+  const exp = window.CADExperience;
+  if (exp){ exp.applyToolkit(exp.classify(f.name)); }
   if (isPDFFilename(f.name)){
     e.target.value='';
-    if (window.CADPDF) await CADPDF.openFile(f);
+    if (exp) exp.beginLoad(f);
+    try { if (window.CADPDF) await CADPDF.openFile(f); if (exp) exp.loadDone(); }
+    catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f); else throw err; }
     return;
   }
   if (window.CADPDF && CADPDF.isActive()) CADPDF.close();
   if (isCAD3DFileName(f.name)){
     e.target.value='';
-    const c3d = await ensureCAD3DLoaded();
-    if (c3d) c3d.open(f);
+    if (exp) exp.beginLoad(f);
+    try { const c3d = await ensureCAD3DLoaded(); if (c3d) c3d.open(f); if (exp) exp.loadDone(); }
+    catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f); else throw err; }
     return;
   }
   const rd=new FileReader();
-  rd.onload=()=>detectAndLoad(rd.result, f.name);
+  if (exp) exp.beginLoad(f, rd);
+  rd.onload=()=>{ detectAndLoad(rd.result, f.name); if (exp) exp.loadDone(); };
+  rd.onerror=()=>{ if (exp) exp.loadFail('文件读取失败', f); };
   rd.readAsArrayBuffer(f);
   e.target.value='';
 };
@@ -4345,18 +4353,25 @@ document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审�
   e.preventDefault();
   if (ev==='drop' && e.dataTransfer.files[0]){
     const f=e.dataTransfer.files[0];
+    const exp = window.CADExperience;
+    if (exp) exp.applyToolkit(exp.classify(f.name));
     if (isPDFFilename(f.name)){
-      if (window.CADPDF) await CADPDF.openFile(f);
+      if (exp) exp.beginLoad(f);
+      try { if (window.CADPDF) await CADPDF.openFile(f); if (exp) exp.loadDone(); }
+      catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f); else throw err; }
       return;
     }
     if (window.CADPDF && CADPDF.isActive()) CADPDF.close();
     if (isCAD3DFileName(f.name)){
-      const c3d = await ensureCAD3DLoaded();
-      if (c3d) c3d.open(f);
+      if (exp) exp.beginLoad(f);
+      try { const c3d = await ensureCAD3DLoaded(); if (c3d) c3d.open(f); if (exp) exp.loadDone(); }
+      catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f); else throw err; }
       return;
     }
     const rd=new FileReader();
-    rd.onload=()=>detectAndLoad(rd.result,f.name);
+    if (exp) exp.beginLoad(f, rd);
+    rd.onload=()=>{ detectAndLoad(rd.result,f.name); if (exp) exp.loadDone(); };
+    rd.onerror=()=>{ if (exp) exp.loadFail('文件读取失败', f); };
     rd.readAsArrayBuffer(f);
   }
 }));
