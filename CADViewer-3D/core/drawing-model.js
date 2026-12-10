@@ -4169,32 +4169,42 @@ function confirm2DFileSize(f){
   if (f.size>warn && !window.confirm(`文件较大（${(f.size/MB).toFixed(1)} MB），解析可能占用较多内存。是否继续加载？`)) return false;
   return true;
 }
-document.getElementById('fileInput').onchange=async e=>{
-  const f=e.target.files[0]; if (!f) return;
-  if (!confirm2DFileSize(f)){ e.target.value=''; if (window.CADExperience) CADExperience.loadFail('文件超过大小限制或已取消', f); return; }
+// 文件选择 / 拖放共用同一条加载生命周期：大小校验 → 类型分级 → 阶段进度 → 成功/失败（含序号防竞态）。
+async function openFileEntry(f){
+  if (!f) return;
+  // confirm2DFileSize 已给出「文件过大」提示，此处不得再调 loadFail，否则会被「解析失败」弹窗覆盖
+  if (!confirm2DFileSize(f)) return;
   const exp = window.CADExperience;
-  if (exp){ exp.applyToolkit(exp.classify(f.name)); }
+  if (exp) exp.applyToolkit(exp.classify(f.name));
   if (isPDFFilename(f.name)){
-    e.target.value='';
-    if (exp) exp.beginLoad(f);
-    try { if (window.CADPDF) await CADPDF.openFile(f); if (exp) exp.loadDone(); }
-    catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f); else throw err; }
+    const seq = exp ? exp.beginLoad(f) : null;
+    try { if (window.CADPDF) await CADPDF.openFile(f); if (exp) exp.loadDone(seq); }
+    catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f, seq); else throw err; }
     return;
   }
   if (window.CADPDF && CADPDF.isActive()) CADPDF.close();
   if (isCAD3DFileName(f.name)){
-    e.target.value='';
-    if (exp) exp.beginLoad(f);
-    try { const c3d = await ensureCAD3DLoaded(); if (c3d) c3d.open(f); if (exp) exp.loadDone(); }
-    catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f); else throw err; }
+    const seq = exp ? exp.beginLoad(f) : null;
+    try {
+      const c3d = await ensureCAD3DLoaded();
+      if (!c3d){ if (exp) exp.loadDone(seq); return; }   // ensureCAD3DLoaded 已给出失败提示
+      await c3d.open(f);                                  // 等待真正的异步解析完成，再隐藏进度
+      if (exp) exp.loadDone(seq);
+    } catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f, seq); else throw err; }
     return;
   }
   const rd=new FileReader();
-  if (exp) exp.beginLoad(f, rd);
-  rd.onload=()=>{ detectAndLoad(rd.result, f.name); if (exp) exp.loadDone(); };
-  rd.onerror=()=>{ if (exp) exp.loadFail('文件读取失败', f); };
+  const seq = exp ? exp.beginLoad(f, rd) : null;
+  rd.onload=()=>{ detectAndLoad(rd.result, f.name); if (exp) exp.loadDone(seq); };
+  rd.onerror=()=>{ if (exp) exp.loadFail('文件读取失败', f, seq); };
   rd.readAsArrayBuffer(f);
+}
+// 供回归测试直接验证统一加载入口（大小限制/生命周期），与 UI 入口走同一函数
+window.CADFileEntry = openFileEntry;
+document.getElementById('fileInput').onchange=async e=>{
+  const f=e.target.files[0];
   e.target.value='';
+  await openFileEntry(f);
 };
 document.getElementById('btnSave').onclick=exportDXF;
 document.getElementById('btnFit').onclick=fitView;
@@ -4349,31 +4359,9 @@ document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审�
    <p>— <b>CORS 提示</b>：file:// 本地页面请求第三方 API 时 Origin 为 null，部分服务商可能拒绝；若报错请换支持 CORS 的服务商，或使用本地 Ollama（设置 <code>OLLAMA_ORIGINS=*</code>，Base URL 填 <code>http://localhost:11434/v1</code>）。AI 生成结果以 JSON 校验后入库，非法内容会被拦截并在面板中显示原始返回供调试。</p>`);
 
 // 拖放
-['dragover','drop'].forEach(ev=>stage.addEventListener(ev,async e=>{
+['dragover','drop'].forEach(ev=>stage.addEventListener(ev,e=>{
   e.preventDefault();
-  if (ev==='drop' && e.dataTransfer.files[0]){
-    const f=e.dataTransfer.files[0];
-    const exp = window.CADExperience;
-    if (exp) exp.applyToolkit(exp.classify(f.name));
-    if (isPDFFilename(f.name)){
-      if (exp) exp.beginLoad(f);
-      try { if (window.CADPDF) await CADPDF.openFile(f); if (exp) exp.loadDone(); }
-      catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f); else throw err; }
-      return;
-    }
-    if (window.CADPDF && CADPDF.isActive()) CADPDF.close();
-    if (isCAD3DFileName(f.name)){
-      if (exp) exp.beginLoad(f);
-      try { const c3d = await ensureCAD3DLoaded(); if (c3d) c3d.open(f); if (exp) exp.loadDone(); }
-      catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f); else throw err; }
-      return;
-    }
-    const rd=new FileReader();
-    if (exp) exp.beginLoad(f, rd);
-    rd.onload=()=>{ detectAndLoad(rd.result,f.name); if (exp) exp.loadDone(); };
-    rd.onerror=()=>{ if (exp) exp.loadFail('文件读取失败', f); };
-    rd.readAsArrayBuffer(f);
-  }
+  if (ev==='drop' && e.dataTransfer.files[0]) openFileEntry(e.dataTransfer.files[0]);
 }));
 
 // ---------- 模态 ----------

@@ -34,6 +34,7 @@ const files = [
   'CADViewer-3D/test_ai_gateway_v15.cjs',
   'CADViewer-3D/test_xss_regression.cjs',
   'CADViewer-3D/test_experience_v1.cjs',
+  'CADViewer-3D/test_experience_p0.cjs',
   'scripts/pdf_fixture.cjs',
   'scripts/check_online.cjs',
   'scripts/check_online_bundle.cjs',

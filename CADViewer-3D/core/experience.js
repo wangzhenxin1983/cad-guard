@@ -243,7 +243,12 @@
   }
 
   // ---------- 加载阶段进度 ----------
-  var loadEl = null, loadTimer = null, phaseTimer = null, loadStart = 0, activeReader = null, loadFile = null;
+  // 所有阶段定时器统一登记；每次 beginLoad 递增序号，旧序号的回调即使未被 clear 也不会修改当前进度。
+  var loadEl = null, loadTimers = [], loadSeq = 0, loadStart = 0, activeReader = null, loadFile = null;
+  function clearLoadTimers(){
+    loadTimers.forEach(function(t){ clearTimeout(t); });
+    loadTimers = [];
+  }
   function ensureLoadEl(){
     if (loadEl) return loadEl;
     var stage = get('stage'); if (!stage) return null;
@@ -271,35 +276,40 @@
   }
   function beginLoad(file, reader){
     ensureLoadEl();
+    clearLoadTimers();
+    var seq = ++loadSeq;
     loadFile = file || null;
     activeReader = reader || null;
     loadStart = Date.now();
     if (loadEl) loadEl.style.display = '';
     phase('①', '读取文件…', 12);
-    clearTimeout(phaseTimer); clearTimeout(loadTimer);
-    phaseTimer = setTimeout(function(){ phase('②', '解析格式…', 38); }, 700);
-    phaseTimer = setTimeout(function(){ phase('③', '识别实体…', 66); }, 2200);
-    loadTimer = setTimeout(function(){
+    var later = function(ms, fn){ loadTimers.push(setTimeout(function(){ if (seq === loadSeq) fn(); }, ms)); };
+    later(700, function(){ phase('②', '解析格式…', 38); });
+    later(2200, function(){ phase('③', '识别实体…', 66); });
+    later(10000, function(){
       phase('④', '渲染图面…（处理时间较长）', 86);
       var note = get('cvLoadNote');
       if (note) note.innerHTML = '🔒 当前操作不会上传文件，可以继续等待或取消。';
       var c = get('cvLoadCancel'); if (c) c.style.display = '';
-    }, 10000);
+    });
     // 3 秒后明确提示「正在处理」，避免用户误以为卡死
-    setTimeout(function(){
+    later(3000, function(){
       if (!loadEl || loadEl.style.display === 'none') return;
       var t = get('cvLoadTitle'); if (t) t.textContent = '正在处理：' + (file ? esc(file.name) : '文件');
-    }, 3000);
+    });
+    return seq;
   }
-  function endLoad(){
-    clearTimeout(phaseTimer); clearTimeout(loadTimer);
+  function endLoad(seq){
+    if (seq != null && seq !== loadSeq) return;  // 旧加载的完成信号不干扰新加载
+    clearLoadTimers();
     activeReader = null; loadFile = null;
     if (loadEl) loadEl.style.display = 'none';
     syncWelcome();
   }
-  function loadDone(){ endLoad(); }
-  function loadFail(reason, file){
-    endLoad();
+  function loadDone(seq){ endLoad(seq); }
+  function loadFail(reason, file, seq){
+    if (seq != null && seq !== loadSeq) return;
+    endLoad(seq);
     var name = (file && file.name) || (loadFile && loadFile.name) || '';
     var ext = (name.split('.').pop() || '').toLowerCase();
     var advice = {
@@ -414,7 +424,7 @@
       if (head){
         var h = document.createElement('div');
         h.id = 'cvDrawerHandle';
-        h.textContent = '━━ 拖动把手 · 点此展开/收起 ━━';
+        h.textContent = '━ 点击展开 / 收起 ━';
         h.onclick = function(){ sb.classList.toggle('cvDrawerMin'); };
         sb.insertBefore(h, head);
       }

@@ -19,7 +19,7 @@
     "test:entries": "node CADViewer-3D/test_review_entries.cjs",
     "test:release": "node scripts/verify_release.cjs",
     "test": "node scripts/verify_rule_registry.cjs && node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs",
-    "test:full": "node scripts/verify_rule_registry.cjs && node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs && node CADViewer-3D/test_shipped.cjs && node CADViewer-3D/e2e_merged.cjs && node CADViewer-3D/test_3d_v11.cjs && node CADViewer-3D/test_ai_v12.cjs && node CADViewer-3D/qa_ai_v12.cjs && node CADViewer-3D/test_ai_engineer_v14.cjs && node CADViewer-3D/test_ai_gateway_v15.cjs && node CADViewer-3D/test_pdf.cjs && node CADViewer-3D/test_review_session.cjs && node CADViewer-3D/review_e2e.cjs && node CADViewer-3D/test_review_entries.cjs && node CADViewer-3D/test_xss_regression.cjs && node CADViewer-3D/test_experience_v1.cjs && node CADViewer-3D/test_mfg_assessment.cjs && node CADViewer-3D/build_online_split.cjs && node scripts/check_online_bundle.cjs",
+    "test:full": "node scripts/verify_rule_registry.cjs && node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs && node CADViewer-3D/test_shipped.cjs && node CADViewer-3D/e2e_merged.cjs && node CADViewer-3D/test_3d_v11.cjs && node CADViewer-3D/test_ai_v12.cjs && node CADViewer-3D/qa_ai_v12.cjs && node CADViewer-3D/test_ai_engineer_v14.cjs && node CADViewer-3D/test_ai_gateway_v15.cjs && node CADViewer-3D/test_pdf.cjs && node CADViewer-3D/test_review_session.cjs && node CADViewer-3D/review_e2e.cjs && node CADViewer-3D/test_review_entries.cjs && node CADViewer-3D/test_xss_regression.cjs && node CADViewer-3D/test_experience_v1.cjs && node CADViewer-3D/test_experience_p0.cjs && node CADViewer-3D/test_mfg_assessment.cjs && node CADViewer-3D/build_online_split.cjs && node scripts/check_online_bundle.cjs",
     "publish": "node scripts/publish.cjs",
     "publish:artifacts": "node CADViewer-3D/build_single_all.cjs",
     "test:online": "node scripts/check_online.cjs",
@@ -39,7 +39,8 @@
     "publish:online:public-split": "node scripts/publish.cjs --online:public-split",
     "stage:public-split": "node scripts/stage_workbuddy.cjs --public-split",
     "test:xss": "node CADViewer-3D/test_xss_regression.cjs",
-    "test:experience": "node CADViewer-3D/test_experience_v1.cjs"
+    "test:experience": "node CADViewer-3D/test_experience_v1.cjs",
+    "test:experience:p0": "node CADViewer-3D/test_experience_p0.cjs"
   },
   "devDependencies": {
     "playwright-core": "1.62.1"

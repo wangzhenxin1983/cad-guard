@@ -31,6 +31,25 @@
     return el ? el.content : '';
   }
 
+  // 脱敏（2026-12-10）：反馈包只保留定位问题所需的环境信息。
+  // 去掉 URL 查询参数（分享码/token）、绝对路径、文件名，以及报错详情里可能夹带的图面文字。
+  function scrub(s){
+    var out = String(s == null ? '' : s);
+    out = out.replace(/[?&](sharecode|token|key|password|code)=([^&\s]+)/gi, function(_m, k){
+      return k + '=[已隐藏]';
+    });
+    out = out.replace(/[A-Za-z]:[\\/][^\s'"<>]+/g, function(){ return '[路径]'; });
+    out = out.replace(/[\w\u4e00-\u9fa5\-]+\.(dxf|dwg|step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx|pdf|png|jpe?g|zip|csv|xlsx?)\b/gi, function(){ return '[文件名]'; });
+    return out.slice(0, 300);
+  }
+  function scrubError(msg){
+    var s = scrub(msg);
+    var i = s.indexOf(':');
+    // 只保留错误类型，冒号后的详情可能含图面文字/标题栏内容，统一省略
+    if (i > 0 && i < 60) return s.slice(0, i + 1) + ' [详情已省略]';
+    return s.slice(0, 80);
+  }
+
   function collect(category, steps, code){
     var lines = [
       'CAD Guard 反馈诊断信息（不含图纸内容，发送前可自行删减）',
@@ -38,8 +57,8 @@
       '版本: ' + (meta('cad-viewer-version') || '未知'),
       '构建: ' + (meta('cad-viewer-build') || '未知'),
       '部署: ' + (meta('cad-viewer-deployment') || '未知'),
-      '反馈分类: ' + (category || '未选择'),
-      '页面: ' + location.href,
+      '反馈分类: ' + scrub(category || '未选择'),
+      '页面: ' + location.origin + location.pathname,
       '环境: ' + navigator.userAgent,
       '设备: ' + (/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? '移动端' : '桌面端'),
       '语言: ' + navigator.language,
@@ -66,9 +85,11 @@
       ];
       lines.push('页面状态: ' + flags.join(' / '));
     } catch (_e){}
-    if (steps) lines.push('操作步骤: ' + String(steps).slice(0, 300));
-    if (code) lines.push('错误代码: ' + String(code).slice(0, 120));
-    lines.push(recentErrors.length ? '最近报错:\n  - ' + recentErrors.join('\n  - ') : '最近报错: 无');
+    if (steps) lines.push('操作步骤: ' + scrub(steps));
+    if (code) lines.push('错误代码: ' + scrub(code).slice(0, 120));
+    lines.push(recentErrors.length
+      ? '最近报错（已脱敏，仅保留错误类型）:\n  - ' + recentErrors.map(scrubError).join('\n  - ')
+      : '最近报错: 无');
     return lines.join('\n');
   }
 
