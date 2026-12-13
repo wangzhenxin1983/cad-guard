@@ -32,6 +32,7 @@ function gitSourceDirty(){
       p.startsWith('release/CADViewer-全能版-') ||
       p === 'online/index.html' ||
       p === 'online/release-info-online.json' ||
+      /^online\/(3d|pdf)-runtime\.[0-9a-f]+\.js$/.test(p) ||
       p === 'online/privacy.html' ||
       p === 'online/terms.html' ||
       p === 'online/known-limitations.html' ||
@@ -232,19 +233,22 @@ for (const m of lazyPDFModules){
 }
 
 const htmlOut = path.join(ONLINE_DIR, 'index.html');
-// 在 body 末尾注入 legal footer
-const legalFooter = '<footer id="cadguard-legal-footer" style="text-align:center;padding:12px 16px 24px;color:#777;font-size:12px;line-height:1.8;border-top:1px solid #e8e8e8;margin-top:24px">' +
-  '<a href="privacy.html" target="_blank">隐私说明</a> · ' +
-  '<a href="terms.html" target="_blank">使用条款</a> · ' +
-  '<a href="licenses.html" target="_blank">第三方许可证</a> · ' +
-  '<a href="known-limitations.html" target="_blank">已知限制</a> · ' +
-  '<a href="beta-testing.html" target="_blank">Beta 测试说明</a>' +
+// 在 #app 底部（#status 之后）注入合规页脚：body 为 height:100%;overflow:hidden，若放到 #app 外会被裁切不可见
+const legalFooter = '<footer id="cadguard-legal-footer" style="flex:none;background:var(--panel,#22272e);border-top:1px solid var(--line,#3a414c);text-align:center;padding:3px 10px;color:var(--muted,#9aa4b2);font-size:11px;line-height:1.5;white-space:nowrap;overflow-x:auto">' +
+  '<a href="privacy.html" target="_blank" style="color:var(--muted,#9aa4b2)">隐私说明</a> · ' +
+  '<a href="terms.html" target="_blank" style="color:var(--muted,#9aa4b2)">使用条款</a> · ' +
+  '<a href="licenses.html" target="_blank" style="color:var(--muted,#9aa4b2)">第三方许可证</a> · ' +
+  '<a href="known-limitations.html" target="_blank" style="color:var(--muted,#9aa4b2)">已知限制</a> · ' +
+  '<a href="beta-testing.html" target="_blank" style="color:var(--muted,#9aa4b2)">Beta 测试说明</a>' +
   '</footer>';
-// 只能注入页面末尾的 </body>：CADReview 等模块的审图报告模板字符串里也含 </body>，
-// 用 String.replace 会命中第一个并把 footer 塞进 JS 字符串字面量，导致整段模块脚本语法错误。
-const bodyEnd = html.lastIndexOf('</body>');
-if (bodyEnd < 0) throw new Error('未找到页面末尾的 </body> 锚点');
-html = html.slice(0, bodyEnd) + legalFooter + '\n' + html.slice(bodyEnd);
+const statusEndAnchor = '  </div>\n</div>\n\n<div class="modal" id="modal"';
+if (html.includes(statusEndAnchor)){
+  html = html.replace(statusEndAnchor, () => '  </div>\n  ' + legalFooter + '\n</div>\n\n<div class="modal" id="modal"');
+} else {
+  const bodyEnd = html.lastIndexOf('</body>');
+  if (bodyEnd < 0) throw new Error('未找到页面末尾的 </body> 锚点');
+  html = html.slice(0, bodyEnd) + legalFooter + '\n' + html.slice(bodyEnd);
+}
 fs.writeFileSync(htmlOut, html, 'utf8');
 const sha256 = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 const stat = f => fs.statSync(f).size;
@@ -337,11 +341,11 @@ const licensesHtml = '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF
   '<li><a href="licenses/occt-package-LICENSE.md">occt-package-LICENSE.md</a> — npm 包完整许可证</li>' +
   '</ul>' +
   '<h2>Three.js</h2>' +
-  '<p>许可证：<a href="https://opensource.org/licenses/MIT" target="_blank">MIT License</a>。内嵌于离线单文件版；在线版通过 CDN 分发。</p>' +
+  '<p>许可证：<a href="https://opensource.org/licenses/MIT" target="_blank">MIT License</a>。内嵌于离线单文件版与在线 <code>3d-runtime</code> 分包中（不依赖外部 CDN）。</p>' +
   '<h2>其他组件</h2>' +
-  '<p>fflate、pdf.js 等辅助库均为 MIT / BSD 宽松许可证。详见仓库 <code>CADViewer-3D/deps/package/</code> 目录。</p>' +
+  '<p>fflate、acadrust/dwgdxf 为 MIT 许可证；pdf.js 为 Apache-2.0 许可证。详见仓库 <code>CADViewer-3D/deps/package/</code> 目录与 <code>THIRD_PARTY_LICENSES.md</code>。</p>' +
   '<h2>LGPL-2.1 合规说明</h2>' +
-  '<p>本项目将 OCCT（LGPL-2.1）以 WebAssembly 形式作为独立可加载模块分发，遵循 LGPL-2.1 Section 6（"Combined Work"）的动态链接合规路径。许可证原文已在同目录分发，源代码请求请 <a href="mailto:support@example.com">联系作者</a>。</p>' +
+  '<p>本项目将 OCCT（LGPL-2.1）以 WebAssembly 形式作为独立可加载模块分发，遵循 LGPL-2.1 Section 6（"Combined Work"）的动态链接合规路径。许可证原文已在同目录分发，源代码请求请 <a href="mailto:53667636@qq.com">联系作者（53667636@qq.com）</a>。</p>' +
   '<footer><a href="index.html">← 返回应用</a></footer></body></html>';
 fs.writeFileSync(path.join(ONLINE_DIR, 'licenses.html'), licensesHtml, 'utf8');
 

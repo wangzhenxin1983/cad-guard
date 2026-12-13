@@ -25,6 +25,13 @@ function gitSourceDirty(){
       p.startsWith('release/CADViewer-全能版-') ||
       p === 'online/index.html' ||
       p === 'online/release-info-online.json' ||
+      /^online\/(3d|pdf)-runtime\.[0-9a-f]+\.js$/.test(p) ||
+      p === 'online/privacy.html' ||
+      p === 'online/terms.html' ||
+      p === 'online/known-limitations.html' ||
+      p === 'online/beta-testing.html' ||
+      p === 'online/licenses.html' ||
+      p.startsWith('online/licenses/') ||
       p.startsWith('online/dist/') ||
       p.startsWith('_tmp_') ||
       p === '.wrangler-home/' ||

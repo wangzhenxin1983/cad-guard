@@ -14,28 +14,16 @@
 
 `CADViewer-全能版.html` 内联业务模块、DWG 运行时、Three.js、OCCT 和 WASM，可在 `file://` 下运行。
 
-## WorkBuddy 在线版（当前生产）
+## 公开静态分包在线版（当前生产）
 
-当前 WorkBuddy 生产包使用 split：`index.html`、`3d-runtime.<hash>.js`、`pdf-runtime.<hash>.js`、`release-info-online.json`。
+现行生产部署于 Cloudflare Pages（`https://cad-guard.pages.dev/`），使用 `public-split`：`index.html`、`3d-runtime.<hash>.js`、`pdf-runtime.<hash>.js`、`release-info-online.json` 及合规静态页。
 
-- 入口由 WorkBuddy 分享码鉴权。
-- `CADLoad3D()` / `CADLoadPDF()` 从入口 URL 读取 `sharecode` 并追加到 runtime 请求。
-- 2D 首屏不加载 Three.js、OCCT 和 PDF 引擎。
-- 平台 AI 和自定义 API / Ollama 通道保留。
+- 公开访问、无需分享码，入口与 runtime 均不携带查询参数。
+- 2D 首屏不加载 Three.js、OCCT 和 PDF 引擎；首次进入 3D/PDF 时由 `CADLoad3D()` / `CADLoadPDF()` 按需加载。
+- 公开包移除 WorkBuddy SDK 与平台模型通道，设置 `CAD_PUBLIC_AI_MODE=byok-only`，仅允许自定义 OpenAI 兼容 API 或本地 Ollama。
+- 构建与暂存：`npm run publish:online:public-split`、`scripts/stage_public_host.cjs`（支持 Cloudflare Pages / Nginx / Caddy）。
 
-- 暂存：`scripts/stage_workbuddy.cjs --split`
-- 上传目录：`release/workbuddy-stage/split/site/`
-- 单文件回退：`npm run publish:online:single`
-
-## 可选公开静态分包（暂不启用）
-
-`build_online_split.cjs` 仍保留无分享码 `public-split`：根级 3D/PDF runtime，入口与 runtime 均不携带查询参数，AI 强制 BYOK / 本地 Ollama。
-
-- 生成：`npm run publish:online:public-split`
-- 暂存：`release/workbuddy-stage/public-split/site/`
-- 托管适配：`scripts/stage_public_host.cjs`
-
-该模式不能在当前 WorkBuddy 网关公开使用，因为无分享码入口返回 403。
+> 原 WorkBuddy 分享码在线版及平台模型通道已于 2026-11-14 下线停用。
 
 ## 审图与 AI
 
@@ -45,7 +33,7 @@
 - `ai/model-gateway.js`：AI 上下文构建、模型调用和受控生成。
 - `ai/knowledge-base.js`、`ai/process-capability.js`：当前为本地原型，企业多用户版本需要服务端持久化和权限隔离。
 
-工艺规则必须由用户明确选择后执行，AI 不得猜测加工方式。WorkBuddy split 可受控使用平台模型；可选 public-split 设置 `CAD_PUBLIC_AI_MODE=byok-only`，只允许自定义 API 或本地 Ollama。
+工艺规则必须由用户明确选择后执行，AI 不得猜测加工方式。WorkBuddy 平台模型通道已于 2026-11-14 停用，当前离线单文件版与 `public-split` 公开版均仅允许自定义 API 或本地 Ollama（`public-split` 额外通过 `CAD_PUBLIC_AI_MODE=byok-only` 强制锁定）。
 
 ## 平台占位模块
 

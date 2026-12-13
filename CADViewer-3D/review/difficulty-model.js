@@ -43,6 +43,7 @@
     return {
       entityCount: n('entityCount'), dimCount: n('dimCount'), textCount: n('textCount'),
       holeCount: n('holeCount'), loopCount: n('loopCount'), layerCount: n('layerCount'),
+      meshCount: n('meshCount'), triCount: n('triCount'), brepFaceCount: n('brepFaceCount'),
       toleranceMentions: n('toleranceMentions'), geoTagCount: n('geoTagCount'), datumCount: n('datumCount'),
       tightTolHits: n('tightTolHits'), issueCount: n('issueCount'), mfgIssueCount: n('mfgIssueCount'),
       minRa: (x.minRa != null && Number.isFinite(Number(x.minRa))) ? Number(x.minRa) : null,
@@ -73,11 +74,16 @@
     // 各维度：hasData=false 的维度不参与评分，也不按 0 计入（避免「缺失=低风险」）
     const calc = {
       geometry: (() => {
-        const hasData = E.entityCount > 0 || E.dimCount > 0;
-        const risk = clamp(0.10 + E.entityCount / 800 + E.dimCount / 160 + E.holeCount / 60 + E.loopCount / 120, 0, 1);
-        return { hasData, risk, ev: hasData ? [
-          '图元 ' + E.entityCount + ' 个、尺寸标注 ' + E.dimCount + ' 处、孔特征 ' + E.holeCount + ' 处、轮廓环 ' + E.loopCount + ' 个',
-        ] : [], missing: '缺少可识别的几何/尺寸数据' };
+        const has2D = E.entityCount > 0 || E.dimCount > 0;
+        const has3D = E.meshCount > 0 || E.triCount > 0;
+        const hasData = has2D || has3D;
+        const risk = has2D
+          ? clamp(0.10 + E.entityCount / 800 + E.dimCount / 160 + E.holeCount / 60 + E.loopCount / 120, 0, 1)
+          : clamp(0.12 + E.meshCount / 40 + E.brepFaceCount / 120 + E.triCount / 80000, 0, 1);
+        const ev = [];
+        if (has2D) ev.push('图元 ' + E.entityCount + ' 个、尺寸标注 ' + E.dimCount + ' 处、孔特征 ' + E.holeCount + ' 处、轮廓环 ' + E.loopCount + ' 个');
+        if (has3D) ev.push('3D 模型 ' + E.meshCount + ' 个实体、' + E.triCount + ' 个三角面' + (E.brepFaceCount ? '、' + E.brepFaceCount + ' 个 B-Rep 特征面' : ''));
+        return { hasData, risk, ev, missing: '缺少可识别的几何/尺寸数据' };
       })(),
       tolerance: (() => {
         const hasData = E.toleranceMentions > 0 || itGrade != null || E.minRa != null || !!C.toleranceGrade;

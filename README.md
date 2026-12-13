@@ -1,10 +1,10 @@
 # 机械图纸设计及工艺审查平台
 
-单文件离线版 + WorkBuddy 分享码在线版的 CAD 查看、编辑、审图与 AI 工程助手。
+单文件离线版 + Cloudflare Pages 公开静态分包版的 CAD 查看、编辑、审图与 AI 工程助手。
 
 ## 当前版本
 
-V1.9.4
+V1.9.5
 
 ## 主要能力
 
@@ -18,8 +18,8 @@ V1.9.4
 - 可加工性审查 MVP：先在侧栏「配置制造上下文」确认加工方式 / 材料 / 批量，未确认时审查不可运行；确认后输出 D1～D5 难度等级、置信度、缺失信息、相对成本指数与成本驱动（**估算，不是报价，不输出金额**）。
 - AI：解释问题、设计/工艺风险汇总、整改清单、技术要求和标题栏解析。
 - 受控生成：2D 草图和 3D 基本体生成为 Beta，必须预览确认后插入。
-- WorkBuddy 在线版：当前使用 split 生产，入口 sharecode 会传播到 3D/PDF runtime。
-- 模型按需加载：2D 首屏不加载 Three.js、OCCT 和 WASM；可选 public-split 仅作为未来迁移公开托管时使用。
+- 公开静态在线版：现行生产部署于 Cloudflare Pages（`https://cad-guard.pages.dev/`，`public-split`，无分享码，AI 仅 BYOK / 本地 Ollama）。
+- 模型按需加载：2D 首屏不加载 Three.js、OCCT 和 PDF 引擎；首次进入 3D/PDF 时按需加载内容哈希 runtime。
 
 ## 源码结构
 
@@ -46,75 +46,33 @@ npm run build:online
 输出：
 
 - 离线版：`CADViewer-全能版.html`
-- 离线归档：`release/CADViewer-全能版-1.9.4.html`
+- 离线归档：`release/CADViewer-全能版-1.9.5.html`
 - 在线分包入口：`online/index.html`
 - 在线 3D runtime：`online/3d-runtime.<hash>.js`
 - 在线 PDF runtime：`online/pdf-runtime.<hash>.js`
 
-## WorkBuddy 发布（当前生产）
+## 公开静态发布（当前生产 · Cloudflare Pages）
 
-当前继续发布到 WorkBuddy，并使用平台分享码访问。生产包采用 split：2D 首屏只加载核心模块，首次进入 3D/PDF 时再加载对应 runtime，并由加载器把入口 `sharecode` 传播到 runtime 请求。当前线上已实测 3D/PDF 请求成功。
-
-```powershell
-npm run publish:online
-```
-
-WorkBuddy 上传目录：
-
-```text
-release/workbuddy-stage/split/site/
-├── index.html
-├── 3d-runtime.<hash>.js
-├── pdf-runtime.<hash>.js
-└── release-info-online.json
-```
-
-发布约定：
-
-- WorkBuddy 分享码只出现在访问 URL 和 runtime 请求中，不写入源码、文档、构建元数据或 Git。
-- `check_online_bundle` 会模拟入口分享码，验证 3D/PDF runtime 收到同一个 `sharecode`。
-- AI 默认关闭；WorkBuddy 平台模型仅用于受控测试，也可切换自定义 API 或本地 Ollama。
-- 平台当前不支持自定义安全响应头、Cache-Control 和 Brotli/Gzip，残余风险继续按既有清单跟踪。
-
-单文件版保留为兼容回退：
-
-```powershell
-npm run publish:online:single
-```
-
-### 本地生产包镜像
-
-`npm run publish:online` / `npm run stage:workbuddy` 会把 WorkBuddy split 的 4 个根级文件同步到
-`工作/CAD编辑器在线版/`，作为 `test:online:app` 的 SHA-256 比对基准。
-
-```powershell
-npm run sync:prod-mirror:check
-npm run sync:prod-mirror
-```
-
-## 可选公开静态分包（暂不启用）
-
-该模式不使用分享码，公开 AI 强制为 BYOK / 本地 Ollama。它只在未来迁移到支持公开静态访问的托管时使用，不是当前 WorkBuddy 生产方案。
+现行生产为 `https://cad-guard.pages.dev/`（Cloudflare Pages，`public-split`，公开访问、无分享码，原 WorkBuddy 分享码版与平台模型通道已于 2026-11-14 下线）。2D 首屏只加载核心模块，首次进入 3D/PDF 时按需加载根级内容哈希 runtime。
 
 ```powershell
 npm run publish:online:public-split
+npm run stage:public:cloudflare
+npx wrangler pages deploy "release/public-host/cloudflare-pages/site" --project-name cad-guard --branch main
 ```
 
-输出目录：
-
-```text
-release/workbuddy-stage/public-split/site/
-```
-
-可生成 Cloudflare Pages、Nginx、Caddy 专用包：
+也可生成 Nginx、Caddy 专用静态托管包：
 
 ```powershell
-npm run stage:public:cloudflare
 npm run stage:public:nginx
 npm run stage:public:caddy
 ```
 
-> WorkBuddy 当前无分享码访问返回 `403 Forbidden`，因此 public-split 不能直接部署到当前 WorkBuddy 网关。详见 `deploy/public-static/README.md`。
+发布约定：
+
+- 入口与 runtime 均不携带分享码，构建产物不含 `wbpk_`、`sharecode=`、`wbc_sdk.global.js` 或已停用域名。
+- AI 默认关闭，且公开版强制仅允许自定义 OpenAI 兼容 API（BYOK）或本地 Ollama；API Key 默认仅存当前会话 `sessionStorage`。
+- Cloudflare Pages 根目录 `_headers` 下发完整安全响应头、缓存策略并由平台管理 Brotli 压缩（平台门禁实测 7/7）。详见 `deploy/public-static/README.md` 与 `SECURITY-RISK-ACCEPTANCE.md`。
 
 ## 测试
 

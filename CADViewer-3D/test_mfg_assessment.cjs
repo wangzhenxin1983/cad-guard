@@ -1,7 +1,7 @@
 'use strict';
 // 第二阶段专项：制造上下文向导 / 工艺必选门禁 / D1～D5 难度 / 相对成本指数 / 会话与报告
 // 运行：node test_mfg_assessment.cjs（需先 npm run build）
-const { resolvePlaywright, resolveEdge, pageUrl, fixture } = require('./test_helpers.cjs');
+const { resolvePlaywright, resolveEdge, pageUrl, fixture, sample } = require('./test_helpers.cjs');
 const { chromium } = resolvePlaywright();
 const EDGE = resolveEdge();
 const PAGE = pageUrl();
@@ -323,6 +323,38 @@ const chk = (n, ok, extra) => {
   chk('旧 v1 会话仍可迁移并打开', legacy.module === 'drawing-standard' && legacy.schema === 1, JSON.stringify([legacy.module, legacy.schema]));
   chk('旧会话补齐三个 null 字段', legacy.ctx === null && legacy.diff === null && legacy.econ === null);
   chk('迁移不改写历史 localStorage', legacy.untouched === true);
+
+  // CSV 公式注入防护（保留纯负坐标，转义公式前缀）
+  const csvSec = await p.evaluate(() => {
+    const csv = window.CADReview._buildCSV([
+      { issueId: 'I1', ruleId: 'R1', level: 'warn', category: 'design', rule: '测试', title: '=CMD("calc")', detail: '+1+1', ent: null },
+    ]);
+    return { escapedEq: csv.includes("\"'=CMD"), escapedPlus: csv.includes("\"'+1+1\"") };
+  });
+  chk('CSV 导出对公式注入前缀进行转义', csvSec.escapedEq && csvSec.escapedPlus, JSON.stringify(csvSec));
+
+  // 3D-only 模型可加工性审查（无 2D 图元时仍可采集 3D 几何证据并达到可评分置信度）
+  await p.setInputFiles('#fileInput', sample('cube.stp'));
+  await p.waitForFunction(() => window.CAD3D && window.CAD3D.debug && window.CAD3D.debug().tris > 0, null, { timeout: 60000 });
+  const mfg3d = await p.evaluate(() => {
+    state.model = null;
+    state.drawables = [];
+    window.CADManufacturingContext.save({ process: 'cnc', material: 'A6061-T6', batchSize: 'small' });
+    const issues = window.CADReview.runManufacturing();
+    const asm = window.CADReview.getAssessment();
+    window.CAD3D.hide();
+    return {
+      ran: Array.isArray(issues),
+      meshCount: asm && asm.evidence ? asm.evidence.meshCount : 0,
+      confidence: asm && asm.difficulty ? asm.difficulty.confidence : 0,
+      scorable: !!(asm && asm.difficulty && asm.difficulty.scorable),
+      level: asm && asm.difficulty ? asm.difficulty.level : null,
+      econScorable: !!(asm && asm.economics && asm.economics.scorable),
+    };
+  });
+  chk('3D-only 模型可加工性审查采集 3D 几何证据并成功评分',
+    mfg3d.ran && mfg3d.meshCount > 0 && mfg3d.confidence >= 0.6 && mfg3d.scorable && /^D[1-5]$/.test(String(mfg3d.level)) && mfg3d.econScorable,
+    JSON.stringify(mfg3d));
 
   chk('全程无 JS 错误', errs.length === 0, errs.slice(0, 3).join(' ; '));
   console.log('RESULT: ' + pass + ' pass, ' + fail + ' fail');

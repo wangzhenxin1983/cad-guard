@@ -1,11 +1,11 @@
 {
   "name": "cad-viewer-desktop",
-  "version": "1.9.4",
+  "version": "1.9.5",
   "private": true,
   "description": "机械图纸智能审查平台——面向图纸规范性审查与可加工性审查的一体化工具",
   "scripts": {
     "build": "node scripts/verify_rule_registry.cjs && node CADViewer-3D/sync_html.cjs && node CADViewer-3D/build_single_all.cjs",
-    "build:online": "node scripts/verify_rule_registry.cjs && node CADViewer-3D/sync_html.cjs && node CADViewer-3D/build_online_split.cjs",
+    "build:online": "node scripts/verify_rule_registry.cjs && node CADViewer-3D/sync_html.cjs && node CADViewer-3D/build_online_split.cjs --public-split",
     "verify": "node scripts/verify_release.cjs",
     "test:syntax": "node scripts/check_syntax.cjs",
     "test:smoke": "node CADViewer-3D/test_smoke.cjs",
@@ -19,7 +19,7 @@
     "test:entries": "node CADViewer-3D/test_review_entries.cjs",
     "test:release": "node scripts/verify_release.cjs",
     "test": "node scripts/verify_rule_registry.cjs && node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs",
-    "test:full": "node scripts/verify_rule_registry.cjs && node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs && node CADViewer-3D/test_shipped.cjs && node CADViewer-3D/e2e_merged.cjs && node CADViewer-3D/test_3d_v11.cjs && node CADViewer-3D/test_ai_v12.cjs && node CADViewer-3D/qa_ai_v12.cjs && node CADViewer-3D/test_ai_engineer_v14.cjs && node CADViewer-3D/test_ai_gateway_v15.cjs && node CADViewer-3D/test_pdf.cjs && node CADViewer-3D/test_review_session.cjs && node CADViewer-3D/review_e2e.cjs && node CADViewer-3D/test_review_entries.cjs && node CADViewer-3D/test_xss_regression.cjs && node CADViewer-3D/test_experience_v1.cjs && node CADViewer-3D/test_experience_p0.cjs && node CADViewer-3D/test_mfg_assessment.cjs && node CADViewer-3D/build_online_split.cjs && node scripts/check_online_bundle.cjs",
+    "test:full": "node scripts/verify_rule_registry.cjs && node scripts/check_syntax.cjs && node scripts/verify_release.cjs && node CADViewer-3D/test_smoke.cjs && node CADViewer-3D/test_shipped.cjs && node CADViewer-3D/e2e_merged.cjs && node CADViewer-3D/test_3d_v11.cjs && node CADViewer-3D/test_ai_v12.cjs && node CADViewer-3D/qa_ai_v12.cjs && node CADViewer-3D/test_ai_engineer_v14.cjs && node CADViewer-3D/test_ai_gateway_v15.cjs && node CADViewer-3D/test_pdf.cjs && node CADViewer-3D/test_review_session.cjs && node CADViewer-3D/review_e2e.cjs && node CADViewer-3D/test_review_entries.cjs && node CADViewer-3D/test_xss_regression.cjs && node CADViewer-3D/test_experience_v1.cjs && node CADViewer-3D/test_experience_p0.cjs && node CADViewer-3D/test_mfg_assessment.cjs && node CADViewer-3D/build_online_split.cjs --public-split && node scripts/check_online_bundle.cjs",
     "publish": "node scripts/publish.cjs",
     "publish:artifacts": "node CADViewer-3D/build_single_all.cjs",
     "test:online": "node scripts/check_online.cjs",

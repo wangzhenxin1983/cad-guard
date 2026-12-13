@@ -23,6 +23,9 @@
   var baseFit = 1;       // 适应宽度时的 scale
   var zoom = 1;          // 用户缩放倍率
   var renderTask = null;
+  var renderSeq = 0;
+  var openSeq = 0;
+  var openedLabel = '';
   var libReady = false;
 
   function $(id) { return document.getElementById(id); }
@@ -80,7 +83,7 @@
     if (!stage) return;
     overlay = document.createElement('div');
     overlay.id = 'pdfOverlay';
-    overlay.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;background:#15181d;z-index:5;';
+    overlay.style.cssText = 'position:absolute;inset:0;display:none;flex-direction:column;background:#15181d;z-index:5;';
 
     bar = document.createElement('div');
     bar.style.cssText = 'display:flex;align-items:center;gap:6px;padding:6px 8px;background:#22272e;border-bottom:1px solid #3a414c;flex:0 0 auto;overflow-x:auto;';
@@ -142,22 +145,33 @@
   async function openFile(file) {
     if (!file) return false;
     if (!/\.pdf$/i.test(file.name)) return false;
+    var seq = ++openSeq;
     try {
       buildUI();
       if (!overlay) throw new Error('PDF 视图初始化失败');
       setStatus('正在解析 ' + file.name + ' …');
       await ensureLib();
+      if (seq !== openSeq) return false;
       var buf = await readArrayBuffer(file);
+      if (seq !== openSeq) return false;
       // 释放旧文档
       if (pdfDoc && pdfDoc.destroy) { try { await pdfDoc.destroy(); } catch (e) {} }
-      pdfDoc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+      var nextDoc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+      if (seq !== openSeq) {
+        if (nextDoc && nextDoc.destroy) { try { await nextDoc.destroy(); } catch (e) {} }
+        return false;
+      }
+      pdfDoc = nextDoc;
       numPages = pdfDoc.numPages;
       pageNum = 1; zoom = 1;
       overlay.style.display = 'flex';
       await renderPage();
-      var sf = $('stFile'); if (sf) sf.textContent = file.name + '（PDF）';
+      openedLabel = file.name + '（PDF）';
+      var sf = $('stFile'); if (sf) sf.textContent = openedLabel;
       return true;
     } catch (e) {
+      if (seq !== openSeq) return false;
+      if (!pdfDoc && overlay) overlay.style.display = 'none';
       setStatus('PDF 打开失败：' + (e && e.message ? e.message : e));
       if (window.showModal) window.showModal('PDF 打开失败', '<p>' + escapeHtml(e && e.message ? e.message : String(e)) + '</p>');
       return false;
@@ -168,8 +182,16 @@
 
   async function renderPage() {
     if (!pdfDoc) return;
-    if (renderTask && renderTask.cancel) { try { renderTask.cancel(); } catch (e) {} }
+    var seq = ++renderSeq;
+    var prevTask = renderTask;
+    renderTask = null;
+    if (prevTask && prevTask.cancel) {
+      try { prevTask.cancel(); } catch (e) {}
+      try { await prevTask.promise; } catch (e) {}
+    }
+    if (seq !== renderSeq || !pdfDoc) return;
     var page = await pdfDoc.getPage(pageNum);
+    if (seq !== renderSeq || !pdfDoc) return;
     var dpr = window.devicePixelRatio || 1;
     var base = page.getViewport({ scale: 1 });
     // 适应宽度：以容器可视宽度为准
@@ -184,12 +206,20 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    renderTask = page.render({ canvasContext: ctx, viewport: viewport });
-    try { await renderTask.promise; } catch (e) { if (e && e.name !== 'RenderingCancelledException') throw e; }
-    renderTask = null;
+    var task = page.render({ canvasContext: ctx, viewport: viewport });
+    renderTask = task;
+    try { await task.promise; } catch (e) { if (e && e.name !== 'RenderingCancelledException') throw e; }
+    if (renderTask === task) renderTask = null;
+    if (seq !== renderSeq) return;
     setStatus('第 ' + pageNum + ' / ' + numPages + ' 页');
     var zl = $('pdfZoomLabel'); if (zl) zl.textContent = Math.round(zoom * 100) + '%';
     if (typeof window.updateZoomLabel === 'function') { /* noop for pdf */ }
+  }
+
+  function fit() {
+    if (!pdfDoc) return;
+    zoom = 1;
+    renderPage();
   }
 
   function goPage(n) {
@@ -214,11 +244,14 @@
   }
 
   function close() {
+    openSeq++;
+    renderSeq++;
     if (renderTask && renderTask.cancel) { try { renderTask.cancel(); } catch (e) {} renderTask = null; }
     if (pdfDoc && pdfDoc.destroy) { try { pdfDoc.destroy(); } catch (e) {} }
     pdfDoc = null; numPages = 0; pageNum = 1; zoom = 1;
     if (overlay) overlay.style.display = 'none';
-    var sf = $('stFile'); if (sf && /PDF/.test(sf.textContent)) sf.textContent = '无';
+    var sf = $('stFile'); if (sf && openedLabel && sf.textContent === openedLabel) sf.textContent = '无';
+    openedLabel = '';
   }
 
   function isActive() { return !!(overlay && overlay.style.display !== 'none' && pdfDoc); }
@@ -229,6 +262,7 @@
     isActive: isActive,
     goPage: goPage,
     setZoom: setZoom,
+    fit: fit,
     exportPNG: exportPNG
   };
 })();

@@ -118,6 +118,21 @@ function check(name, cond) {
   }, null, { timeout: 10000 });
   check('关闭 PDF 查看层', true);
 
+  // CADPDF.fit() 接口存在 + 打开损坏 PDF 不残留遮罩
+  const badPdf = path.join(os.tmpdir(), 'cad_pdf_broken_' + Date.now() + '.pdf');
+  fs.writeFileSync(badPdf, 'NOT_A_VALID_PDF');
+  await page.setInputFiles('#fileInput', badPdf);
+  await page.waitForTimeout(800);
+  const brokenState = await page.evaluate(() => {
+    const ov = document.getElementById('pdfOverlay');
+    const hidden = !ov || ov.style.display === 'none';
+    const m = document.getElementById('modal');
+    if (m) m.classList.remove('show');
+    return { hidden, active: window.CADPDF.isActive(), hasFit: typeof window.CADPDF.fit === 'function' };
+  });
+  try { fs.unlinkSync(badPdf); } catch(_e){}
+  check('CADPDF 暴露 fit() 且损坏 PDF 不残留遮罩', brokenState.hasFit && brokenState.hidden && !brokenState.active);
+
   // 关闭后仍可打开 DXF（回归：PDF 激活态清理）
   check('无页面运行错误', errors.length === 0);
   if (errors.length) console.log('ERRORS:', errors.slice(0, 5));

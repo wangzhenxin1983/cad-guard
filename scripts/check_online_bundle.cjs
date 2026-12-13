@@ -74,6 +74,13 @@ function serve(){
     chk('在线版包含知识库、工艺能力和结构化抽取', initial.hasKB && initial.hasPC && initial.hasStructured, JSON.stringify(initial));
     chk('在线版规则 >= 70', initial.rules >= 70, initial.rules);
     chk('在线版本元数据', initial.version === INFO.version, initial.version + ' / ' + INFO.version);
+    const footerBox = await page.evaluate(() => {
+      const f = document.getElementById('cadguard-legal-footer');
+      if (!f) return { exists: false };
+      const r = f.getBoundingClientRect();
+      return { exists: true, h: Math.round(r.height), bottom: Math.round(r.bottom), vh: window.innerHeight };
+    });
+    chk('在线合规页脚在视口内可见', footerBox.exists && footerBox.h > 0 && footerBox.bottom <= footerBox.vh + 1, JSON.stringify(footerBox));
     if (PUBLIC_SPLIT){
       chk('公开版无 WorkBuddy SDK 运行时', !initial.hasWorkBuddyCloud);
       chk('公开版 AI 默认且仅允许自定义 API/Ollama', initial.byokOnly && initial.provider === 'custom' && initial.effectiveProvider === 'custom', JSON.stringify(initial));

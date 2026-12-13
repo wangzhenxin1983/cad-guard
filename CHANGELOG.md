@@ -1,5 +1,27 @@
 # 变更记录
 
+## 1.9.5 - 2026-12-13（Cloudflare Pages 公开生产）
+
+### 全模块缺陷修复、3D 导出与可加工性评估完善
+
+- **3D 导出与交互修复**（`core/renderer.js`）：
+  - 新增无副作用临时导出组 `buildExportGroup()`，修复导出 OBJ 重挂载导致场景模型清空及返回 `res.output === undefined` 的崩溃；修复导出 STL 传数组导致 `scene.traverse is not a function` 崩溃
+  - 重写 `exportSTEP()` 为标准 ISO-10303-21 AP214 `FACETED_BREP_SHAPE_REPRESENTATION` 结构，已通过 OCCT 回读验证
+  - 导出下拉 `#c3dExportSel` 移除单选禁用联动并增加默认占位项，修复默认首项 GLB 无法直接触发导出的问题
+  - 补齐 `.brep` / `.brp` 解析分支；退出 3D（`hide()`）时暂停 WebGL 渲染循环并同步 `cad3dMode`；全局快捷键过滤表单输入；补齐改色撤销与撤销栈溢出显存释放；修复专有格式引导弹窗
+- **3D-only 可加工性审查打通与审图加固**（`review/rule-engine.js`、`review/difficulty-model.js`）：
+  - `collectMfgEvidence()` 采集 3D `meshCount` / `triCount` / `brepFaceCount`，解决 3D-only 模型置信度仅 35% 永远「暂不可评分」的缺陷
+  - 标记误报后按当前审查模块重跑（不再重置为混合全量）；3D 审查会话与 HTML 报告优先读取 3D 文件名及 WebGL 截图；修复结构化字段定位 Toast 反转；`csvCell()` 新增 CSV 公式注入转义
+- **AI / PDF / 2D / 体验与反馈修复**：
+  - `ai/model-gateway.js`：修复 `reviewIssues()` 中 `opts.scope` 运算符优先级 BUG；修复取消「仅本次会话保存 Key」刷新后仍被清空的问题；同步 3D 文件名及 AI 2D 插入后隐藏欢迎卡
+  - `core/pdf-viewer.js`：新增 `openSeq`/`renderSeq` 并发保护、损坏 PDF 不残留遮罩、导出 `CADPDF.fit()`
+  - `core/drawing-model.js`：`CAD_APP_VERSION` 改为动态读取版本 meta；修复圆形/圆弧包围盒漏算左下角；等待 DWG 异步转换完成后再关闭加载进度条；空画布新建图层判空保护；清理重复旧反馈代码
+  - `core/experience.js` & `core/feedback.js`：恢复桌面端 `←/→` 问题导航快捷键；修复加载标题双重转义；移除欢迎页误导性的「图片类」标签；修复反馈提交竞态、PDF 扩展名识别、3D 状态检测与公开包 `sharecode` 静态门禁误报
+- **在线合规页脚与文档同步**：
+  - `build_online_split.cjs` 将 `#cadguard-legal-footer` 注入 `#app` 底部使其在 100vh 视口内可见；修正 `licenses.html` 联系邮箱与依赖许可说明
+  - `package.json` 的 `build:online` 与 `test:full` 默认切为 `--public-split`；同步更新 `README.md`、`ARCHITECTURE.md`、`KNOWN-LIMITATIONS.md`
+  - 回归测试补充 3D 多格式导出与 STEP 回读、3D-only 可加工性评估、CSV 防注入、PDF 异常恢复、在线页脚可见性等断言；`npm run test:full` 全量通过
+
 ## 1.9.4 - 2026-11-14（已发布 · Cloudflare Pages 公开生产）
 
 ### 发布可追溯性与公开版合规收口

@@ -98,6 +98,7 @@
       '  #cvMobileBar button{flex:1;background:transparent;color:var(--muted,#9aa4b2);border:none;border-radius:7px;padding:7px 2px;font-size:12px;cursor:pointer}',
       '  #cvMobileBar button.active{color:var(--accent,#4a9eff);background:var(--panel2,#2b313a)}',
       '  #status{padding-bottom:calc(4px + 46px)}',
+      '  #cadguard-legal-footer{padding-bottom:calc(3px + 46px)}',
       '  #rvSidebar{top:auto !important;bottom:0 !important;height:72vh !important;width:100% !important;max-width:none !important;border-radius:14px 14px 0 0;z-index:45 !important;transform:translateY(100%)}',
       '  #rvSidebar.hidden{transform:translateY(100%) !important}',
       '  #rvSidebar:not(.hidden){transform:translateY(0) !important}',
@@ -203,7 +204,7 @@
       '</div>' +
       '<div class="cvWelFormats">' +
         '<span>2D：DXF / DWG</span><span>3D：STEP / IGES / STL / OBJ / GLB …</span>' +
-        '<span>PDF 图纸</span><span>图片类</span>' +
+        '<span>PDF 图纸（查看/导出PNG）</span>' +
       '</div>' +
       '<div class="cvWelAct">' +
         '<button id="cvSampleBtn">📄 打开示例图纸</button>' +
@@ -295,7 +296,7 @@
     // 3 秒后明确提示「正在处理」，避免用户误以为卡死
     later(3000, function(){
       if (!loadEl || loadEl.style.display === 'none') return;
-      var t = get('cvLoadTitle'); if (t) t.textContent = '正在处理：' + (file ? esc(file.name) : '文件');
+      var t = get('cvLoadTitle'); if (t) t.textContent = '正在处理：' + (file ? file.name : '文件');
     });
     return seq;
   }
@@ -333,7 +334,7 @@
     var ext = String(name || '').split('.').pop().toLowerCase();
     if (ext === 'dxf' || ext === 'dwg') return '2d';
     if (ext === 'pdf') return 'pdf';
-    if (['step','stp','iges','igs','stl','obj','gltf','glb','ply','dae','3mf','fbx'].indexOf(ext) >= 0) return '3d';
+    if (['step','stp','iges','igs','stl','obj','gltf','glb','ply','dae','3mf','fbx','brep','brp'].indexOf(ext) >= 0) return '3d';
     return '2d';
   }
   var _kind = '2d';
@@ -440,10 +441,10 @@
     });
     mo.observe(document.body, { childList: true, subtree: true });
     document.addEventListener('keydown', function(e){
-      if (!isMobile()) return;
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
       var tag = (e.target && e.target.tagName) || '';
-      if (/INPUT|SELECT|TEXTAREA/.test(tag)) return;
+      if (/INPUT|SELECT|TEXTAREA/.test(tag) || (e.target && e.target.isContentEditable)) return;
       var sb = get('rvSidebar'); if (!sb || sb.classList.contains('hidden')) return;
       e.preventDefault();
       window.CADExperience && CADExperience.navIssue(e.key === 'ArrowLeft' ? -1 : 1);

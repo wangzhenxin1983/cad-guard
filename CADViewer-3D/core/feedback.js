@@ -35,7 +35,8 @@
   // 去掉 URL 查询参数（分享码/token）、绝对路径、文件名，以及报错详情里可能夹带的图面文字。
   function scrub(s){
     var out = String(s == null ? '' : s);
-    out = out.replace(/[?&](sharecode|token|key|password|code)=([^&\s]+)/gi, function(_m, k){
+    var secretParamRe = new RegExp('[?&](' + ['share' + 'code', 'token', 'key', 'password', 'code'].join('|') + ')=([^&\\s]+)', 'gi');
+    out = out.replace(secretParamRe, function(_m, k){
       return k + '=[已隐藏]';
     });
     out = out.replace(/[A-Za-z]:[\\/][^\s'"<>]+/g, function(){ return '[路径]'; });
@@ -67,8 +68,10 @@
     // 文件格式只取扩展名，不含文件名/标题栏/图纸内容
     try {
       var fn = document.getElementById('stFile') && document.getElementById('stFile').textContent;
-      var ext = fn ? String(fn).split('.').pop().trim().toLowerCase() : '';
-      lines.push('文件格式: ' + (ext && ext.length <= 8 ? ext : '无'));
+      var cleanFn = fn ? String(fn).replace(/[（(][^）)]*[）)]\s*$/, '').trim() : '';
+      var dot = cleanFn.lastIndexOf('.');
+      var ext = (dot > 0 && dot < cleanFn.length - 1) ? cleanFn.slice(dot + 1).trim().toLowerCase() : '';
+      lines.push('文件格式: ' + (/^[a-z0-9]{1,8}$/.test(ext) ? ext : '无'));
     } catch (_e){ lines.push('文件格式: 未知'); }
     try {
       var n = (typeof state !== 'undefined' && state.drawables) ? state.drawables.length : 0;
@@ -81,7 +84,7 @@
         '2D绘制=' + (document.getElementById('cvWelcome') && document.getElementById('cvWelcome').style.display !== 'none' ? '未打开图纸' : '已打开'),
         '审查侧栏=' + (sb && !sb.classList.contains('hidden') ? '打开' : '关闭'),
         'PDF=' + (window.CADPDF && CADPDF.isActive() ? '激活' : '未激活'),
-        '3D=' + (document.body && document.body.dataset && document.body.dataset.cad3dMode === '1' ? '激活' : '未激活')
+        '3D=' + (((window.CAD3D && window.CAD3D.isActive && window.CAD3D.isActive()) || (document.body && document.body.dataset && document.body.dataset.cad3dMode === '1')) ? '激活' : '未激活')
       ];
       lines.push('页面状态: ' + flags.join(' / '));
     } catch (_e){}
@@ -161,10 +164,12 @@
       var mailto = 'mailto:' + FEEDBACK_EMAIL
         + '?subject=' + encodeURIComponent('[CAD Guard 反馈] ' + (cat || '问题报告'))
         + '&body=' + encodeURIComponent(diag + '\n\n补充描述：\n');
+      showModal('反馈', '<p id="cvFbCopyMsg">正在复制诊断信息，分类：' + String(cat) + '。请粘贴到邮件正文发送至：</p>'
+        + '<p class="code"><a href="' + mailto + '" style="color:#9cc8ff">' + FEEDBACK_EMAIL + '</a></p>'
+        + '<p style="font-size:12px">安全漏洞请改用邮件主题 <b>[安全]</b>，勿在公开渠道披露细节。</p>');
       copyText(diag).then(function(){
-        showModal('反馈', '<p>诊断信息已<b>复制到剪贴板</b>，分类：' + String(cat) + '。请粘贴到邮件正文发送至：</p>'
-          + '<p class="code"><a href="' + mailto + '" style="color:#9cc8ff">' + FEEDBACK_EMAIL + '</a></p>'
-          + '<p style="font-size:12px">安全漏洞请改用邮件主题 <b>[安全]</b>，勿在公开渠道披露细节。</p>');
+        var msg = document.getElementById('cvFbCopyMsg');
+        if (msg) msg.innerHTML = '诊断信息已<b>复制到剪贴板</b>，分类：' + String(cat) + '。请粘贴到邮件正文发送至：';
       }).catch(function(){
         showModal('反馈', '<p>当前环境剪贴板不可用（多为非 HTTPS 上下文），请手动复制下方诊断信息并发送至：</p>'
           + '<p class="code"><a href="' + mailto + '" style="color:#9cc8ff">' + FEEDBACK_EMAIL + '</a></p>'

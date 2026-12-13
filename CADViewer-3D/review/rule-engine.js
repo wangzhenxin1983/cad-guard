@@ -4655,6 +4655,14 @@
   let _allIssuesCache = [];        // 模块分流前的全量结果（合并报告导出用）
   let _lastAssessment = null;      // 第二阶段：制造上下文 + 难度 + 相对成本（仅可加工性审查）
   let activeLayout = null;
+  function activeDrawingName(fallback){
+    const c3d = window.CAD3D;
+    if (c3d && c3d.isActive && c3d.isActive() && c3d.getFileName){
+      const n3 = c3d.getFileName();
+      if (n3) return n3;
+    }
+    return (typeof state !== 'undefined' && state && state.fileName) || fallback || '未命名';
+  }
   function recordReviewSession(issues, reviewModule, assessment, activeProcesses){
     if (!window.CADReviewSession) return null;
     const c3d = window.CAD3D && window.CAD3D.isActive && window.CAD3D.isActive();
@@ -4673,7 +4681,7 @@
     });
     try{
       return window.CADReviewSession.recordRun({
-        fileName: state.fileName || '未命名',
+        fileName: activeDrawingName('未命名'),
         reviewModule: reviewModule || 'all',
         issues: safeIssues,
         processes: (activeProcesses || selectedProcesses).slice(),
@@ -5032,7 +5040,7 @@
            ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
   }
   function baseName(){
-    const f = (state && state.fileName) || '未命名图纸';
+    const f = activeDrawingName('未命名图纸');
     return String(f).replace(/\.[^.]+$/, '');
   }
 
@@ -5047,9 +5055,14 @@
     setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 0);
   }
 
-  // 图面截图：缩放副本，避免报告体积过大。WebGL/3D 画面可能为空，失败时降级为不附图。
+  // 图面截图：缩放副本，避免报告体积过大。3D 模式优先截取 WebGL 画布，失败时降级为 2D 或不附图。
   function snapshot(){
     try{
+      const c3d = window.CAD3D;
+      if (c3d && c3d.isActive && c3d.isActive() && typeof c3d.captureDataURL === 'function'){
+        const u3 = c3d.captureDataURL();
+        if (u3) return u3;
+      }
       const cv = document.getElementById('cv');
       if (!cv || !cv.width || !cv.height) return '';
       const maxW = 1200;
@@ -5190,7 +5203,9 @@
   }
 
   function csvCell(v){
-    return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    let s = String(v == null ? '' : v);
+    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s)) s = "'" + s;
+    return '"' + s.replace(/"/g, '""') + '"';
   }
   function buildCSV(issues){
     const head = ['序号', 'IssueId', '规则号', '模块', '分类', '等级', '规则', '问题', '详情', '标准依据', '置信度', '整改状态', '误报原因', 'X', 'Y'];
@@ -5950,7 +5965,7 @@
         if (isHeadless){
           setDisposition(it.issueId, 'ignored', '其他', '自动化测试快速忽略');
           _ignored.add(issueKey(it)); saveIgnored();
-          run();
+          rerunCurrentModule();
           return;
         }
         promptIgnoreReason((reasonId, note) => {
@@ -5962,7 +5977,7 @@
           it.dispositionNote = note;
           _ignored.add(issueKey(it)); saveIgnored();
           toast('已标记为误报：' + reasonLabel);
-          run();
+          rerunCurrentModule();
         });
       });
     });
@@ -6101,8 +6116,10 @@
           const key = btn.closest('.rvFieldRow').dataset.key;
           const entries = fields[key];
           if (entries && entries[0] && entries[0].ent){
-            if (typeof focusEnt === 'function' && !focusEnt(entries[0].ent)){
-              toast('定位到图面原文');
+            if (typeof focusEnt === 'function' && focusEnt(entries[0].ent)){
+              toast('已定位到图面原文');
+            } else {
+              toast('未能定位到该字段图元');
             }
           } else {
             toast('该字段无关联图元');
@@ -6295,14 +6312,34 @@
     return run({ module: 'manufacturability', mfgContext: ctx });
   }
 
-  // 图纸证据：只读 state.model / 规则结果 / 已抽取文本，全部为可序列化的确定值
+  function rerunCurrentModule(){
+    if (_lastReviewModule === 'manufacturability') return runManufacturing();
+    if (_lastReviewModule === 'drawing-standard') return run({ module: 'drawing-standard' });
+    return run();
+  }
+
+  // 图纸证据：只读 state.model / 3D curSrcs / 规则结果 / 已抽取文本，全部为可序列化的确定值
   function collectMfgEvidence(texts, issues, dims){
     const model = state.model || {};
     const ents = model.entities || [];
+    let meshCount = 0, triCount = 0, brepFaceCount = 0;
+    const c3d = window.CAD3D;
+    if (c3d && c3d.isActive && c3d.isActive() && c3d.getMeshSrcs){
+      const srcs = c3d.getMeshSrcs() || [];
+      meshCount = srcs.length;
+      for (const s of srcs){
+        const pos = s && s.attributes && s.attributes.position && s.attributes.position.array;
+        const idx = s && s.index && s.index.array;
+        if (idx && idx.length) triCount += Math.floor(idx.length / 3);
+        else if (pos && pos.length) triCount += Math.floor(pos.length / 9);
+        if (s && Array.isArray(s.brep_faces)) brepFaceCount += s.brep_faces.length;
+      }
+    }
     const ev = {
       entityCount: ents.length, dimCount: (dims || []).length, textCount: (texts || []).length,
       holeCount: 0, loopCount: _geoStat ? (Number(_geoStat.loops) || 0) : 0,
       layerCount: Object.keys(model.layers || {}).length,
+      meshCount, triCount, brepFaceCount,
       toleranceMentions: 0, geoTagCount: 0, datumCount: 0, tightTolHits: 0,
       minRa: null, itGrade: null, materialHint: '', surfaceHint: '', heatHint: '',
       riskHits: { deepHole: 0, thinWall: 0, sharpCorner: 0, undercut: 0, smallHole: 0, overhang: 0 },

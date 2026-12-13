@@ -133,11 +133,21 @@ function chk(name, ok, extra){ console.log((ok?'PASS':(ok===null?'SKIP':'FAIL'))
       out.gmode=D().gmode;
       E.mode('scale');
       out.gmode2=D().gmode;
-      // 内部导出：GLB 魔数
+      // 内部导出：GLB / STL / OBJ / STEP（不破坏 live 场景模型）
+      const meshesBeforeExp = D().meshes;
       const buf=await E.exportGLB();
       const magic=new Uint8Array(buf.slice(0,4));
       out.exportBytes=buf.byteLength;
       out.exportMagic=String.fromCharCode(magic[0],magic[1],magic[2],magic[3]);
+      const stlBuf=await E.exportSTL();
+      out.stlBytes=stlBuf ? (stlBuf.byteLength || 0) : 0;
+      const objTxt=await E.exportOBJ();
+      out.objOk=typeof objTxt === 'string' && objTxt.includes('v ') && objTxt.includes('f ');
+      const stepTxt=await E.exportSTEP();
+      out.stepOk=typeof stepTxt === 'string' && stepTxt.startsWith('ISO-10303-21;') && stepTxt.includes('END-ISO-10303-21;') && stepTxt.includes('FACETED_BREP');
+      out.stepTxt=stepTxt;
+      out.meshesAfterExp=D().meshes;
+      out.meshesPreserved=out.meshesAfterExp === meshesBeforeExp;
       return out;
     });
     chk('编辑：选中', r.sel===0, 'sel='+r.sel);
@@ -151,15 +161,43 @@ function chk(name, ok, extra){ console.log((ok?'PASS':(ok===null?'SKIP':'FAIL'))
     chk('编辑：重置变换', r.resetOK, JSON.stringify(r.resetOK));
     chk('编辑：gizmo 模式切换', r.gmode==='rotate' && r.gmode2==='scale', r.gmode+'→'+r.gmode2);
     chk('导出 GLB（内部接口）', r.exportMagic==='glTF' && r.exportBytes>200, r.exportMagic+' '+r.exportBytes+'B');
+    chk('导出 STL（二进制且不崩溃）', r.stlBytes>84, r.stlBytes+'B');
+    chk('导出 OBJ（有效网格文本且不清空场景）', r.objOk && r.meshesPreserved, 'meshes='+r.meshesAfterExp);
+    chk('导出 STEP（标准 ISO-10303-21 AP214）', r.stepOk, r.stepOk ? 'ISO-10303-21 OK' : 'invalid');
+    // 导出 STEP 回读验证（用 OCCT 解析导出的 STEP）
+    const roundTrip = await p.evaluate(async (stepText) => {
+      const f = new File([stepText], 'roundtrip.step', { type: 'application/step' });
+      await window.CAD3D.open(f);
+      return window.CAD3D.debug();
+    }, r.stepTxt);
+    chk('导出 STEP 可被 OCCT 正常回读', roundTrip.meshes > 0 && roundTrip.tris > 0, roundTrip.meshes + ' 模型, ' + roundTrip.tris + ' 面');
   }catch(e){ chk('编辑：内部接口断言', false, e.message.slice(0,150)); }
 
-  // ===== 工具栏导出下拉选择 GLB 触发 download 事件 =====
+  // ===== 工具栏导出下拉未选中模型时也可用，且选择 GLB 触发 download 事件 =====
   try{
+    const expEnabledWithoutSel = await p.evaluate(() => {
+      window.CAD3D.edit.select(null);
+      return !document.getElementById('c3dExportSel').classList.contains('dis');
+    });
+    chk('未单选零件时导出下拉保持可用', expEnabledWithoutSel);
     const dlPromise=p.waitForEvent('download',{timeout:20000});
     await p.selectOption('#c3dExportSel','glb');
     const dl=await dlPromise;
     chk('导出 GLB download 事件', /\.glb$/i.test(dl.suggestedFilename()), dl.suggestedFilename());
   }catch(e){ chk('导出 GLB download 事件', false, e.message.slice(0,120)); }
+
+  // ===== hide() 暂停渲染循环并清理 cad3dMode =====
+  try{
+    const loopState = await p.evaluate(() => {
+      const activeBefore = window.CAD3D.debug().animRunning && document.body.dataset.cad3dMode === '1';
+      window.CAD3D.hide();
+      const afterHide = !window.CAD3D.debug().animRunning && !document.body.dataset.cad3dMode;
+      window.CAD3D.show();
+      const afterShow = window.CAD3D.debug().animRunning && document.body.dataset.cad3dMode === '1';
+      return { activeBefore, afterHide, afterShow };
+    });
+    chk('3D 隐藏时暂停 WebGL 循环并同步状态标记', loopState.activeBefore && loopState.afterHide && loopState.afterShow, JSON.stringify(loopState));
+  }catch(e){ chk('3D 隐藏时暂停 WebGL 循环并同步状态标记', false, e.message.slice(0,120)); }
 
   // ===== 编辑按钮禁用态 + 帮助/欢迎卡 =====
   try{

@@ -384,12 +384,18 @@
         ui.geometryHelp.innerHTML = ui.geometryHelp.innerHTML.replace(/<b>WorkBuddy 模型<\/b>[\s\S]*?<br>/, '<b>公开版 AI</b>：平台 AI 未公开提供，请使用自定义 OpenAI 兼容 API 或本地 Ollama；发送前必须勾选数据确认。<br>');
       }
     }
-    // 旧版明文 Key 一次性迁移到 sessionStorage，随后删除持久化副本
-    const legacyKey = localStorage.getItem(LS.key) || '';
-    if (legacyKey){ if (!sessionStorage.getItem(LS.key)) sessionStorage.setItem(LS.key, legacyKey); localStorage.removeItem(LS.key); }
+    // 旧版明文 Key 仅一次性迁移到 sessionStorage；用户主动取消「仅本次会话」后持久化保存的 Key 不再被清空
+    const KEY_MIGRATED = 'cad3d_ai_key_migrated_v1';
+    const storedLocalKey = localStorage.getItem(LS.key) || '';
+    if (storedLocalKey && !localStorage.getItem(KEY_MIGRATED)){
+      if (!sessionStorage.getItem(LS.key)) sessionStorage.setItem(LS.key, storedLocalKey);
+      localStorage.removeItem(LS.key);
+    }
+    try { localStorage.setItem(KEY_MIGRATED, '1'); } catch(_e){}
+    const persistedKey = localStorage.getItem(LS.key) || '';
     ui.base.value  = localStorage.getItem(LS.base)  || '';
-    ui.key.value   = sessionStorage.getItem(LS.key) || '';
-    ui.keySess.checked = !localStorage.getItem(LS.key);
+    ui.key.value   = sessionStorage.getItem(LS.key) || persistedKey;
+    ui.keySess.checked = !persistedKey;
     localStorage.removeItem(LS.consent);  // 清理旧版持久化确认
     ui.consent.checked = sessionStorage.getItem(LS.consent) === '1';  // 默认关闭，仅当前浏览器会话有效
     ui.model.value = localStorage.getItem(LS.model) || '';
@@ -553,7 +559,9 @@
     try{ issues = rv && rv.getIssues ? (rv.getIssues() || []) : []; }catch(_e){}
     try{ procs = rv && rv.getProcesses ? (rv.getProcesses() || []) : []; }catch(_e){}
     try{ summary = rv && rv.processSummary ? rv.processSummary() : ''; }catch(_e){}
-    const fileName = (typeof state !== 'undefined' && state.fileName) ? state.fileName : '未打开文件';
+    const c3d = window.CAD3D;
+    const f3d = (c3d && c3d.isActive && c3d.isActive() && c3d.getFileName) ? c3d.getFileName() : '';
+    const fileName = f3d || ((typeof state !== 'undefined' && state.fileName) ? state.fileName : '未打开文件');
     const ran = rv && rv.hasRun ? rv.hasRun() : issues.length > 0;
     ui.contextState.textContent = '上下文：' + fileName + ' · ' + (ran ? ('已运行审图，' + issues.length + ' 条命中') : '尚未运行审图，点击任务时自动执行')
       + ' · 工艺：' + (summary || (procs.length ? procs.join('、') : '未选择（仅通用规范）'));
@@ -622,7 +630,7 @@
     return {
       task: { id: taskId, label: task.label, instruction: task.instruction },
       drawing: {
-        fileName: (typeof state !== 'undefined' && state.fileName) ? clipText(state.fileName, 200) : '',
+        fileName: clipText((has3D && window.CAD3D && window.CAD3D.getFileName && window.CAD3D.getFileName()) || ((typeof state !== 'undefined' && state.fileName) ? state.fileName : ''), 200),
         entityCount,
         has2D: !!has2D,
         has3D: !!has3D,
@@ -1119,6 +1127,7 @@
       if (d) selectEntity(d);
     }
     render();
+    if (window.CADExperience && typeof window.CADExperience.syncWelcome === 'function') window.CADExperience.syncWelcome();
     return built.length;
   }
 
@@ -1365,7 +1374,7 @@
     let kbContext = [];
     const KB = window.CADKB;
     if (KB){
-      const scope = opts.scope || KB.getScope ? KB.getScope() : { enterprise:'*', project:'*' };
+      const scope = opts.scope || (KB.getScope ? KB.getScope() : { enterprise:'*', project:'*' });
       const qText = (issues || []).map(i => (i.rule || '') + ' ' + (i.title || '') + ' ' + (i.detail || '')).join(' ');
       if (qText.trim()){
         try {
