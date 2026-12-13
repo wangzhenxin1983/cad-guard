@@ -11,11 +11,11 @@
      严格 CSP（去除 unsafe-inline）需待平台侧为单文件版提供 nonce 注入能力。 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; object-src 'none'; base-uri 'none'; worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:11434 http://127.0.0.1:11434">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322272e'/%3E%3Cpath d='M15 47V17h8l9 17 9-17h8v30h-7V29L33 46h-2L22 29v18z' fill='%234a9eff'/%3E%3C/svg%3E">
-<meta name="cad-viewer-version" content="1.9.4" data-page-node-id="v133version">
-<meta name="cad-viewer-build" content="2026-12-10T09:01:16.272Z" data-page-node-id="v130build">
+<meta name="cad-viewer-version" content="1.9.5" data-page-node-id="v133version">
+<meta name="cad-viewer-build" content="2026-12-13T13:25:02.111Z" data-page-node-id="v130build">
 <meta name="cad-viewer-deployment" content="public-split">
 <meta name="description" content="面向图纸规范性审查与可加工性审查的一体化工具 —— 图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助">
-<title>机械图纸智能审查平台 V1.9.4</title>
+<title>机械图纸智能审查平台 V1.9.5</title>
 <style>
   :root{
     --bg:#1a1d23; --panel:#22272e; --panel2:#2b313a; --line:#3a414c;
@@ -159,7 +159,7 @@
       <button class="tb warn" id="btnDel" data-page-node-id="9QaK45DQR2WlLj6uIE8Q3M">🗑 删除</button>
       <button class="tb" id="btnHelp" data-page-node-id="2ge9L7l1p6SFBy8iDyClK2">？ 帮助</button>
     </div>
-    <input type="file" id="fileInput" accept=".dxf,.dwg,.step,.stp,.iges,.igs,.stl,.obj,.gltf,.glb,.ply,.dae,.3mf,.fbx,.pdf" data-page-node-id="89OTxQafoWn9pJHBTRKVXL">
+    <input type="file" id="fileInput" accept=".dxf,.dwg,.step,.stp,.iges,.igs,.brep,.brp,.stl,.obj,.gltf,.glb,.ply,.dae,.3mf,.fbx,.pdf" data-page-node-id="89OTxQafoWn9pJHBTRKVXL">
   </div>
 
   <div id="main" data-page-node-id="59u5P3P34VudIJvnNbwVyn">
@@ -192,8 +192,9 @@
     <span data-page-node-id="R1UmC7kDo2zqD2UJBJEBxU">缩放 <b id="stZoom" data-page-node-id="09XIT6Hr16mCnsUAnjSF5Y">100%</b></span>
     <span data-page-node-id="XQYmhlnS84cldAfMnjxhO8">实体 <b id="stCount" data-page-node-id="lvGroIzBavWAppe29ED7q4">0</b></span>
     <span data-page-node-id="zumwo6HeDn1MAlJANDudw7">文件 <b id="stFile" data-page-node-id="1HahFUt6JPUxmVERRTOOfJ">无</b></span>
-    <span>版本 <b id="stVersion">v1.9.4</b></span><span title="免费 Beta 测试版">免费 Beta</span><button id="btnFeedback" title="复制诊断信息并发送反馈；安全漏洞请用邮件主题 [安全]">💬 反馈</button>
+    <span>版本 <b id="stVersion">v1.9.5</b></span><span title="免费 Beta 测试版">免费 Beta</span><button id="btnFeedback" title="复制诊断信息并发送反馈；安全漏洞请用邮件主题 [安全]">💬 反馈</button>
   </div>
+  <footer id="cadguard-legal-footer" style="flex:none;background:var(--panel,#22272e);border-top:1px solid var(--line,#3a414c);text-align:center;padding:3px 10px;color:var(--muted,#9aa4b2);font-size:11px;line-height:1.5;white-space:nowrap;overflow-x:auto"><a href="privacy.html" target="_blank" style="color:var(--muted,#9aa4b2)">隐私说明</a> · <a href="terms.html" target="_blank" style="color:var(--muted,#9aa4b2)">使用条款</a> · <a href="licenses.html" target="_blank" style="color:var(--muted,#9aa4b2)">第三方许可证</a> · <a href="known-limitations.html" target="_blank" style="color:var(--muted,#9aa4b2)">已知限制</a> · <a href="beta-testing.html" target="_blank" style="color:var(--muted,#9aa4b2)">Beta 测试说明</a></footer>
 </div>
 
 <div class="modal" id="modal" data-page-node-id="6f7lkD41gzL93ORbPaavoN">
@@ -234,7 +235,7 @@
 (function(){
   window.CAD_PUBLIC_AI_MODE = 'byok-only';
   window.CAD_LAZY_3D = true;
-  window.CAD_3D_RUNTIME = "3d-runtime.849afaf2e4225ac7.js";
+  window.CAD_3D_RUNTIME = "3d-runtime.4558dd70583b5f23.js";
   let pending = null;
   window.CADLoad3D = function(){
     if (window.CAD3D) return Promise.resolve(window.CAD3D);
@@ -330,7 +331,7 @@
  *    ③ 编辑和交互还得留在一个文件（互相调用太多）
  *    总计 ~3 天工作量，改动量 ~60% 行。
  * ============================================================ */
-window.CAD_APP_VERSION = '1.7.1';
+window.CAD_APP_VERSION = (document.querySelector('meta[name="cad-viewer-version"]')?.content || '1.9.4').trim();
 
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
@@ -2631,8 +2632,7 @@ function detectAndLoad(buf, name){
   const head = new Uint8Array(buf.slice(0,6));
   const sig = String.fromCharCode(...head);
   if (/^AC1\d|^AC2\d|^AC3\d|^MC0\.0|^AC1\.5|^AC2\.10|^AC2\.21|^AC2\.24/.test(sig)){
-    convertDwgAndLoad(buf, name);
-    return;
+    return convertDwgAndLoad(buf, name);
   }
   // 解码文本（DXF 可能以 999 注释组开头，故不能只认首组 0）
   const looksDXF = (t)=> /^\s*(0|999)\s/.test(t.slice(0,20)) || /\bSECTION\b/.test(t.slice(0,400));
@@ -2823,7 +2823,10 @@ function loadDXF(text, name){
 function collectPts(d, out){
   if (d.sub){ for (const s of d.sub) collectPts(s, out); return; }
   if (d.pts) for (const p of d.pts) out.push(p);
-  if (d.center){ out.push([d.center[0]+(d.radius||0), d.center[1]+(d.radius||0)]); }
+  if (d.center){
+    const r = d.radius || 0;
+    out.push([d.center[0] - r, d.center[1] - r], [d.center[0] + r, d.center[1] + r]);
+  }
 }
 function computeBounds(){
   let minx=Infinity,miny=Infinity,maxx=-Infinity,maxy=-Infinity;
@@ -4458,32 +4461,45 @@ function confirm2DFileSize(f){
   if (f.size>warn && !window.confirm(`文件较大（${(f.size/MB).toFixed(1)} MB），解析可能占用较多内存。是否继续加载？`)) return false;
   return true;
 }
-document.getElementById('fileInput').onchange=async e=>{
-  const f=e.target.files[0]; if (!f) return;
-  if (!confirm2DFileSize(f)){ e.target.value=''; if (window.CADExperience) CADExperience.loadFail('文件超过大小限制或已取消', f); return; }
+// 文件选择 / 拖放共用同一条加载生命周期：大小校验 → 类型分级 → 阶段进度 → 成功/失败（含序号防竞态）。
+async function openFileEntry(f){
+  if (!f) return;
+  // confirm2DFileSize 已给出「文件过大」提示，此处不得再调 loadFail，否则会被「解析失败」弹窗覆盖
+  if (!confirm2DFileSize(f)) return;
   const exp = window.CADExperience;
-  if (exp){ exp.applyToolkit(exp.classify(f.name)); }
+  if (exp) exp.applyToolkit(exp.classify(f.name));
   if (isPDFFilename(f.name)){
-    e.target.value='';
-    if (exp) exp.beginLoad(f);
-    try { if (window.CADPDF) await CADPDF.openFile(f); if (exp) exp.loadDone(); }
-    catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f); else throw err; }
+    const seq = exp ? exp.beginLoad(f) : null;
+    try { if (window.CADPDF) await CADPDF.openFile(f); if (exp) exp.loadDone(seq); }
+    catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f, seq); else throw err; }
     return;
   }
   if (window.CADPDF && CADPDF.isActive()) CADPDF.close();
   if (isCAD3DFileName(f.name)){
-    e.target.value='';
-    if (exp) exp.beginLoad(f);
-    try { const c3d = await ensureCAD3DLoaded(); if (c3d) c3d.open(f); if (exp) exp.loadDone(); }
-    catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f); else throw err; }
+    const seq = exp ? exp.beginLoad(f) : null;
+    try {
+      const c3d = await ensureCAD3DLoaded();
+      if (!c3d){ if (exp) exp.loadDone(seq); return; }   // ensureCAD3DLoaded 已给出失败提示
+      await c3d.open(f);                                  // 等待真正的异步解析完成，再隐藏进度
+      if (exp) exp.loadDone(seq);
+    } catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f, seq); else throw err; }
     return;
   }
   const rd=new FileReader();
-  if (exp) exp.beginLoad(f, rd);
-  rd.onload=()=>{ detectAndLoad(rd.result, f.name); if (exp) exp.loadDone(); };
-  rd.onerror=()=>{ if (exp) exp.loadFail('文件读取失败', f); };
+  const seq = exp ? exp.beginLoad(f, rd) : null;
+  rd.onload=async ()=>{
+    try { await detectAndLoad(rd.result, f.name); }
+    finally { if (exp) exp.loadDone(seq); }
+  };
+  rd.onerror=()=>{ if (exp) exp.loadFail('文件读取失败', f, seq); };
   rd.readAsArrayBuffer(f);
+}
+// 供回归测试直接验证统一加载入口（大小限制/生命周期），与 UI 入口走同一函数
+window.CADFileEntry = openFileEntry;
+document.getElementById('fileInput').onchange=async e=>{
+  const f=e.target.files[0];
   e.target.value='';
+  await openFileEntry(f);
 };
 document.getElementById('btnSave').onclick=exportDXF;
 document.getElementById('btnFit').onclick=fitView;
@@ -4524,6 +4540,7 @@ document.getElementById('btnRedo').onclick=redo;
 document.getElementById('btnDel').onclick=deleteSelected;
 document.getElementById('btnBrush').onclick=()=>{ state.brush.src=null; setTool('matchProp'); };
 document.getElementById('btnAddLayer').onclick=()=>{
+  if (!state.model){ showModal('请先打开图纸', '<p>请先打开 DXF/DWG 图纸后再新建图层。</p>'); return; }
   const nm=(prompt('新图层名称：','图层1')||'').trim(); if(!nm) return;
   if (!state.model.layers[nm]){
     state.model.layers[nm]={color:7, flags:0, linetype:'CONTINUOUS'};
@@ -4578,33 +4595,7 @@ document.getElementById('btnSnap').onclick=function(){
   render();
 };
 document.getElementById('menuBtn').onclick=()=>document.getElementById('sidebar').classList.toggle('open');
-function buildDiagnosticInfo(){
-  const meta = n => document.querySelector('meta[name="'+n+'"]')?.content || '';
-  return [
-    '应用版本: ' + (meta('cad-viewer-version') || '未知'),
-    '构建时间: ' + (meta('cad-viewer-build') || '未知'),
-    '部署模式: ' + (meta('cad-viewer-deployment') || '未知'),
-    '页面地址: ' + location.origin + location.pathname,
-    '浏览器: ' + navigator.userAgent,
-    '语言: ' + navigator.language,
-    '时间: ' + new Date().toISOString(),
-  ].join('\n');
-}
-async function copyText(text){
-  try{ await navigator.clipboard.writeText(text); return true; }
-  catch(_e){
-    try{ const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); return true; }
-    catch(_e2){ return false; }
-  }
-}
-async function showFeedbackDialog(){
-  const text=buildDiagnosticInfo();
-  const copied=await copyText(text);
-  showModal('反馈与诊断信息','<p>诊断信息已'+(copied?'尝试复制':'生成')+'。请将问题现象和诊断信息提交给测试负责人。</p>'
-    +'<div class="code">'+escapeHtml(text).replace(/\n/g,'<br>')+'</div>'
-    +'<p><b>请勿附带：</b>涉密图纸、API Key、分享码或客户隐私信息。</p>');
-}(function injectFeedbackButton(){if(document.getElementById('btnFeedback'))return;const help=document.getElementById('btnHelp');if(!help)return;const btn=document.createElement('button');btn.className='tb';btn.id='btnFeedback';btn.title='复制版本和浏览器诊断信息，便于反馈问题';btn.textContent='💬 反馈';btn.onclick=showFeedbackDialog;help.after(btn);})();
-document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V1.9.4',
+document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审查平台 · 使用帮助 · V' + window.CAD_APP_VERSION,
   `<p><b>机械图纸智能审查平台</b>——面向图纸规范性审查与可加工性审查的一体化工具。<br>图纸规范性审查 · 可加工性审查 · 2D/3D 查看 · AI 辅助</p>
    <p><b>打开</b>：点工具栏“打开”或直接把 .dxf / .dwg / .pdf 拖入窗口。PDF 图纸为查看型：分页预览、缩放/平移/翻页、导出当前页 PNG。</p>
    <p><b>查看</b>：滚轮缩放；拖空白处/“平移”工具平移；触屏双指缩放。</p>
@@ -4638,31 +4629,9 @@ document.getElementById('btnHelp').onclick=()=>showModal('机械图纸智能审�
    <p>— <b>CORS 提示</b>：file:// 本地页面请求第三方 API 时 Origin 为 null，部分服务商可能拒绝；若报错请换支持 CORS 的服务商，或使用本地 Ollama（设置 <code>OLLAMA_ORIGINS=*</code>，Base URL 填 <code>http://localhost:11434/v1</code>）。AI 生成结果以 JSON 校验后入库，非法内容会被拦截并在面板中显示原始返回供调试。</p>`);
 
 // 拖放
-['dragover','drop'].forEach(ev=>stage.addEventListener(ev,async e=>{
+['dragover','drop'].forEach(ev=>stage.addEventListener(ev,e=>{
   e.preventDefault();
-  if (ev==='drop' && e.dataTransfer.files[0]){
-    const f=e.dataTransfer.files[0];
-    const exp = window.CADExperience;
-    if (exp) exp.applyToolkit(exp.classify(f.name));
-    if (isPDFFilename(f.name)){
-      if (exp) exp.beginLoad(f);
-      try { if (window.CADPDF) await CADPDF.openFile(f); if (exp) exp.loadDone(); }
-      catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f); else throw err; }
-      return;
-    }
-    if (window.CADPDF && CADPDF.isActive()) CADPDF.close();
-    if (isCAD3DFileName(f.name)){
-      if (exp) exp.beginLoad(f);
-      try { const c3d = await ensureCAD3DLoaded(); if (c3d) c3d.open(f); if (exp) exp.loadDone(); }
-      catch(err){ if (exp) exp.loadFail(String(err && err.message || err), f); else throw err; }
-      return;
-    }
-    const rd=new FileReader();
-    if (exp) exp.beginLoad(f, rd);
-    rd.onload=()=>{ detectAndLoad(rd.result,f.name); if (exp) exp.loadDone(); };
-    rd.onerror=()=>{ if (exp) exp.loadFail('文件读取失败', f); };
-    rd.readAsArrayBuffer(f);
-  }
+  if (ev==='drop' && e.dataTransfer.files[0]) openFileEntry(e.dataTransfer.files[0]);
 }));
 
 // ---------- 模态 ----------
@@ -5992,12 +5961,18 @@ try{if(typeof globalThis!=="undefined")globalThis.__dwgRuntime=__dwgApi;}catch(e
         ui.geometryHelp.innerHTML = ui.geometryHelp.innerHTML.replace(/<b>WorkBuddy 模型<\/b>[\s\S]*?<br>/, '<b>公开版 AI</b>：平台 AI 未公开提供，请使用自定义 OpenAI 兼容 API 或本地 Ollama；发送前必须勾选数据确认。<br>');
       }
     }
-    // 旧版明文 Key 一次性迁移到 sessionStorage，随后删除持久化副本
-    const legacyKey = localStorage.getItem(LS.key) || '';
-    if (legacyKey){ if (!sessionStorage.getItem(LS.key)) sessionStorage.setItem(LS.key, legacyKey); localStorage.removeItem(LS.key); }
+    // 旧版明文 Key 仅一次性迁移到 sessionStorage；用户主动取消「仅本次会话」后持久化保存的 Key 不再被清空
+    const KEY_MIGRATED = 'cad3d_ai_key_migrated_v1';
+    const storedLocalKey = localStorage.getItem(LS.key) || '';
+    if (storedLocalKey && !localStorage.getItem(KEY_MIGRATED)){
+      if (!sessionStorage.getItem(LS.key)) sessionStorage.setItem(LS.key, storedLocalKey);
+      localStorage.removeItem(LS.key);
+    }
+    try { localStorage.setItem(KEY_MIGRATED, '1'); } catch(_e){}
+    const persistedKey = localStorage.getItem(LS.key) || '';
     ui.base.value  = localStorage.getItem(LS.base)  || '';
-    ui.key.value   = sessionStorage.getItem(LS.key) || '';
-    ui.keySess.checked = !localStorage.getItem(LS.key);
+    ui.key.value   = sessionStorage.getItem(LS.key) || persistedKey;
+    ui.keySess.checked = !persistedKey;
     localStorage.removeItem(LS.consent);  // 清理旧版持久化确认
     ui.consent.checked = sessionStorage.getItem(LS.consent) === '1';  // 默认关闭，仅当前浏览器会话有效
     ui.model.value = localStorage.getItem(LS.model) || '';
@@ -6161,7 +6136,9 @@ try{if(typeof globalThis!=="undefined")globalThis.__dwgRuntime=__dwgApi;}catch(e
     try{ issues = rv && rv.getIssues ? (rv.getIssues() || []) : []; }catch(_e){}
     try{ procs = rv && rv.getProcesses ? (rv.getProcesses() || []) : []; }catch(_e){}
     try{ summary = rv && rv.processSummary ? rv.processSummary() : ''; }catch(_e){}
-    const fileName = (typeof state !== 'undefined' && state.fileName) ? state.fileName : '未打开文件';
+    const c3d = window.CAD3D;
+    const f3d = (c3d && c3d.isActive && c3d.isActive() && c3d.getFileName) ? c3d.getFileName() : '';
+    const fileName = f3d || ((typeof state !== 'undefined' && state.fileName) ? state.fileName : '未打开文件');
     const ran = rv && rv.hasRun ? rv.hasRun() : issues.length > 0;
     ui.contextState.textContent = '上下文：' + fileName + ' · ' + (ran ? ('已运行审图，' + issues.length + ' 条命中') : '尚未运行审图，点击任务时自动执行')
       + ' · 工艺：' + (summary || (procs.length ? procs.join('、') : '未选择（仅通用规范）'));
@@ -6230,7 +6207,7 @@ try{if(typeof globalThis!=="undefined")globalThis.__dwgRuntime=__dwgApi;}catch(e
     return {
       task: { id: taskId, label: task.label, instruction: task.instruction },
       drawing: {
-        fileName: (typeof state !== 'undefined' && state.fileName) ? clipText(state.fileName, 200) : '',
+        fileName: clipText((has3D && window.CAD3D && window.CAD3D.getFileName && window.CAD3D.getFileName()) || ((typeof state !== 'undefined' && state.fileName) ? state.fileName : ''), 200),
         entityCount,
         has2D: !!has2D,
         has3D: !!has3D,
@@ -6727,6 +6704,7 @@ try{if(typeof globalThis!=="undefined")globalThis.__dwgRuntime=__dwgApi;}catch(e
       if (d) selectEntity(d);
     }
     render();
+    if (window.CADExperience && typeof window.CADExperience.syncWelcome === 'function') window.CADExperience.syncWelcome();
     return built.length;
   }
 
@@ -6973,7 +6951,7 @@ try{if(typeof globalThis!=="undefined")globalThis.__dwgRuntime=__dwgApi;}catch(e
     let kbContext = [];
     const KB = window.CADKB;
     if (KB){
-      const scope = opts.scope || KB.getScope ? KB.getScope() : { enterprise:'*', project:'*' };
+      const scope = opts.scope || (KB.getScope ? KB.getScope() : { enterprise:'*', project:'*' });
       const qText = (issues || []).map(i => (i.rule || '') + ' ' + (i.title || '') + ' ' + (i.detail || '')).join(' ');
       if (qText.trim()){
         try {
@@ -9337,6 +9315,7 @@ const RULE_DISAMBIGUATION = {
     return {
       entityCount: n('entityCount'), dimCount: n('dimCount'), textCount: n('textCount'),
       holeCount: n('holeCount'), loopCount: n('loopCount'), layerCount: n('layerCount'),
+      meshCount: n('meshCount'), triCount: n('triCount'), brepFaceCount: n('brepFaceCount'),
       toleranceMentions: n('toleranceMentions'), geoTagCount: n('geoTagCount'), datumCount: n('datumCount'),
       tightTolHits: n('tightTolHits'), issueCount: n('issueCount'), mfgIssueCount: n('mfgIssueCount'),
       minRa: (x.minRa != null && Number.isFinite(Number(x.minRa))) ? Number(x.minRa) : null,
@@ -9367,11 +9346,16 @@ const RULE_DISAMBIGUATION = {
     // 各维度：hasData=false 的维度不参与评分，也不按 0 计入（避免「缺失=低风险」）
     const calc = {
       geometry: (() => {
-        const hasData = E.entityCount > 0 || E.dimCount > 0;
-        const risk = clamp(0.10 + E.entityCount / 800 + E.dimCount / 160 + E.holeCount / 60 + E.loopCount / 120, 0, 1);
-        return { hasData, risk, ev: hasData ? [
-          '图元 ' + E.entityCount + ' 个、尺寸标注 ' + E.dimCount + ' 处、孔特征 ' + E.holeCount + ' 处、轮廓环 ' + E.loopCount + ' 个',
-        ] : [], missing: '缺少可识别的几何/尺寸数据' };
+        const has2D = E.entityCount > 0 || E.dimCount > 0;
+        const has3D = E.meshCount > 0 || E.triCount > 0;
+        const hasData = has2D || has3D;
+        const risk = has2D
+          ? clamp(0.10 + E.entityCount / 800 + E.dimCount / 160 + E.holeCount / 60 + E.loopCount / 120, 0, 1)
+          : clamp(0.12 + E.meshCount / 40 + E.brepFaceCount / 120 + E.triCount / 80000, 0, 1);
+        const ev = [];
+        if (has2D) ev.push('图元 ' + E.entityCount + ' 个、尺寸标注 ' + E.dimCount + ' 处、孔特征 ' + E.holeCount + ' 处、轮廓环 ' + E.loopCount + ' 个');
+        if (has3D) ev.push('3D 模型 ' + E.meshCount + ' 个实体、' + E.triCount + ' 个三角面' + (E.brepFaceCount ? '、' + E.brepFaceCount + ' 个 B-Rep 特征面' : ''));
+        return { hasData, risk, ev, missing: '缺少可识别的几何/尺寸数据' };
       })(),
       tolerance: (() => {
         const hasData = E.toleranceMentions > 0 || itGrade != null || E.minRa != null || !!C.toleranceGrade;
@@ -14278,6 +14262,14 @@ const RULE_DISAMBIGUATION = {
   let _allIssuesCache = [];        // 模块分流前的全量结果（合并报告导出用）
   let _lastAssessment = null;      // 第二阶段：制造上下文 + 难度 + 相对成本（仅可加工性审查）
   let activeLayout = null;
+  function activeDrawingName(fallback){
+    const c3d = window.CAD3D;
+    if (c3d && c3d.isActive && c3d.isActive() && c3d.getFileName){
+      const n3 = c3d.getFileName();
+      if (n3) return n3;
+    }
+    return (typeof state !== 'undefined' && state && state.fileName) || fallback || '未命名';
+  }
   function recordReviewSession(issues, reviewModule, assessment, activeProcesses){
     if (!window.CADReviewSession) return null;
     const c3d = window.CAD3D && window.CAD3D.isActive && window.CAD3D.isActive();
@@ -14296,7 +14288,7 @@ const RULE_DISAMBIGUATION = {
     });
     try{
       return window.CADReviewSession.recordRun({
-        fileName: state.fileName || '未命名',
+        fileName: activeDrawingName('未命名'),
         reviewModule: reviewModule || 'all',
         issues: safeIssues,
         processes: (activeProcesses || selectedProcesses).slice(),
@@ -14655,7 +14647,7 @@ const RULE_DISAMBIGUATION = {
            ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
   }
   function baseName(){
-    const f = (state && state.fileName) || '未命名图纸';
+    const f = activeDrawingName('未命名图纸');
     return String(f).replace(/\.[^.]+$/, '');
   }
 
@@ -14670,9 +14662,14 @@ const RULE_DISAMBIGUATION = {
     setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 0);
   }
 
-  // 图面截图：缩放副本，避免报告体积过大。WebGL/3D 画面可能为空，失败时降级为不附图。
+  // 图面截图：缩放副本，避免报告体积过大。3D 模式优先截取 WebGL 画布，失败时降级为 2D 或不附图。
   function snapshot(){
     try{
+      const c3d = window.CAD3D;
+      if (c3d && c3d.isActive && c3d.isActive() && typeof c3d.captureDataURL === 'function'){
+        const u3 = c3d.captureDataURL();
+        if (u3) return u3;
+      }
       const cv = document.getElementById('cv');
       if (!cv || !cv.width || !cv.height) return '';
       const maxW = 1200;
@@ -14813,7 +14810,9 @@ const RULE_DISAMBIGUATION = {
   }
 
   function csvCell(v){
-    return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    let s = String(v == null ? '' : v);
+    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s)) s = "'" + s;
+    return '"' + s.replace(/"/g, '""') + '"';
   }
   function buildCSV(issues){
     const head = ['序号', 'IssueId', '规则号', '模块', '分类', '等级', '规则', '问题', '详情', '标准依据', '置信度', '整改状态', '误报原因', 'X', 'Y'];
@@ -15573,7 +15572,7 @@ const RULE_DISAMBIGUATION = {
         if (isHeadless){
           setDisposition(it.issueId, 'ignored', '其他', '自动化测试快速忽略');
           _ignored.add(issueKey(it)); saveIgnored();
-          run();
+          rerunCurrentModule();
           return;
         }
         promptIgnoreReason((reasonId, note) => {
@@ -15585,7 +15584,7 @@ const RULE_DISAMBIGUATION = {
           it.dispositionNote = note;
           _ignored.add(issueKey(it)); saveIgnored();
           toast('已标记为误报：' + reasonLabel);
-          run();
+          rerunCurrentModule();
         });
       });
     });
@@ -15724,8 +15723,10 @@ const RULE_DISAMBIGUATION = {
           const key = btn.closest('.rvFieldRow').dataset.key;
           const entries = fields[key];
           if (entries && entries[0] && entries[0].ent){
-            if (typeof focusEnt === 'function' && !focusEnt(entries[0].ent)){
-              toast('定位到图面原文');
+            if (typeof focusEnt === 'function' && focusEnt(entries[0].ent)){
+              toast('已定位到图面原文');
+            } else {
+              toast('未能定位到该字段图元');
             }
           } else {
             toast('该字段无关联图元');
@@ -15918,14 +15919,34 @@ const RULE_DISAMBIGUATION = {
     return run({ module: 'manufacturability', mfgContext: ctx });
   }
 
-  // 图纸证据：只读 state.model / 规则结果 / 已抽取文本，全部为可序列化的确定值
+  function rerunCurrentModule(){
+    if (_lastReviewModule === 'manufacturability') return runManufacturing();
+    if (_lastReviewModule === 'drawing-standard') return run({ module: 'drawing-standard' });
+    return run();
+  }
+
+  // 图纸证据：只读 state.model / 3D curSrcs / 规则结果 / 已抽取文本，全部为可序列化的确定值
   function collectMfgEvidence(texts, issues, dims){
     const model = state.model || {};
     const ents = model.entities || [];
+    let meshCount = 0, triCount = 0, brepFaceCount = 0;
+    const c3d = window.CAD3D;
+    if (c3d && c3d.isActive && c3d.isActive() && c3d.getMeshSrcs){
+      const srcs = c3d.getMeshSrcs() || [];
+      meshCount = srcs.length;
+      for (const s of srcs){
+        const pos = s && s.attributes && s.attributes.position && s.attributes.position.array;
+        const idx = s && s.index && s.index.array;
+        if (idx && idx.length) triCount += Math.floor(idx.length / 3);
+        else if (pos && pos.length) triCount += Math.floor(pos.length / 9);
+        if (s && Array.isArray(s.brep_faces)) brepFaceCount += s.brep_faces.length;
+      }
+    }
     const ev = {
       entityCount: ents.length, dimCount: (dims || []).length, textCount: (texts || []).length,
       holeCount: 0, loopCount: _geoStat ? (Number(_geoStat.loops) || 0) : 0,
       layerCount: Object.keys(model.layers || {}).length,
+      meshCount, triCount, brepFaceCount,
       toleranceMentions: 0, geoTagCount: 0, datumCount: 0, tightTolHits: 0,
       minRa: null, itGrade: null, materialHint: '', surfaceHint: '', heatHint: '',
       riskHits: { deepHole: 0, thinWall: 0, sharpCorner: 0, undercut: 0, smallHole: 0, overhang: 0 },
@@ -16357,6 +16378,9 @@ const RULE_DISAMBIGUATION = {
   var baseFit = 1;       // 适应宽度时的 scale
   var zoom = 1;          // 用户缩放倍率
   var renderTask = null;
+  var renderSeq = 0;
+  var openSeq = 0;
+  var openedLabel = '';
   var libReady = false;
 
   function $(id) { return document.getElementById(id); }
@@ -16414,7 +16438,7 @@ const RULE_DISAMBIGUATION = {
     if (!stage) return;
     overlay = document.createElement('div');
     overlay.id = 'pdfOverlay';
-    overlay.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;background:#15181d;z-index:5;';
+    overlay.style.cssText = 'position:absolute;inset:0;display:none;flex-direction:column;background:#15181d;z-index:5;';
 
     bar = document.createElement('div');
     bar.style.cssText = 'display:flex;align-items:center;gap:6px;padding:6px 8px;background:#22272e;border-bottom:1px solid #3a414c;flex:0 0 auto;overflow-x:auto;';
@@ -16476,22 +16500,33 @@ const RULE_DISAMBIGUATION = {
   async function openFile(file) {
     if (!file) return false;
     if (!/\.pdf$/i.test(file.name)) return false;
+    var seq = ++openSeq;
     try {
       buildUI();
       if (!overlay) throw new Error('PDF 视图初始化失败');
       setStatus('正在解析 ' + file.name + ' …');
       await ensureLib();
+      if (seq !== openSeq) return false;
       var buf = await readArrayBuffer(file);
+      if (seq !== openSeq) return false;
       // 释放旧文档
       if (pdfDoc && pdfDoc.destroy) { try { await pdfDoc.destroy(); } catch (e) {} }
-      pdfDoc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+      var nextDoc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+      if (seq !== openSeq) {
+        if (nextDoc && nextDoc.destroy) { try { await nextDoc.destroy(); } catch (e) {} }
+        return false;
+      }
+      pdfDoc = nextDoc;
       numPages = pdfDoc.numPages;
       pageNum = 1; zoom = 1;
       overlay.style.display = 'flex';
       await renderPage();
-      var sf = $('stFile'); if (sf) sf.textContent = file.name + '（PDF）';
+      openedLabel = file.name + '（PDF）';
+      var sf = $('stFile'); if (sf) sf.textContent = openedLabel;
       return true;
     } catch (e) {
+      if (seq !== openSeq) return false;
+      if (!pdfDoc && overlay) overlay.style.display = 'none';
       setStatus('PDF 打开失败：' + (e && e.message ? e.message : e));
       if (window.showModal) window.showModal('PDF 打开失败', '<p>' + escapeHtml(e && e.message ? e.message : String(e)) + '</p>');
       return false;
@@ -16502,8 +16537,16 @@ const RULE_DISAMBIGUATION = {
 
   async function renderPage() {
     if (!pdfDoc) return;
-    if (renderTask && renderTask.cancel) { try { renderTask.cancel(); } catch (e) {} }
+    var seq = ++renderSeq;
+    var prevTask = renderTask;
+    renderTask = null;
+    if (prevTask && prevTask.cancel) {
+      try { prevTask.cancel(); } catch (e) {}
+      try { await prevTask.promise; } catch (e) {}
+    }
+    if (seq !== renderSeq || !pdfDoc) return;
     var page = await pdfDoc.getPage(pageNum);
+    if (seq !== renderSeq || !pdfDoc) return;
     var dpr = window.devicePixelRatio || 1;
     var base = page.getViewport({ scale: 1 });
     // 适应宽度：以容器可视宽度为准
@@ -16518,12 +16561,20 @@ const RULE_DISAMBIGUATION = {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    renderTask = page.render({ canvasContext: ctx, viewport: viewport });
-    try { await renderTask.promise; } catch (e) { if (e && e.name !== 'RenderingCancelledException') throw e; }
-    renderTask = null;
+    var task = page.render({ canvasContext: ctx, viewport: viewport });
+    renderTask = task;
+    try { await task.promise; } catch (e) { if (e && e.name !== 'RenderingCancelledException') throw e; }
+    if (renderTask === task) renderTask = null;
+    if (seq !== renderSeq) return;
     setStatus('第 ' + pageNum + ' / ' + numPages + ' 页');
     var zl = $('pdfZoomLabel'); if (zl) zl.textContent = Math.round(zoom * 100) + '%';
     if (typeof window.updateZoomLabel === 'function') { /* noop for pdf */ }
+  }
+
+  function fit() {
+    if (!pdfDoc) return;
+    zoom = 1;
+    renderPage();
   }
 
   function goPage(n) {
@@ -16548,11 +16599,14 @@ const RULE_DISAMBIGUATION = {
   }
 
   function close() {
+    openSeq++;
+    renderSeq++;
     if (renderTask && renderTask.cancel) { try { renderTask.cancel(); } catch (e) {} renderTask = null; }
     if (pdfDoc && pdfDoc.destroy) { try { pdfDoc.destroy(); } catch (e) {} }
     pdfDoc = null; numPages = 0; pageNum = 1; zoom = 1;
     if (overlay) overlay.style.display = 'none';
-    var sf = $('stFile'); if (sf && /PDF/.test(sf.textContent)) sf.textContent = '无';
+    var sf = $('stFile'); if (sf && openedLabel && sf.textContent === openedLabel) sf.textContent = '无';
+    openedLabel = '';
   }
 
   function isActive() { return !!(overlay && overlay.style.display !== 'none' && pdfDoc); }
@@ -16563,6 +16617,7 @@ const RULE_DISAMBIGUATION = {
     isActive: isActive,
     goPage: goPage,
     setZoom: setZoom,
+    fit: fit,
     exportPNG: exportPNG
   };
 })();
@@ -16603,6 +16658,26 @@ const RULE_DISAMBIGUATION = {
     return el ? el.content : '';
   }
 
+  // 脱敏（2026-12-10）：反馈包只保留定位问题所需的环境信息。
+  // 去掉 URL 查询参数（分享码/token）、绝对路径、文件名，以及报错详情里可能夹带的图面文字。
+  function scrub(s){
+    var out = String(s == null ? '' : s);
+    var secretParamRe = new RegExp('[?&](' + ['share' + 'code', 'token', 'key', 'password', 'code'].join('|') + ')=([^&\\s]+)', 'gi');
+    out = out.replace(secretParamRe, function(_m, k){
+      return k + '=[已隐藏]';
+    });
+    out = out.replace(/[A-Za-z]:[\\/][^\s'"<>]+/g, function(){ return '[路径]'; });
+    out = out.replace(/[\w\u4e00-\u9fa5\-]+\.(dxf|dwg|step|stp|iges|igs|stl|obj|gltf|glb|ply|dae|3mf|fbx|pdf|png|jpe?g|zip|csv|xlsx?)\b/gi, function(){ return '[文件名]'; });
+    return out.slice(0, 300);
+  }
+  function scrubError(msg){
+    var s = scrub(msg);
+    var i = s.indexOf(':');
+    // 只保留错误类型，冒号后的详情可能含图面文字/标题栏内容，统一省略
+    if (i > 0 && i < 60) return s.slice(0, i + 1) + ' [详情已省略]';
+    return s.slice(0, 80);
+  }
+
   function collect(category, steps, code){
     var lines = [
       'CAD Guard 反馈诊断信息（不含图纸内容，发送前可自行删减）',
@@ -16610,8 +16685,8 @@ const RULE_DISAMBIGUATION = {
       '版本: ' + (meta('cad-viewer-version') || '未知'),
       '构建: ' + (meta('cad-viewer-build') || '未知'),
       '部署: ' + (meta('cad-viewer-deployment') || '未知'),
-      '反馈分类: ' + (category || '未选择'),
-      '页面: ' + location.href,
+      '反馈分类: ' + scrub(category || '未选择'),
+      '页面: ' + location.origin + location.pathname,
       '环境: ' + navigator.userAgent,
       '设备: ' + (/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? '移动端' : '桌面端'),
       '语言: ' + navigator.language,
@@ -16620,8 +16695,10 @@ const RULE_DISAMBIGUATION = {
     // 文件格式只取扩展名，不含文件名/标题栏/图纸内容
     try {
       var fn = document.getElementById('stFile') && document.getElementById('stFile').textContent;
-      var ext = fn ? String(fn).split('.').pop().trim().toLowerCase() : '';
-      lines.push('文件格式: ' + (ext && ext.length <= 8 ? ext : '无'));
+      var cleanFn = fn ? String(fn).replace(/[（(][^）)]*[）)]\s*$/, '').trim() : '';
+      var dot = cleanFn.lastIndexOf('.');
+      var ext = (dot > 0 && dot < cleanFn.length - 1) ? cleanFn.slice(dot + 1).trim().toLowerCase() : '';
+      lines.push('文件格式: ' + (/^[a-z0-9]{1,8}$/.test(ext) ? ext : '无'));
     } catch (_e){ lines.push('文件格式: 未知'); }
     try {
       var n = (typeof state !== 'undefined' && state.drawables) ? state.drawables.length : 0;
@@ -16634,13 +16711,15 @@ const RULE_DISAMBIGUATION = {
         '2D绘制=' + (document.getElementById('cvWelcome') && document.getElementById('cvWelcome').style.display !== 'none' ? '未打开图纸' : '已打开'),
         '审查侧栏=' + (sb && !sb.classList.contains('hidden') ? '打开' : '关闭'),
         'PDF=' + (window.CADPDF && CADPDF.isActive() ? '激活' : '未激活'),
-        '3D=' + (document.body && document.body.dataset && document.body.dataset.cad3dMode === '1' ? '激活' : '未激活')
+        '3D=' + (((window.CAD3D && window.CAD3D.isActive && window.CAD3D.isActive()) || (document.body && document.body.dataset && document.body.dataset.cad3dMode === '1')) ? '激活' : '未激活')
       ];
       lines.push('页面状态: ' + flags.join(' / '));
     } catch (_e){}
-    if (steps) lines.push('操作步骤: ' + String(steps).slice(0, 300));
-    if (code) lines.push('错误代码: ' + String(code).slice(0, 120));
-    lines.push(recentErrors.length ? '最近报错:\n  - ' + recentErrors.join('\n  - ') : '最近报错: 无');
+    if (steps) lines.push('操作步骤: ' + scrub(steps));
+    if (code) lines.push('错误代码: ' + scrub(code).slice(0, 120));
+    lines.push(recentErrors.length
+      ? '最近报错（已脱敏，仅保留错误类型）:\n  - ' + recentErrors.map(scrubError).join('\n  - ')
+      : '最近报错: 无');
     return lines.join('\n');
   }
 
@@ -16712,10 +16791,12 @@ const RULE_DISAMBIGUATION = {
       var mailto = 'mailto:' + FEEDBACK_EMAIL
         + '?subject=' + encodeURIComponent('[CAD Guard 反馈] ' + (cat || '问题报告'))
         + '&body=' + encodeURIComponent(diag + '\n\n补充描述：\n');
+      showModal('反馈', '<p id="cvFbCopyMsg">正在复制诊断信息，分类：' + String(cat) + '。请粘贴到邮件正文发送至：</p>'
+        + '<p class="code"><a href="' + mailto + '" style="color:#9cc8ff">' + FEEDBACK_EMAIL + '</a></p>'
+        + '<p style="font-size:12px">安全漏洞请改用邮件主题 <b>[安全]</b>，勿在公开渠道披露细节。</p>');
       copyText(diag).then(function(){
-        showModal('反馈', '<p>诊断信息已<b>复制到剪贴板</b>，分类：' + String(cat) + '。请粘贴到邮件正文发送至：</p>'
-          + '<p class="code"><a href="' + mailto + '" style="color:#9cc8ff">' + FEEDBACK_EMAIL + '</a></p>'
-          + '<p style="font-size:12px">安全漏洞请改用邮件主题 <b>[安全]</b>，勿在公开渠道披露细节。</p>');
+        var msg = document.getElementById('cvFbCopyMsg');
+        if (msg) msg.innerHTML = '诊断信息已<b>复制到剪贴板</b>，分类：' + String(cat) + '。请粘贴到邮件正文发送至：';
       }).catch(function(){
         showModal('反馈', '<p>当前环境剪贴板不可用（多为非 HTTPS 上下文），请手动复制下方诊断信息并发送至：</p>'
           + '<p class="code"><a href="' + mailto + '" style="color:#9cc8ff">' + FEEDBACK_EMAIL + '</a></p>'
@@ -16841,6 +16922,7 @@ const RULE_DISAMBIGUATION = {
       '  #cvMobileBar button{flex:1;background:transparent;color:var(--muted,#9aa4b2);border:none;border-radius:7px;padding:7px 2px;font-size:12px;cursor:pointer}',
       '  #cvMobileBar button.active{color:var(--accent,#4a9eff);background:var(--panel2,#2b313a)}',
       '  #status{padding-bottom:calc(4px + 46px)}',
+      '  #cadguard-legal-footer{padding-bottom:calc(3px + 46px)}',
       '  #rvSidebar{top:auto !important;bottom:0 !important;height:72vh !important;width:100% !important;max-width:none !important;border-radius:14px 14px 0 0;z-index:45 !important;transform:translateY(100%)}',
       '  #rvSidebar.hidden{transform:translateY(100%) !important}',
       '  #rvSidebar:not(.hidden){transform:translateY(0) !important}',
@@ -16946,7 +17028,7 @@ const RULE_DISAMBIGUATION = {
       '</div>' +
       '<div class="cvWelFormats">' +
         '<span>2D：DXF / DWG</span><span>3D：STEP / IGES / STL / OBJ / GLB …</span>' +
-        '<span>PDF 图纸</span><span>图片类</span>' +
+        '<span>PDF 图纸（查看/导出PNG）</span>' +
       '</div>' +
       '<div class="cvWelAct">' +
         '<button id="cvSampleBtn">📄 打开示例图纸</button>' +
@@ -16986,7 +17068,12 @@ const RULE_DISAMBIGUATION = {
   }
 
   // ---------- 加载阶段进度 ----------
-  var loadEl = null, loadTimer = null, phaseTimer = null, loadStart = 0, activeReader = null, loadFile = null;
+  // 所有阶段定时器统一登记；每次 beginLoad 递增序号，旧序号的回调即使未被 clear 也不会修改当前进度。
+  var loadEl = null, loadTimers = [], loadSeq = 0, loadStart = 0, activeReader = null, loadFile = null;
+  function clearLoadTimers(){
+    loadTimers.forEach(function(t){ clearTimeout(t); });
+    loadTimers = [];
+  }
   function ensureLoadEl(){
     if (loadEl) return loadEl;
     var stage = get('stage'); if (!stage) return null;
@@ -17014,35 +17101,40 @@ const RULE_DISAMBIGUATION = {
   }
   function beginLoad(file, reader){
     ensureLoadEl();
+    clearLoadTimers();
+    var seq = ++loadSeq;
     loadFile = file || null;
     activeReader = reader || null;
     loadStart = Date.now();
     if (loadEl) loadEl.style.display = '';
     phase('①', '读取文件…', 12);
-    clearTimeout(phaseTimer); clearTimeout(loadTimer);
-    phaseTimer = setTimeout(function(){ phase('②', '解析格式…', 38); }, 700);
-    phaseTimer = setTimeout(function(){ phase('③', '识别实体…', 66); }, 2200);
-    loadTimer = setTimeout(function(){
+    var later = function(ms, fn){ loadTimers.push(setTimeout(function(){ if (seq === loadSeq) fn(); }, ms)); };
+    later(700, function(){ phase('②', '解析格式…', 38); });
+    later(2200, function(){ phase('③', '识别实体…', 66); });
+    later(10000, function(){
       phase('④', '渲染图面…（处理时间较长）', 86);
       var note = get('cvLoadNote');
       if (note) note.innerHTML = '🔒 当前操作不会上传文件，可以继续等待或取消。';
       var c = get('cvLoadCancel'); if (c) c.style.display = '';
-    }, 10000);
+    });
     // 3 秒后明确提示「正在处理」，避免用户误以为卡死
-    setTimeout(function(){
+    later(3000, function(){
       if (!loadEl || loadEl.style.display === 'none') return;
-      var t = get('cvLoadTitle'); if (t) t.textContent = '正在处理：' + (file ? esc(file.name) : '文件');
-    }, 3000);
+      var t = get('cvLoadTitle'); if (t) t.textContent = '正在处理：' + (file ? file.name : '文件');
+    });
+    return seq;
   }
-  function endLoad(){
-    clearTimeout(phaseTimer); clearTimeout(loadTimer);
+  function endLoad(seq){
+    if (seq != null && seq !== loadSeq) return;  // 旧加载的完成信号不干扰新加载
+    clearLoadTimers();
     activeReader = null; loadFile = null;
     if (loadEl) loadEl.style.display = 'none';
     syncWelcome();
   }
-  function loadDone(){ endLoad(); }
-  function loadFail(reason, file){
-    endLoad();
+  function loadDone(seq){ endLoad(seq); }
+  function loadFail(reason, file, seq){
+    if (seq != null && seq !== loadSeq) return;
+    endLoad(seq);
     var name = (file && file.name) || (loadFile && loadFile.name) || '';
     var ext = (name.split('.').pop() || '').toLowerCase();
     var advice = {
@@ -17066,7 +17158,7 @@ const RULE_DISAMBIGUATION = {
     var ext = String(name || '').split('.').pop().toLowerCase();
     if (ext === 'dxf' || ext === 'dwg') return '2d';
     if (ext === 'pdf') return 'pdf';
-    if (['step','stp','iges','igs','stl','obj','gltf','glb','ply','dae','3mf','fbx'].indexOf(ext) >= 0) return '3d';
+    if (['step','stp','iges','igs','stl','obj','gltf','glb','ply','dae','3mf','fbx','brep','brp'].indexOf(ext) >= 0) return '3d';
     return '2d';
   }
   var _kind = '2d';
@@ -17157,7 +17249,7 @@ const RULE_DISAMBIGUATION = {
       if (head){
         var h = document.createElement('div');
         h.id = 'cvDrawerHandle';
-        h.textContent = '━━ 拖动把手 · 点此展开/收起 ━━';
+        h.textContent = '━ 点击展开 / 收起 ━';
         h.onclick = function(){ sb.classList.toggle('cvDrawerMin'); };
         sb.insertBefore(h, head);
       }
@@ -17173,10 +17265,10 @@ const RULE_DISAMBIGUATION = {
     });
     mo.observe(document.body, { childList: true, subtree: true });
     document.addEventListener('keydown', function(e){
-      if (!isMobile()) return;
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
       var tag = (e.target && e.target.tagName) || '';
-      if (/INPUT|SELECT|TEXTAREA/.test(tag)) return;
+      if (/INPUT|SELECT|TEXTAREA/.test(tag) || (e.target && e.target.isContentEditable)) return;
       var sb = get('rvSidebar'); if (!sb || sb.classList.contains('hidden')) return;
       e.preventDefault();
       window.CADExperience && CADExperience.navIssue(e.key === 'ArrowLeft' ? -1 : 1);
@@ -17227,6 +17319,5 @@ const RULE_DISAMBIGUATION = {
 
 </script>
 <!-- MODULES:END -->
-<footer id="cadguard-legal-footer" style="text-align:center;padding:12px 16px 24px;color:#777;font-size:12px;line-height:1.8;border-top:1px solid #e8e8e8;margin-top:24px"><a href="privacy.html" target="_blank">隐私说明</a> · <a href="terms.html" target="_blank">使用条款</a> · <a href="licenses.html" target="_blank">第三方许可证</a> · <a href="known-limitations.html" target="_blank">已知限制</a> · <a href="beta-testing.html" target="_blank">Beta 测试说明</a></footer>
 </body>
 </html>

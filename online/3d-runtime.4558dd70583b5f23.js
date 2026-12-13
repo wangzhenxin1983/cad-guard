@@ -20141,7 +20141,7 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
   const SEL_EMISSIVE = 0x2f5cc4;  // 选中高亮（emissive 提亮）
   let renderer=null, scene=null, camera=null, controls=null, gridHelper=null;
   let modelGroup=null, occt=null, curMeshes=[], curSrcs=null;
-  let wireMode=false, edgesOn=true, gridOn=true, glReady=false, panMode=false;
+  let wireMode=false, edgesOn=true, gridOn=true, glReady=false, panMode=false, rafId=0;
   let tcontrols=null, gmode='translate', selIdx=-1, lastFmt='';
   let totalTriCount=0, loadSeq=0, activeFileSize=0;
   let measureMode=false, measurePts=[], measureGroup=null;
@@ -20177,7 +20177,8 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       +  '<button class="c3d-btn ed" data-act="del" title="删除选中模型（Delete）">✕ 删除</button>'
       +  '<button class="c3d-btn ed" data-act="reset" title="恢复加载时的位置/姿态">↺ 重置</button>'
       +  '<label class="c3d-btn ed" id="c3dColorLbl" title="修改选中模型颜色">🎨 <input type="color" id="c3dColor" value="#9aa4b2"></label>'
-      +  '<select id="c3dExportSel" class="c3d-btn ed" title="将当前场景导出为多种格式（含全部编辑）">'
+      +  '<select id="c3dExportSel" class="c3d-btn" title="将当前场景导出为多种格式（含全部编辑）">'
+      +    '<option value="" selected>⬇ 导出模型…</option>'
       +    '<option value="glb">⬇ 导出 GLB  (web/3D打印通用)</option>'
       +    '<option value="stl">⬇ 导出 STL  (工业级三角网格，所有CAD支持)</option>'
       +    '<option value="step">⬇ 导出 STEP (AP214 三角网格，CAD标准交换)</option>'
@@ -20239,7 +20240,26 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       exportSel: ov.querySelector('#c3dExportSel'),
     };
     ov.querySelectorAll('.c3d-btn').forEach(b => b.onclick = () => act(b.dataset.act));
-    ui.color.addEventListener('input', () => { if (selIdx >= 0) setSelColor(ui.color.value); });
+    let colorUndoStart = null;
+    ui.color.addEventListener('focus', () => {
+      const m = selEntry();
+      colorUndoStart = (m && m.mesh.material && m.mesh.material.color) ? { m, hex: m.mesh.material.color.getHex() } : null;
+    });
+    ui.color.addEventListener('input', () => { if (selIdx >= 0) setSelColor(ui.color.value, false); });
+    ui.color.addEventListener('change', () => {
+      const m = selEntry();
+      if (!m || !m.mesh.material || !m.mesh.material.color) return;
+      const before = (colorUndoStart && colorUndoStart.m === m) ? colorUndoStart.hex : null;
+      const after = m.mesh.material.color.getHex();
+      if (before !== null && before !== after){
+        pushUndo('改色', () => {
+          m.mesh.material.color.setHex(before);
+          m.color = before;
+          buildMeshList(); updateEditUI();
+        });
+      }
+      colorUndoStart = { m, hex: after };
+    });
     ov.addEventListener('contextmenu', e => e.preventDefault());
     ov.querySelector('#c3dPanelHd').onclick = () => ui.panel.style.display = 'none';
     // 覆盖层上的拖放（2D stage 被盖住，需自接）
@@ -20249,6 +20269,8 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     }));
     window.addEventListener('keydown', e => {
       if (!isActive()) return;
+      const tag = (e.target && e.target.tagName) || '';
+      if (/INPUT|TEXTAREA|SELECT/.test(tag) || (e.target && e.target.isContentEditable)) return;
       const k = e.key;
       if ((k === 'f' || k === 'F') && !e.ctrlKey && !e.metaKey) fitView();
       else if (k === 'm' || k === 'M') setGizmoMode('translate');
@@ -20261,15 +20283,21 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     window.addEventListener('resize', () => { if (isActive() && glReady) onResize(); });
     ui.cancel.addEventListener('click', cancelLoad);
     ui.viewSel.addEventListener('change', () => setView(ui.viewSel.value));
-    if (ui.exportSel) ui.exportSel.addEventListener('change', () => doExportUI(ui.exportSel.value));
+    if (ui.exportSel) ui.exportSel.addEventListener('change', () => {
+      const fmt = ui.exportSel.value;
+      if (!fmt) return;
+      doExportUI(fmt);
+      ui.exportSel.value = '';
+    });
     ui.canvas.addEventListener('webglcontextlost', e => {
       e.preventDefault(); glReady = false;
+      if (rafId){ cancelAnimationFrame(rafId); rafId = 0; }
       toast('显卡上下文已丢失，正在等待浏览器恢复…', true);
     });
     ui.canvas.addEventListener('webglcontextrestored', () => {
       glReady = true;
       toast('显卡上下文已恢复');
-      onResize(); animate();
+      onResize(); startAnimate();
     });
     bindPick();
   }
@@ -20368,7 +20396,7 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     }
     glReady = true;
     onResize();
-    animate();
+    startAnimate();
   }
   function applyRenderQuality(){
     if (!renderer) return;
@@ -20383,10 +20411,13 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     camera.aspect = w / h; camera.updateProjectionMatrix();
   }
   function animate(){
-    if (!glReady) return;
-    requestAnimationFrame(animate);
+    if (!glReady || !isActive()){ rafId = 0; return; }
+    rafId = requestAnimationFrame(animate);
     controls.update();
     renderer.render(scene, camera);
+  }
+  function startAnimate(){
+    if (glReady && isActive() && !rafId) animate();
   }
 
   // ---------- occt 懒初始化 ----------
@@ -20459,12 +20490,18 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
   async function parseFile(name, ab){
     const e = extOf(name);
     lastFmt = e;
-    if (e === 'step' || e === 'stp' || e === 'iges' || e === 'igs'){
+    if (e === 'step' || e === 'stp' || e === 'iges' || e === 'igs' || e === 'brep' || e === 'brp'){
       const kernel = await ensureOcct();
       const buf = new Uint8Array(ab);
-      const r = (e === 'iges' || e === 'igs') && typeof kernel.ReadIgesFile === 'function'
-        ? kernel.ReadIgesFile(buf, null)
-        : kernel.ReadStepFile(buf, null);
+      let r;
+      if (e === 'iges' || e === 'igs'){
+        r = typeof kernel.ReadIgesFile === 'function' ? kernel.ReadIgesFile(buf, null) : kernel.ReadStepFile(buf, null);
+      } else if (e === 'brep' || e === 'brp'){
+        if (typeof kernel.ReadBrepFile !== 'function') throw new Error('当前 OCCT 内核不支持直接解析 .brep，请导出为 STEP');
+        r = kernel.ReadBrepFile(buf, null);
+      } else {
+        r = kernel.ReadStepFile(buf, null);
+      }
       return (r && r.success && r.meshes && r.meshes.length) ? r.meshes : null;
     }
     if (e === 'stl'){
@@ -20511,28 +20548,28 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     ifc:    { name: 'IFC 建筑信息模型', exportStep: 'Revit/ArchiCAD → File → Export → IFC', tip: 'IFC 2x3/4 是建筑行业标准，但目前未内置解析器；可导出 STEP 后查看几何' },
   };
 
+  function escHtml(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+  }
   function showProprietaryGuide(fileName){
     const ext = fileName.split('.').pop().toLowerCase();
     const info = PROPRIETARY_GUIDE[ext];
     if (!info) return;
     const html = [
-      '<div style="padding:20px;max-width:520px;">',
+      '<div style="padding:4px 0;max-width:520px;">',
         '<h3 style="margin:0 0 12px;color:#ff9f43;">⚠️ 专有格式无法直接解析</h3>',
-        '<p style="margin:8px 0;line-height:1.6;">您打开的是 <b>' + info.name + '</b> (<code>.' + ext + '</code>)，这是 <b>专有内核格式</b>，没有开源浏览器端解析器。</p>',
-        '<div style="background:#2c3646;border-radius:8px;padding:16px;margin:12px 0;">',
+        '<p style="margin:8px 0;line-height:1.6;">您打开的是 <b>' + escHtml(info.name) + '</b> (<code>.' + escHtml(ext) + '</code>)，这是 <b>专有内核格式</b>，没有开源浏览器端解析器。</p>',
+        '<div style="background:#2c3646;border-radius:8px;padding:14px;margin:12px 0;">',
           '<p style="margin:0 0 8px;color:#4ecdc4;font-weight:600;">✅ 推荐方案：导出为 STEP</p>',
-          '<p style="margin:4px 0;font-family:Consolas,monospace;color:#f9ca24;">' + info.exportStep + '</p>',
-          '<p style="margin:8px 0 0;color:#8b96a8;font-size:12px;">' + info.tip + '</p>',
+          '<p style="margin:4px 0;font-family:Consolas,monospace;color:#f9ca24;">' + escHtml(info.exportStep) + '</p>',
+          '<p style="margin:8px 0 0;color:#8b96a8;font-size:12px;">' + escHtml(info.tip) + '</p>',
         '</div>',
-        '<p style="margin:12px 0 4px;color:#8b96a8;font-size:12px;">导出后，回到本工具 <b>📂 打开</b> 或 <b>拖入窗口</b> 即可自动进入 3D 模式。</p>',
+        '<p style="margin:10px 0 4px;color:#8b96a8;font-size:12px;">导出后，回到本工具 <b>📂 打开</b> 或 <b>拖入窗口</b> 即可自动进入 3D 模式。</p>',
+        '<p style="margin:6px 0 0;color:#8b96a8;font-size:11.5px;">支持的 3D 格式：.step / .stp / .iges / .igs / .stl / .obj / .gltf / .glb / .ply / .dae / .3mf / .fbx / .brep</p>',
       '</div>'
     ].join('');
-    showModal('无法解析 ' + fileName, html, [
-      { text: '我知道了', primary: true },
-      { text: '看看支持哪些格式', onClick: () => {
-        toast('支持的 3D 格式：.step/.stp/.iges/.igs/.stl/.obj/.gltf/.glb/.ply/.dae/.3mf/.fbx/.brep');
-      }}
-    ]);
+    if (typeof showModal === 'function') showModal('无法解析 ' + fileName, html);
+    else toast('无法解析专有格式 .' + ext + '，请先在源软件中导出 STEP', true);
   }
 
   // ---------- 打开 / 解析 ----------
@@ -20845,13 +20882,22 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     measurePts = [];
     toast('✓ 测量距离：' + dist.toFixed(2) + ' mm');
   }
-  function setSelColor(v){
+  function setSelColor(v, recordUndo){
     const m = selEntry(); if (!m) return;
     const mat = m.mesh.material;
     if (!mat || !mat.color) return;
+    const before = mat.color.getHex();
     mat.color.set(v);
-    m.color = mat.color.getHex();
+    const after = mat.color.getHex();
+    m.color = after;
     buildMeshList();
+    if (recordUndo && before !== after){
+      pushUndo('改色', () => {
+        mat.color.setHex(before);
+        m.color = before;
+        buildMeshList(); updateEditUI();
+      });
+    }
   }
   function duplicateSelected(){
     const m = selEntry(); if (!m) return;
@@ -20898,6 +20944,8 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       curMeshes.splice(Math.min(idx, curMeshes.length), 0, m);
       buildMeshList();
       updateStats();
+    }, () => {
+      if (!m.mesh.parent) disposeObject3D(m.mesh);
     });
   }
   function resetSelected(){
@@ -20907,9 +20955,14 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     o.position.copy(m.initP); o.quaternion.copy(m.initQ); o.scale.copy(m.initS);
     pushUndo('重置变换', () => { o.position.copy(before.p); o.quaternion.copy(before.q); o.scale.copy(before.s); });
   }
-  function pushUndo(label, fn){
-    undoStack.push({ label, fn });
-    if (undoStack.length > 60) undoStack.shift();
+  function pushUndo(label, fn, onDrop){
+    undoStack.push({ label, fn, onDrop });
+    if (undoStack.length > 60){
+      const dropped = undoStack.shift();
+      if (dropped && typeof dropped.onDrop === 'function'){
+        try { dropped.onDrop(); } catch(_e){}
+      }
+    }
   }
   function doUndo(){
     const a = undoStack.pop();
@@ -21012,22 +21065,41 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       }catch(err){ saved.forEach(p => { p[0].visible = p[1]; }); reject(err); }
     });
   }
+  // 构建无副作用的临时导出组：复制世界变换与几何/材质引用，不从 live modelGroup 中移走原 mesh，也不带边线子对象
+  function buildExportGroup(){
+    const grp = new THREE.Group();
+    const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
+    for (const m of targets){
+      if (!m || !m.isMesh || !m.geometry) continue;
+      m.updateWorldMatrix(true, false);
+      const clone = new THREE.Mesh(m.geometry, m.material);
+      clone.name = m.name || '';
+      m.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
+      clone.updateMatrixWorld(true);
+      grp.add(clone);
+    }
+    return grp;
+  }
   function exportSTL(){
     if (!curMeshes.length) return Promise.reject(new Error('没有可导出的模型'));
     if (typeof THREE.STLExporter !== 'function') return Promise.reject(new Error('内部依赖缺失（STLExporter）'));
+    const grp = buildExportGroup();
+    if (!grp.children.length) return Promise.reject(new Error('没有可见模型'));
     const exporter = new THREE.STLExporter();
-    const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
-    return Promise.resolve(exporter.parse(targets.length ? targets : new THREE.Object3D(), { binary: true }));
+    return Promise.resolve(exporter.parse(grp, { binary: true }));
   }
   function exportOBJ(){
     if (!curMeshes.length) return Promise.reject(new Error('没有可导出的模型'));
     if (typeof THREE.OBJExporter !== 'function') return Promise.reject(new Error('内部依赖缺失（OBJExporter）'));
+    const grp = buildExportGroup();
+    if (!grp.children.length) return Promise.reject(new Error('没有可见模型'));
     const exporter = new THREE.OBJExporter();
-    const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
-    const res = exporter.parse(targets.length ? new THREE.Group().add(...targets) : new THREE.Object3D());
-    return Promise.resolve(res.output);
+    const res = exporter.parse(grp);
+    const text = typeof res === 'string' ? res : (res && typeof res.output === 'string' ? res.output : '');
+    if (!text) return Promise.reject(new Error('OBJ 导出结果为空'));
+    return Promise.resolve(text);
   }
-  // STEP AP214 tessellated mesh export (ISO 10303-214 ASCII)
+  // STEP AP214 faceted B-Rep export (标准 ISO-10303-21，可被 OCCT / 主流 CAD 读回)
   function exportSTEP(){
     if (!curMeshes.length) return Promise.reject(new Error('没有可导出的模型'));
     const targets = curMeshes.filter(m => m.visible).map(m => m.mesh);
@@ -21070,43 +21142,58 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
       remap[i/3] = idx;
     }
     const nPts = mergedVerts.length / 3;
-    let id = 1;
-    const lines = [];
-    lines.push('ISO-10303-214;');
-    lines.push('HEADER;');
-    lines.push("FILE_DESCRIPTION(('STEP AP214 tessellated mesh export from CADGuard'), '2;1');");
-    const ts = new Date().toISOString().replace('T',' ').substring(0,19);
-    lines.push(`FILE_NAME('cadguard-export.step', '${ts}', ('CADGuard'), ('CADGuard'), 'CADGuard', 'CADGuard', '');`);
-    lines.push("FILE_SCHEMA(('config_control_design'));");
-    lines.push('ENDSEC;');
-    lines.push('DATA;');
-    const pointRefs = [];
+    const ts = new Date().toISOString().substring(0, 19);
+    const lines = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION(('STEP AP214 faceted mesh export from CADGuard'), '2;1');",
+      `FILE_NAME('cadguard-export.step', '${ts}', ('CADGuard'), ('CADGuard'), 'CADGuard', 'CADGuard', '');`,
+      "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 3 1 1 1 }'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=APPLICATION_CONTEXT('core data for automotive mechanical design processes');",
+      "#2=APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2010,#1);",
+      "#3=PRODUCT_CONTEXT(' ',#1,'mechanical');",
+      "#4=PRODUCT('model','model',' ',(#3));",
+      "#5=PRODUCT_RELATED_PRODUCT_CATEGORY('part','',(#4));",
+      "#6=PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE(' ',' ',#4,.NOT_KNOWN.);",
+      "#7=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');",
+      "#8=PRODUCT_DEFINITION(' ','',#6,#7);",
+      "#9=PRODUCT_DEFINITION_SHAPE('','',#8);",
+      "#10=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));",
+      "#11=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));",
+      "#12=(NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT());",
+      "#13=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-005),#10,'DISTANCE_ACCURACY_VALUE','');",
+      "#14=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#13)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#10,#11,#12)) REPRESENTATION_CONTEXT('model',''));",
+      "#15=FACETED_BREP_SHAPE_REPRESENTATION('model',(#17),#14);",
+      "#16=SHAPE_DEFINITION_REPRESENTATION(#9,#15);",
+      "#17=FACETED_BREP('model',#18);",
+    ];
+    let id = 18;
+    const pointIds = new Array(nPts);
+    const geomLines = [];
     for (let i = 0; i < nPts; i++){
-      const x = mergedVerts[i*3], y = mergedVerts[i*3+1], z = mergedVerts[i*3+2];
-      lines.push(`#${++id}=CARTESIAN_POINT('',(${x.toFixed(6)},${y.toFixed(6)},${z.toFixed(6)}));`);
-      pointRefs.push(id);
+      const pid = ++id;
+      pointIds[i] = pid;
+      geomLines.push(`#${pid}=CARTESIAN_POINT('',(${mergedVerts[i*3].toFixed(6)},${mergedVerts[i*3+1].toFixed(6)},${mergedVerts[i*3+2].toFixed(6)}));`);
     }
-    const listId = ++id;
-    lines.push(`#${listId}=CARTESIAN_POINT_LIST('',(${pointRefs.map(r=>'#'+r).join(',')}));`);
-    const faceTriples = [];
+    const faceIds = [];
     for (let i = 0; i < tmpFaces.length; i += 3){
-      faceTriples.push('('+(remap[tmpFaces[i]]+1)+','+(remap[tmpFaces[i+1]]+1)+','+(remap[tmpFaces[i+2]]+1)+')');
+      const a = remap[tmpFaces[i]], b = remap[tmpFaces[i+1]], c = remap[tmpFaces[i+2]];
+      if (a === b || b === c || a === c) continue;
+      const loopId = ++id;
+      const boundId = ++id;
+      const faceId = ++id;
+      geomLines.push(`#${loopId}=POLY_LOOP('',(#${pointIds[a]},#${pointIds[b]},#${pointIds[c]}));`);
+      geomLines.push(`#${boundId}=FACE_OUTER_BOUND('',#${loopId},.T.);`);
+      geomLines.push(`#${faceId}=FACE('',(#${boundId}));`);
+      faceIds.push('#' + faceId);
     }
-    const faceSetId = ++id;
-    let faceStr = faceTriples.join(',');
-    if (faceStr.length > 4000){
-      const chunks = []; let cur = '';
-      for (let i = 0; i < faceTriples.length; i++){
-        const part = cur ? ',' + faceTriples[i] : faceTriples[i];
-        if (cur.length + part.length > 4000){ chunks.push(cur); cur = faceTriples[i]; }
-        else cur += part;
-      }
-      if (cur) chunks.push(cur);
-      faceStr = chunks.join(',\n');
-    }
-    lines.push(`#${faceSetId}=POLYGONAL_FACE_SET('',#${listId},(${faceStr}));`);
+    if (!faceIds.length) return Promise.reject(new Error('模型不包含有效的非退化三角面片'));
+    lines.push(`#18=CLOSED_SHELL('',(${faceIds.join(',')}));`);
+    for (let i = 0; i < geomLines.length; i++) lines.push(geomLines[i]);
     lines.push('ENDSEC;');
-    lines.push('END-ISO-10303-214;');
+    lines.push('END-ISO-10303-21;');
     return Promise.resolve(lines.join('\n') + '\n');
   }
   // 统一导出入口
@@ -21136,10 +21223,16 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
   function baseName(n){
     return (String(n || '').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g, '_')) || 'model';
   }
+  function captureDataURL(){
+    if (!glReady || !renderer || !scene || !camera) return '';
+    try {
+      renderer.render(scene, camera);
+      return renderer.domElement.toDataURL('image/png');
+    } catch(_e){ return ''; }
+  }
   function screenshotPNG(){
-    if (!glReady || !renderer || !scene || !camera) { toast('3D 视图尚未就绪', true); return; }
-    renderer.render(scene, camera);
-    const url = renderer.domElement.toDataURL('image/png');
+    const url = captureDataURL();
+    if (!url){ toast('3D 视图尚未就绪', true); return; }
     const a = document.createElement('a');
     a.href = url;
     a.download = baseName(ui.file.textContent || 'model') + '.png';
@@ -21191,12 +21284,21 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
   function show(){
     if (!ui.ov) buildUI();
     ui.ov.style.display = 'flex';
+    if (document.body) document.body.dataset.cad3dMode = '1';
     if (!curMeshes.length && ui.welcome) ui.welcome.style.display = 'flex';
     initGL();
     if (glReady) controls.enabled = true;
+    startAnimate();
     requestAnimationFrame(onResize);
   }
-  function hide(){ if (ui.ov){ ui.ov.style.display = 'none'; if (glReady) controls.enabled = false; } }
+  function hide(){
+    if (ui.ov){
+      ui.ov.style.display = 'none';
+      if (glReady) controls.enabled = false;
+    }
+    if (rafId){ cancelAnimationFrame(rafId); rafId = 0; }
+    if (document.body) delete document.body.dataset.cad3dMode;
+  }
   function isActive(){ return !!ui.ov && ui.ov.style.display !== 'none'; }
 
   // ---------- 杂项 ----------
@@ -21219,6 +21321,8 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
   window.CAD3D = {
     is3D: name => EXT_RE.test(name),
     getMeshSrcs: () => curSrcs,
+    getFileName: () => (ui.file ? ui.file.textContent : ''),
+    captureDataURL,
     open,
     show, hide, isActive,
     setView, screenshotPNG, clearMeasurements,
@@ -21230,7 +21334,7 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
     debug: () => {
       const m = curMeshes[selIdx];
       return {
-        glReady, meshes: curMeshes.length,
+        glReady, animRunning: rafId !== 0, meshes: curMeshes.length,
         tris: curMeshes.reduce((s, x) => s + x.tris, 0),
         panMode, leftBtn: (glReady && controls) ? controls.mouseButtons.LEFT : null,
         sel: selIdx, selName: m ? m.name : null,
@@ -21253,13 +21357,16 @@ const OCCT_WASM_BASE64="AGFzbQEAAAAB7R7iAmABfwF/YAF/AGACf38AYAJ/fwF/YAN/f38AYAF/
         pushUndo('移动', () => { o.position.copy(before.p); o.quaternion.copy(before.q); o.scale.copy(before.s); });
         return true;
       },
-      setColor: v => { setSelColor(v); return !!selEntry(); },
+      setColor: v => { setSelColor(v, true); return !!selEntry(); },
       duplicate: () => { const n0 = curMeshes.length; duplicateSelected(); return curMeshes.length > n0; },
       remove: () => { if (!selEntry()) return false; deleteSelected(); return true; },
       reset: () => { if (!selEntry()) return false; resetSelected(); return true; },
       undo: () => { doUndo(); return undoStack.length; },
       mode: m => { setGizmoMode(m); return gmode; },
       exportGLB: () => exportGLB(),
+      exportSTL: () => exportSTL(),
+      exportOBJ: () => exportOBJ(),
+      exportSTEP: () => exportSTEP(),
     },
   };
 })();
